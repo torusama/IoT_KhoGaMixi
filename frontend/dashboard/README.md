@@ -1,6 +1,6 @@
 # F06.2 — Dashboard 2.0 (bản thử nghiệm)
 
-Dashboard có hai chế độ chạy local. `npm run demo` dùng dữ liệu tạo trong giao diện. `npm run connected` đọc góc, mốc, trạng thái phiên và lịch sử từ backend đang chạy với simulator MQTT v2. Cả hai bind localhost. Xem [các bước chạy và bàn giao F04/F05](../../docs/F02.2-F03-ban-giao.md).
+Dashboard có hai chế độ chạy local. `npm run demo` dùng dữ liệu tạo trong giao diện. `npm run connected` đọc góc, trạng thái phiên và lịch sử qua backend MQTT v2, từ simulator hoặc ESP32 thật. Cả hai bind localhost. Xem [cách thử bằng một MPU thật](../../docs/device-integration.md).
 
 Để nối ESP32, đọc [đấu mạch/nạp firmware](../../hardware/README.md) và [tích hợp MQTT v2](../../docs/device-integration.md). Firmware hiện cần cập nhật auth và schema v2.
 
@@ -21,7 +21,7 @@ npm run demo
 
 Mở http://127.0.0.1:1881/spt/dashboard. Các trang khác: `/spt/history`, `/spt/progress`, `/spt/settings`. `SPT_PORT` đổi cổng (mặc định 1881, backend dùng 1880). Dừng bằng Ctrl+C. `npm test` chạy unit test; `npm run build` tạo lại flow từ `model.js` và `widget.vue`. Không sửa JSON sinh ra mà không cập nhật nguồn. Runtime dùng flow trực tiếp, không cần import. Có thể import JSON vào một Node-RED đã cài Dashboard 2.0 bằng editor; kiểm tra xung đột `/spt`, link và bảo vệ truy cập trước deploy. Cài package trong user directory của Node-RED đích. Dashboard 1.0 không bị thay thế.
 
-`SPT_MODE=demo` là lựa chọn tường minh; mặc định là `production`, không sinh telemetry hay ACK mô phỏng. Thay đổi mode cần khởi động lại runtime. Dữ liệu demo chỉ ở bộ nhớ Node-RED, bao gồm bảy phiên minh họa, sẽ mất khi khởi động lại. Điều khiển kịch bản ở Dashboard: gần thẳng, C, S, thiếu cảm biến, ngắt kết nối; tùy chọn ACK thành công, từ chối hoặc timeout. Lưu mốc khi dữ liệu hợp lệ và phiên idle. Đường cong demo dùng core F02.1 tại `shared/geometry/spine2d.js` qua build nhúng vào widget; giữ góc nghiêng tuyệt đối, wrap ±180°, ngưỡng gần thẳng thử nghiệm 0.3° và SVG fit tỷ lệ X:Y=1:1. Đây vẫn là dữ liệu Simulation; production chưa được nối. Timeline chỉ giữ 120 mẫu gần nhất, và phân bố của phiên demo chỉ dựa trên phần mẫu còn giữ, không đại diện cho toàn bộ phiên dài.
+`SPT_MODE=demo` là lựa chọn tường minh; mặc định là `production`, không sinh telemetry hay ACK mô phỏng. Thay đổi mode cần khởi động lại runtime. Dữ liệu demo chỉ ở bộ nhớ Node-RED, bao gồm bảy phiên minh họa, sẽ mất khi khởi động lại. Điều khiển kịch bản ở Dashboard: gần thẳng, C, S, thiếu cảm biến, ngắt kết nối; tùy chọn ACK thành công, từ chối hoặc timeout. Lưu mốc khi dữ liệu hợp lệ và phiên idle. Đường cong demo dùng core F02.1 tại `shared/geometry/spine2d.js` qua build nhúng vào widget; giữ góc nghiêng tuyệt đối, wrap ±180°, ngưỡng gần thẳng thử nghiệm 0.3° và SVG fit tỷ lệ X:Y=1:1. Timeline chỉ giữ 120 mẫu gần nhất, và phân bố của phiên demo chỉ dựa trên phần mẫu còn giữ.
 
 History demo có biểu đồ mẫu, tổng hợp góc, sự kiện và ghi chú. Progress demo có ví dụ độc lập cho phiên/ngày/7 ngày và phản hồi sau rung. Settings demo có ngưỡng, email và Writing Mode. Quy trình lấy mốc có kiểm tra đủ bốn kênh và độ ổn định nằm trong chế độ `connected`.
 
@@ -35,7 +35,7 @@ Flow có link `F06.1 normalized events and ACK` vào state machine và `F06.1 co
 
 - `START_SESSION` → `START` với mode, `STOP_SESSION` → `STOP` kèm session_id do backend cấp; `SAVE_REFERENCE` → `SET_REFERENCE` với guided_confirmation; `SET_REMINDER` → `SET_REMINDER`; `TEST_VIBRATION` → `TEST_VIBRATION`. Backend dùng `command_id` tương ứng requestId, trả HTTP 202 trước khi thiết bị thực thi. Chỉ `applied` hoặc state được backend đối chiếu mới xác nhận; `accepted` chưa đủ, `unknown` không có nghĩa thất bại. Đối chiếu command_id, device_id và session_id. Backend hiện cho một lệnh pending/device.
 - Telemetry v2 dùng `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `ts_unix_ms`/`received_at_ms`; relative được wrap [-180,180). Cần xác thực identity, timestamp, freshness, chất lượng từng sensor và session trước khi cấp state. Không điền 0 khi thiếu. Source hiện chưa có normalizer production hoàn chỉnh.
-- [F02.1](../../docs/F02.1.md) đã có core, adapter `reconstructF01Frame` và converter xuất `curve.order`, `nodes_mm`, `kappa_per_mm` theo P4→P1. Frontend đã dùng core cho demo; **chưa có adapter vẽ geometry production**. F06.1 phải xác nhận identity/session/freshness/đồng bộ và quy ước Pitch trước khi cấp frame; không suy ra synchronized từ curve_valid hoặc một timestamp tổng.
+- [F02.1](../../docs/F02.1.md) đặt quy ước dựng cung P4→P1. Dashboard connected chỉ hiển thị đường lưng với khung phiên hiện tại còn mới và `curve_valid:true`. Phiên chẩn đoán một MPU hiển thị góc của kênh có dữ liệu và để trống đường lưng.
 - History cần GET `/sessions`, `/sessions/:id`, `/keyframes`, `/events`, `/summaries` và `/devices/:id/references`; backend trả summary cộng dồn, không cộng các snapshot. `histogram_ms` tổng bằng `valid_metric_ms`, không tính gap. File store không phải cloud; Firebase cần cấu hình riêng.
 - Progress cần F04 hoặc dữ liệu `/reports/daily` đã được nhóm xác nhận: thời gian hợp lệ, số phiên/sự kiện/rung, tỷ lệ vượt ngưỡng, sự kiện/giờ và xu hướng góc. Progress hiển thị biểu đồ và số liệu minh họa cố định trong demo; production báo chưa có dữ liệu.
 - Backend hiện không có API chỉnh khoảng cách, calibration, ngưỡng/hysteresis, cooldown hoặc email preferences. Các trường này chỉ chỉnh được trong demo và không được gửi tới thiết bị thật. Chờ giao thức và validation của Hiển/Hoàng/F07; không tự ghi đè firmware hay F04.
@@ -45,6 +45,8 @@ ACK nội bộ của flow nhận `{kind:'ack',requestId,deviceId,commandType,ses
 ## Kiểm thử và giới hạn
 
 `npm test` kiểm tra góc tương đối, khoảng thiếu dữ liệu, ACK và các kịch bản demo. `npm run test:browser` dùng Chrome headless, mặc định với dashboard đang chạy `npm run demo`. Để kiểm tra qua backend, chạy stack `connected` với simulator `exercise`, đặt `SPT_DASHBOARD_MODE=connected` rồi chạy cùng lệnh. Có thể đặt `CHROME_PATH` hoặc `SPT_DASHBOARD_ORIGIN`. Ảnh kiểm tra lưu ở `.runtime/dashboard-review/` tại root.
+
+Đặt `SPT_DASHBOARD_MODE=diagnostic` khi chạy kiểm thử trình duyệt với một MPU thật và Dashboard connected. Kiểm thử sẽ bắt đầu và kết thúc một phiên chẩn đoán rồi mở lịch sử để xác nhận bản tổng kết đã lưu.
 
 ## Công cụ kiểm chứng F02.1
 

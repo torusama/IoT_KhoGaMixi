@@ -1,6 +1,6 @@
 # MQTT contract v2
 
-Validator thực thi: `backend/integrations/mqtt/protocol.js`; ví dụ có thể kiểm tra: `backend/integrations/mqtt/examples/`. Đây là contract cho thiết bị v2, chưa được firmware hiện tại hỗ trợ đầy đủ. Không tự chuyển dữ liệu v1 thành dữ liệu phiên v2.
+Validator thực thi nằm ở `backend/integrations/mqtt/protocol.js`. Ví dụ có thể kiểm tra ở `backend/integrations/mqtt/examples/`. Firmware ESP32 phát MQTT v2 cho `measurement_only`; các khả năng tùy thiết bị được công bố trong snapshot cấu hình.
 
 ## Topic và QoS
 
@@ -22,7 +22,7 @@ PubSubClient hiện tại chỉ publish QoS 0; không coi PUBACK là ACK thực 
 
 Message thiết bị có `schema_version:2`, `device_id`, `boot_id`, `t_mono_us` số nguyên an toàn không âm. Các ID không dùng từ dành riêng `constructor`, `prototype`, `__proto__`. `boot_id` mới mỗi lần boot; `t_mono_us` lấy từ clock đơn điệu 64 bit, không là Unix time. `ts_unix_ms` là UTC nếu đã đồng bộ, có thể null/vắng khi chưa có. Backend thêm `received_at_ms` riêng.
 
-Message thuộc phiên có `session_id` do backend cấp trong START. ID gắn vào frame ngay khi thu nhận. Số thứ tự là integer an toàn không âm; các summary/event ID phải ổn định qua retry. Mọi giá trị số phải hữu hạn; không gửi NaN/Infinity. `__spt_type__` được dành riêng cho lớp lưu trữ, không dùng trong payload.
+Message thuộc phiên có `session_id` do backend cấp trong START. ESP32 đánh dấu phiên lúc thu nhận, dùng mẫu tích lũy theo thời gian và bỏ qua mẫu còn trong hàng đợi từ phiên khác. Số thứ tự là integer an toàn không âm; các summary/event ID phải ổn định qua retry. Mọi giá trị số phải hữu hạn; không gửi NaN/Infinity. `__spt_type__` được dành riêng cho lớp lưu trữ, không dùng trong payload.
 
 ## State và cấu hình
 
@@ -44,6 +44,8 @@ State heartbeat mục tiêu mỗi giây, có `online:true`, `state_seq` tăng th
 
 Khoảng cách >0, ≤1000 mm là giới hạn kiểm tra cấu hình bản đầu, không là ngưỡng giải phẫu. Bốn kênh sensor khác nhau trong 0–7. Mapping mặc định index 0–3=P1–P4, từ trên xuống; phải xác minh dây/gá thật. Khi có reference, `reference_rev` khác null và `reference` chứa cùng revision và `pitch_deg[4]`; bias/axis mapping là hiệu chuẩn thiết bị riêng.
 
+Snapshot có thể khai báo `diagnostic_only:true` với `mounting_confirmed:false`, `distances_mm:null`, `reference_rev:null` và `reference:null`. Backend cho START `measurement_only` dạng này, còn firmware yêu cầu ít nhất một kênh có mẫu mới hợp lệ qua preflight. `pitch_deg` và `sensor_quality` vẫn có bốn phần tử theo vị trí P1→P4. Các kênh thiếu ghi `null` và `MISSING`. Cấu hình có thể đặt `reference_supported:false` hoặc `vibration_supported:false` để công bố tính năng chưa hỗ trợ. Khi vắng các cờ này, thiết bị v2 hiện có tiếp tục theo hợp đồng cũ.
+
 State RUNNING nên kèm `started_at_mono_us`, `started_at_unix_ms` nếu biết; kèm `last_command_id`, `last_closed_session_id` để phục hồi mất ACK. LWT tối thiểu `schema_version/device_id/boot_id/online:false`. LWT sai boot bị bỏ qua. Retained state không chứng minh online; state trùng/lùi sequence không làm mới heartbeat. Mặc định 6 giây stale, 15 giây offline, cấu hình được.
 
 ## Commands
@@ -52,7 +54,7 @@ Mọi lệnh có `schema_version`, `device_id`, `command_id`, `command`, `target
 
 | Command | Trường bổ sung | Điều kiện |
 |---|---|---|
-| START | `session_id`, `mode:measurement_only/reference`, `preflight_timeout_ms:5000` | IDLE, đủ sensor/cấu hình/hướng lắp/tín hiệu; reference mode cần mốc |
+| START | `session_id`, `mode:measurement_only/reference`, `preflight_timeout_ms:5000` | IDLE, đủ sensor/cấu hình/hướng lắp/tín hiệu; chế độ chẩn đoán cho phép một MPU; reference mode cần mốc |
 | STOP | `session_id` | Chỉ dừng đúng phiên RUNNING |
 | SET_REFERENCE | `reference_rev`, `capture:current_stable`, `posture:seated/standing` | IDLE; lấy mốc theo hướng dẫn, mặc định tư thế ngồi nếu request cũ bỏ qua |
 | SET_REMINDER | `enabled:boolean` | Bật cần có reference; tắt không ngừng thu nhận |

@@ -17,6 +17,7 @@ try {
     '-I' + path.join(repositoryRoot, 'hardware/firmware/include'),
     path.join(__dirname, 'angle_calculator.test.cpp'),
     path.join(repositoryRoot, 'hardware/firmware/src/angle_calculator.cpp'),
+    path.join(repositoryRoot, 'hardware/firmware/src/measurement.cpp'),
     '-o', executable
   ], { encoding: 'utf8', windowsHide: true });
   if (compilation.error) throw compilation.error;

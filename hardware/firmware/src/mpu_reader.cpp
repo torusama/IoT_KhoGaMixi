@@ -18,20 +18,26 @@ static int16_t readInt16() {
 }
 
 // Read one MPU6050
-bool readPerMPU(uint8_t channel, MPUData *data) {
-    if (data == nullptr || channel >= MPU_COUNT) {
-        return false;
+static bool readPerMPU(uint8_t index, MPUData *data) {
+    data->valid = false;
+    data->quality = SensorQuality::Missing;
+    if (!sensorReady(index)) {
+        static uint32_t lastRetry[MPU_COUNT] = {};
+        const uint32_t now = millis();
+        if (now - lastRetry[index] < 1000) return false;
+        lastRetry[index] = now;
+        if (!initializeSensor(index)) return false;
     }
 
-    data->valid = false;
+    data->quality = SensorQuality::ReadError;
 
     // Step 1: Select MPU via TCA9548A
-    if (!selectTCAChannel(channel)) {
+    if (!selectSensor(index)) {
         return false;
     }
 
     // Step 2: Set register address
-    Wire.beginTransmission(MPU_ADDR);
+    Wire.beginTransmission(sensorAddress());
     Wire.write(ACCEL_XOUT_H);
 
     if (Wire.endTransmission(false) != 0) {
@@ -39,7 +45,7 @@ bool readPerMPU(uint8_t channel, MPUData *data) {
     }
 
     // Step 3: Read 14 consecutive bytes
-    if (Wire.requestFrom(MPU_ADDR, (uint8_t)14) != 14) {
+    if (Wire.requestFrom(sensorAddress(), (uint8_t)14) != 14) {
         return false;
     }
 
@@ -66,6 +72,7 @@ bool readPerMPU(uint8_t channel, MPUData *data) {
     // Step 6: Timestamp and validation
     data->timestamp = micros();
     data->valid = true;
+    data->quality = SensorQuality::Ok;
 
     return true;
 }
@@ -73,6 +80,6 @@ bool readPerMPU(uint8_t channel, MPUData *data) {
 // Read all four sensors
 void readAllMPU(MPUData data[4]) {
     for (uint8_t i = 0; i < MPU_COUNT; i++) {
-        readPerMPU(i, &data[i]);
+        if (!readPerMPU(i, &data[i]) && data[i].quality == SensorQuality::ReadError) invalidateSensor(i);
     }
 }

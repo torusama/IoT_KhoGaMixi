@@ -4,14 +4,14 @@ Hệ thống dùng ESP32 và bốn MPU6050 để ước lượng đường cong 
 
 ## Đọc phần này trước khi nối mạch
 
-**Backend và dashboard có thể chạy chung với simulator MQTT v2.** Firmware ESP32 hiện còn dùng schema cũ và cần nâng lên v2 để gửi dữ liệu cảm biến vào cùng luồng.
+**ESP32 và simulator đều có thể kết nối backend bằng MQTT v2.** Có thể kiểm tra đường truyền và phiên chẩn đoán bằng một MPU6050 trên mạch thật.
 
 | Chặng | Hiện trạng đã đối chiếu source |
 |---|---|
-| MPU6050 → ESP32 | Có đọc bốn kênh TCA9548A và tính Pitch; cần kiểm chứng trên mạch thật |
-| ESP32 → MQTT broker | Có code Wi-Fi và publish JSON cũ; cấu hình còn placeholder, chưa gửi username/password |
+| MPU6050 → ESP32 | Đọc qua TCA9548A hoặc thử một MPU nối trực tiếp |
+| ESP32 → MQTT broker | Xác thực bằng tài khoản thiết bị và gửi MQTT v2 |
 | Broker → backend | Có MQTT subscriber, validator v2, quản lý phiên, lưu trữ và REST/SSE; đã kiểm thử bằng simulator |
-| Firmware hiện tại → backend v2 | **Chưa nối được trực tiếp**: thiếu auth và schema/boot/session/state/sequence/revision v2 |
+| Firmware → backend v2 | Hỗ trợ heartbeat, START/STOP, telemetry, tổng kết và phiên chẩn đoán |
 | Backend → dashboard cổng 1881 | `npm run connected` đọc API để hiển thị góc, mốc cá nhân, trạng thái phiên và lịch sử |
 | Dashboard Simulation | Chạy độc lập, dữ liệu tự sinh trong model; không chứng minh đang nhận ESP32 |
 | USB/Serial → backend | **Chưa có** bộ nhận dữ liệu Serial; USB hiện để nạp, cấp nguồn và xem log |
@@ -21,7 +21,7 @@ Hệ thống dùng ESP32 và bốn MPU6050 để ước lượng đường cong 
 ```mermaid
 flowchart LR
     Sensors[4 MPU6050] -->|I2C qua TCA9548A| Device[ESP32]
-    Device -.->|Cần hoàn thiện auth và firmware v2| Broker[MQTT broker]
+    Device -->|MQTT v2 có xác thực| Broker[MQTT broker]
     Simulator[Simulator v2] -->|Đường đã kiểm thử| Broker
     Broker --> Receiver[Node-RED: nhận và xác thực]
     Receiver --> Store[File hoặc Firebase]
@@ -119,14 +119,10 @@ Kỳ vọng `mqtt_connected=true`, `protocol_version=2` và state của simulato
 
 Làm theo thứ tự trong [hướng dẫn tích hợp](docs/device-integration.md):
 
-1. Đấu mạch, nạp và kiểm tra `MPU 0..3: READY` qua Serial 115200.
-2. Đưa broker ra địa chỉ LAN mà ESP32 truy cập được, giữ auth/ACL. `127.0.0.1` trên ESP32 không phải máy tính của bạn.
-3. Hoàn thiện MQTT credential và firmware v2: state/heartbeat, boot, command/session, ACK, revision và payload. Firmware hiện tại **chưa có đủ các phần này**.
-4. Dừng simulator cùng device/client ID. Xác nhận state thiết bị thật, START applied, telemetry và dữ liệu lưu được qua API.
-5. Hoàn thiện adapter REST/SSE→Dashboard và đường gửi lệnh. Chỉ đổi `SPT_MODE` không tự nối frontend với backend.
-6. Kiểm tra timestamp, chất lượng từng sensor, quy ước góc và đồng bộ trước khi gọi F02.1. Một timestamp tổng chưa chứng minh bốn mẫu đồng bộ.
-
-Không đổi validator để nhận JSON cũ bằng cách tự gán boot/session/góc 0. Những trường đó phải có căn cứ từ quá trình thu nhận và quản lý phiên.
+1. Cấu hình Wi-Fi và tài khoản thiết bị trong `device_config.local.h`, rồi nạp firmware.
+2. Dừng simulator dùng cùng device ID. Khởi động một broker LAN có auth/ACL và trỏ ESP32 cùng backend về broker đó.
+3. Chạy Dashboard ở chế độ `connected`. Với một MPU, kiểm tra giá trị pitch lúc IDLE, START/STOP và bản tổng kết phiên chẩn đoán.
+4. Xác nhận đủ bốn kênh và khoảng cách lắp thực tế trước khi nghiệm thu đường cong.
 
 ## 5. Các cổng và cách kết nối
 
@@ -142,7 +138,7 @@ Không đổi validator để nhận JSON cũ bằng cách tự gán boot/sessio
 
 | Thư mục | Nội dung |
 |---|---|
-| `hardware/firmware/` | PlatformIO/Arduino: I2C, lọc góc, FreeRTOS queue, MQTT legacy |
+| `hardware/firmware/` | PlatformIO/Arduino: I2C, lọc góc, FreeRTOS queue, MQTT v2 |
 | `backend/` | Node-RED, MQTT v2, API, persistence, broker/config và simulator |
 | `frontend/dashboard/` | Dashboard 2.0, state machine demo, Vue/CSS và flow sinh ra |
 | `frontend/assets/js/posture-api.js` | Client REST/SSE có Bearer token, dùng bởi adapter dashboard |

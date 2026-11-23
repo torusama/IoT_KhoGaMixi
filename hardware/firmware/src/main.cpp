@@ -1,99 +1,65 @@
-
 #include <Arduino.h>
-#include "data_types.h"
-#include "sensor_setup.h"
-#include "mpu_reader.h"
+#include <esp_timer.h>
+
 #include "angle_calculator.h"
+#include "mpu_reader.h"
 #include "mqtt_handler.h"
+#include "sensor_setup.h"
 
-QueueHandle_t frameQueue;
+static QueueHandle_t frameQueue;
+constexpr uint32_t MaxSensorSkewUs = 20000;
 
-void sensorTask(void* parameter) {
+static void sensorTask(void *) {
     MPUData raw[4] = {};
-    ProcessedMPUData processed = {};
+    ProcessedMPUData filtered = {};
+    uint64_t sampleSeq = 0;
 
-    TickType_t lastWake = xTaskGetTickCount();
-
+    TickType_t wake = xTaskGetTickCount();
     while (true) {
-        if (isMeasurementRunning()) {
-            readAllMPU(raw);
-            filterMPUData(raw, &processed);
-
-            xQueueOverwrite(frameQueue, &processed);
-        } else {
-            resetAngleFilter();
-            xQueueReset(frameQueue);
+        SensorFrame frame = {};
+        frame.timeUs = esp_timer_get_time();
+        frame.sampleSeq = ++sampleSeq;
+        frame.sessionGeneration = currentSessionGeneration();
+        readAllMPU(raw);
+        const uint32_t acquisitionEnd = micros();
+        for (auto &reading : raw) {
+            if (reading.valid && acquisitionEnd - reading.timestamp > MaxSensorSkewUs) {
+                reading.valid = false;
+                reading.quality = SensorQuality::Stale;
+            }
         }
+        filterMPUData(raw, &filtered);
 
-        vTaskDelayUntil(
-            &lastWake, pdMS_TO_TICKS(20)
-        );
+        for (uint8_t index = 0; index < 4; ++index) {
+            frame.pitch[index] = filtered.pitch[index];
+            frame.quality[index] = raw[index].valid && !filtered.status[index] ? SensorQuality::Motion : raw[index].quality;
+        }
+        xQueueSend(frameQueue, &frame, 0);
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }
 }
 
-void mqttTask(void* parameter) {
-    ProcessedMPUData latest = {};
-    bool hasFrame = false;
-    uint32_t lastPublish = millis();
-
+static void mqttTask(void *) {
+    SensorFrame frame;
     while (true) {
+        for (uint8_t index = 0; index < 16 && xQueueReceive(frameQueue, &frame, 0) == pdTRUE; ++index) handleSensorFrame(frame);
         loopMQTT();
-
-        // Obtain latest frame without blocking
-        if (xQueueReceive(frameQueue, &latest, 0) == pdTRUE) {
-            hasFrame = true;
-        }
-
-        uint32_t now = millis();
-
-        if (!isMeasurementRunning()) {
-            hasFrame = false;
-        }
-
-        if (hasFrame &&
-            isMeasurementRunning() &&
-            now - lastPublish >= getPublishIntervalMs()) {
-
-            if (publishMPUData(latest)) {
-                // Do not resend the same frame
-                hasFrame = false;
-            }
-
-            lastPublish = now;
-        }
-
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
 void setup() {
     Serial.begin(115200);
-
     setupSensors();
     resetAngleFilter();
-
-    frameQueue = xQueueCreate(
-        1, sizeof(ProcessedMPUData)
-    );
-
-    if (frameQueue == nullptr) {
-        Serial.println("Queue creation failed");
+    frameQueue = xQueueCreate(64, sizeof(SensorFrame));
+    if (!frameQueue) {
+        Serial.println("Sensor queue creation failed");
         return;
     }
-
     setupMQTT();
-
-    xTaskCreatePinnedToCore(
-        sensorTask, "SensorTask",
-        4096, nullptr, 2, nullptr, 1
-    );
-
-    xTaskCreatePinnedToCore(
-        mqttTask, "MQTTTask",
-        8192, nullptr, 1, nullptr, 0
-    );
+    xTaskCreatePinnedToCore(sensorTask, "SensorTask", 4096, nullptr, 2, nullptr, 1);
+    xTaskCreatePinnedToCore(mqttTask, "MQTTTask", 8192, nullptr, 1, nullptr, 0);
 }
 
-void loop() {
-    vTaskDelay(pdMS_TO_TICKS(1000));
-}
+void loop() { vTaskDelay(pdMS_TO_TICKS(1000)); }

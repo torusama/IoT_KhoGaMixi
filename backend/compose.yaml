@@ -3,7 +3,7 @@ services:
     image: eclipse-mosquitto:2
     restart: unless-stopped
     ports:
-      - "127.0.0.1:1883:1883"
+      - "${MQTT_PUBLISHED_HOST:-127.0.0.1}:${MQTT_LISTEN_PORT:-1883}:1883"
     volumes:
       - ./infrastructure/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./.runtime/mosquitto/passwords:/mosquitto/config/passwords:ro

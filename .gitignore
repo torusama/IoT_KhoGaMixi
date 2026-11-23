@@ -18,6 +18,9 @@ secrets/
 # Local review documents
 /review/
 
+# Local ESP32 diagnostics
+/test/
+
 # Temporary files
 *.tmp
 *.temp

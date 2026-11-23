@@ -1,6 +1,6 @@
 <template>
 <div class="spt" v-if="s">
-  <div class="page-topline"><span class="brand-caption"><i class="brand-dot"></i> SMART POSTURE TRACKER</span><span class="banner" :class="{prod:!s.simulated && s.mode!=='demo'}">{{s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
+  <div class="page-topline"><span class="brand-caption"><i class="brand-dot"></i> SMART POSTURE TRACKER</span><span class="banner" :class="{prod:!s.simulated && s.mode!=='demo'}">{{s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
   <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'KHÔNG GIAN THEO DÕI CỦA BẠN':'GÓC NHÌN CÁ NHÂN'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Dashboard'?'Hiểu chuyển động của lưng. Theo dõi từng thay đổi nhỏ.':page==='History'?'Nhìn lại các phiên theo dõi và ghi chú của bạn.':page==='Progress'?'Quan sát thay đổi theo thời gian, trong cùng điều kiện đo.':'Thiết lập cảm biến và những lời nhắc phù hợp với bạn.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:s.connection!=='online'}"><i></i>{{s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
   <div v-if="s.error" class="alert" role="alert">{{s.error}}</div><div v-if="s.notice" class="notice">{{s.notice}}</div>
   <template v-if="page==='Dashboard'">
@@ -35,7 +35,7 @@
               <div class="view-orientation">Sau <span>⟶</span> Trước cơ thể</div>
             </template>
           </div>
-          <div class="curve-footer"><span><i></i> Minh họa từ dữ liệu mô phỏng</span><span>Không dùng để chẩn đoán y khoa</span></div>
+          <div class="curve-footer"><span v-if="s.mode==='demo' || s.simulated"><i></i> Minh họa từ dữ liệu mô phỏng</span><span>Không dùng để chẩn đoán y khoa</span></div>
           <div v-if="s.mode==='demo'" class="posture-presets"><span>Khám phá chuyển động</span><div class="preset-buttons"><button v-for="scenario in scenarios.slice(0,3)" :key="scenario[0]" class="preset-button" :class="{active:s.scenario===scenario[0]}" :aria-pressed="s.scenario===scenario[0]" @click="dispatch({kind:'scenario',value:scenario[0]})"><svg viewBox="0 0 24 30" aria-hidden="true"><circle cx="13" cy="5" r="3"/><path :d="scenario[0]==='straight'?'M12 12 L12 26':scenario[0]==='c'?'M15 12 Q7 16 12 26':'M14 12 C4 16 19 21 10 26'"/></svg>{{scenario[1]}}</button></div></div>
         </div>
         <div class="card signal-card"><div class="card-heading"><div><span class="eyebrow">NHỮNG THAY ĐỔI NHỎ</span><h2>Chuyển động gần đây</h2></div><span class="chart-period">120 mẫu gần nhất</span></div><div class="series"><label v-for="(name,index) in names" :key="name" :style="{'--series-color':colors[index]}"><input type="checkbox" v-model="selected" :value="index"> {{name}}</label></div><div class="plot-wrap"><span class="plot-unit">Góc nghiêng (°)</span><div class="signal-chart"><div class="y-labels" aria-hidden="true"><span>30°</span><span>0°</span><span>−30°</span></div><svg class="timeline" viewBox="0 0 600 180" preserveAspectRatio="none" aria-label="Diễn biến các góc theo thời gian"><line v-for="lineY in [30,60,90,120,150]" :key="lineY" x1="0" :y1="lineY" x2="600" :y2="lineY" stroke="#e4e8ee" stroke-width="1"/><path v-for="index in selected" :key="index" :d="timeline(index)" fill="none" :stroke="colors[index]" stroke-width="2"/></svg></div><div class="chart-axis"><span>{{timeLabel(s.samples?.[0]?.t)}}</span><span>{{timeLabel(s.samples?.[s.samples.length-1]?.t)}}</span></div></div><p class="muted">Khoảng trống trên biểu đồ là lúc dữ liệu chưa hợp lệ.</p></div>
@@ -44,9 +44,9 @@
         <div class="card session-panel"><span class="eyebrow">DÀNH THỜI GIAN CHO BẠN</span><div class="session-panel-title"><h2>{{s.session==='active'?'Bạn đang theo dõi':'Bắt đầu một phiên mới'}}</h2><span class="session-state" :class="{running:s.session==='active'}">{{s.pending?.status==='unknown'?'Chưa xác định':s.pending?'Chờ xác nhận':s.session==='active'?'Đang đo':'Sẵn sàng'}}</span></div><p>Kiểm tra cảm biến và bắt đầu khi bạn sẵn sàng.</p>
           <label v-if="s.mode==='connected' && s.session==='idle' && s.referenceReady"><input type="checkbox" v-model="useReference" :disabled="!!s.pending"> So với mốc cá nhân trong phiên</label>
           <div class="session-big-clock">{{s.session==='active'?clockTime(Date.now()-s.started):'00:00'}}</div>
-          <button v-if="s.session!=='active'" class="start-session" @click="startSession" :disabled="!!s.pending || s.session!=='idle' || !s.valid || s.connection!=='online'"><span>▶</span> {{s.pending?'Đang chờ xác nhận…':'Bắt đầu theo dõi'}} <span>↗</span></button>
+          <button v-if="s.session!=='active'" class="start-session" @click="startSession" :disabled="!!s.pending || s.session!=='idle' || !(s.diagnosticOnly?s.diagnosticSensorReady:s.valid) || s.connection!=='online'"><span>▶</span> {{s.pending?'Đang chờ xác nhận…':s.diagnosticOnly?'Bắt đầu thử cảm biến':'Bắt đầu theo dõi'}} <span>↗</span></button>
           <button v-else class="start-session stop-session" @click="command('STOP_SESSION')" :disabled="!!s.pending || s.connection!=='online'"><span>■</span> {{s.pending?'Đang kết thúc…':'Kết thúc phiên'}}</button>
-          <p class="session-caption">{{s.mode==='demo'?'Phiên trải nghiệm trong bộ nhớ':'Trạng thái phiên theo xác nhận của thiết bị'}}</p>
+          <p class="session-caption">{{s.mode==='demo'?'Phiên trải nghiệm trong bộ nhớ':s.diagnosticOnly?'Phiên chẩn đoán hiển thị từng MPU đang hoạt động.':'Trạng thái phiên theo xác nhận của thiết bị'}}</p>
         </div>
         <div class="card angles-panel"><div class="card-heading"><div><span class="eyebrow">BỐN ĐIỂM KẾT NỐI</span><h2>Từng vùng lưng</h2></div><span class="muted">Góc nghiêng · °</span></div><div class="sensor-readings"><button class="sensor-reading" v-for="(name,index) in ['Lưng trên','Giữa trên','Giữa dưới','Lưng dưới']" :key="name" :class="{selected:activeSensor===index,unavailable:s.sensorStatus?.[index]!=='ok'}" @mouseenter="activeSensor=index" @mouseleave="activeSensor=null" @focus="activeSensor=index" @blur="activeSensor=null"><span class="sensor-number" :style="{'--sensor-color':colors[index]}">P{{index+1}}</span><span class="sensor-reading-name"><b>{{name}}</b><small>{{s.sensorStatus?.[index]==='ok'?'Có dữ liệu':'Chưa có dữ liệu'}}</small></span><strong>{{finite(s.pitch?.[index])?fmt(s.pitch[index])+'°':'—'}}</strong></button></div><details class="relative-details"><summary>Góc giữa hai vùng lưng <span>⌄</span></summary><div class="relative-tiles"><div v-for="(name,index) in ['Trên − giữa trên','Giữa trên − giữa dưới','Giữa dưới − dưới']" :key="name"><small>{{name}}</small><strong>{{finite(s.relative?.[index])?fmt(s.relative[index])+'°':'—'}}</strong></div></div><p>Góc của cảm biến phía trên trừ góc cảm biến phía dưới.</p></details><div class="sensor-updated">Cập nhật {{timeLabel(s.updated)}} <span>•</span> {{s.mode==='demo'?'Mô phỏng':'Thiết bị'}}</div></div>
         <div class="card reference-panel"><span class="eyebrow">MỘT ĐIỂM ĐỂ SO SÁNH</span><h2>Mốc của riêng bạn</h2><p>{{s.reference?'Mốc đã được lưu. Bật so sánh để xem thay đổi trên đường lưng.':'Lưu tư thế hiện tại làm mốc để quan sát thay đổi trong những lần đo sau.'}}</p>
@@ -64,7 +64,7 @@
     <div class="section"><div><span class="eyebrow">NHẬT KÝ PHIÊN ĐO</span><h2>Nhìn lại các phiên của bạn</h2></div><span class="muted">{{filtered.length}} phiên</span></div>
     <div class="card history-list"><div class="section compact"><div><h2>Danh sách phiên</h2><p>Chọn một phiên để xem chi tiết và dữ liệu đã ghi.</p></div><div class="actions"><label>Từ ngày <input type="date" v-model="from"></label><label>Đến ngày <input type="date" v-model="to"></label></div></div>
       <div v-if="!filtered.length" class="empty">Chưa có phiên trong khoảng thời gian này.</div>
-      <button v-for="h in filtered" :key="h.id" class="history-row" :class="{active:chosenId===h.id}" @click="chooseSession(h)"><span class="session-icon">↗</span><span class="session-main"><b>{{h.id}}</b><small>{{date(h.started)}} <span v-if="h.simulated">· Mô phỏng</span></small></span><span class="session-time">{{duration(elapsed(h))}}<small>Thời gian phiên</small></span><span class="session-time">{{duration(h.validMs)}}<small>Dữ liệu hợp lệ</small></span><span class="session-link">Xem chi tiết →</span></button>
+      <button v-for="h in filtered" :key="h.id" class="history-row" :class="{active:chosenId===h.id}" @click="chooseSession(h)"><span class="session-icon">↗</span><span class="session-main"><b>{{h.id}}</b><small>{{date(h.started)}} <span v-if="h.simulated">· Mô phỏng</span><span v-else-if="h.diagnosticOnly">· Chẩn đoán cảm biến</span></small></span><span class="session-time">{{duration(elapsed(h))}}<small>Thời gian phiên</small></span><span class="session-time">{{duration(h.validMs)}}<small>Dữ liệu hợp lệ</small></span><span class="session-link">Xem chi tiết →</span></button>
       <div v-if="s.mode==='connected'" class="actions">
         <button class="secondary" @click="dispatch({kind:'historyRefresh',id:chosenId})">Làm mới lịch sử</button>
         <button v-if="s.historyCursor" class="secondary" @click="dispatch({kind:'historyMore'})">Tải phiên cũ hơn</button>
@@ -108,7 +108,8 @@
         </div>
         <p v-if="s.session!=='idle'">Kết thúc phiên trước khi đổi mốc.</p>
         <label><input type="checkbox" v-model="guidedConfirmation" :disabled="!!s.pending || s.session!=='idle'"> Tôi đã vào tư thế tham chiếu và sẵn sàng giữ yên.</label>
-        <div class="actions"><button @click="saveReference" :disabled="!guidedConfirmation || !!s.pending || s.connection!=='online' || s.session!=='idle' || !s.mountingConfirmed">Bắt đầu lấy mốc</button></div>
+        <p v-if="!s.referenceSupported">Firmware của thiết bị này chưa hỗ trợ lấy mốc cá nhân.</p>
+        <div class="actions"><button @click="saveReference" :disabled="!s.referenceSupported || !guidedConfirmation || !!s.pending || s.connection!=='online' || s.session!=='idle' || !s.mountingConfirmed">Bắt đầu lấy mốc</button></div>
         <div v-if="s.referenceCapture" role="status">
           <p>{{captureLabel}} · {{(s.referenceCapture.stable_ms/1000).toFixed(1)}} / {{(s.referenceCapture.required_ms/1000).toFixed(1)}} giây</p>
           <progress :value="s.referenceCapture.stable_ms" :max="s.referenceCapture.required_ms" aria-label="Thời gian cảm biến ổn định"></progress>
@@ -277,7 +278,7 @@ export default {
       this.dispatch({ kind: 'command', command: commandType, payload: payload });
     },
     startSession() {
-      this.command('START_SESSION', { mode: this.useReference && this.s.referenceReady ? 'reference' : 'measurement_only' });
+      this.command('START_SESSION', { mode: !this.s.diagnosticOnly && this.useReference && this.s.referenceReady ? 'reference' : 'measurement_only' });
     },
     saveReference() {
       this.command('SAVE_REFERENCE', { posture: this.posture, guided_confirmation: this.guidedConfirmation });

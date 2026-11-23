@@ -13,8 +13,10 @@ constexpr uint8_t SCL_PIN = 22;
 
 constexpr uint8_t MPU_COUNT = 4;
 
-// Initialize ESP32 I2C + four MPU6050
-bool setupSensors();
-
-// Select a channel on TCA9548A
-bool selectTCAChannel(uint8_t channel);
+void setupSensors();
+bool usesMultiplexer();
+bool selectSensor(uint8_t index);
+uint8_t sensorAddress();
+bool sensorReady(uint8_t index);
+bool initializeSensor(uint8_t index);
+void invalidateSensor(uint8_t index);

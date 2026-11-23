@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <limits>
 #include "angle_calculator.h"
+#include "measurement.h"
 
 static uint32_t testClockMicroseconds = 1000000;
 uint32_t micros() { return testClockMicroseconds; }
@@ -105,4 +106,35 @@ int main() {
     filterMPUData(nullptr, &result);
     filterMPUData(readings, nullptr);
     std::puts("PASS: long gap resets prediction, null pointers are ignored");
+
+    SensorFrame frame{10000000, 1, {32, 22, 12, 5},
+        {SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok}};
+    assert(relativeDegrees(frame, 0) == 10 && relativeDegrees(frame, 2) == 7);
+    SpineCurve curve;
+    const float lengths[] = {61, 72, 83};
+    assert(buildSpineCurve(frame, lengths, curve));
+    // Cross-check against shared/geometry/spine2d.js for the same unequal lengths.
+    assert(std::abs(curve.nodesMm[1][0] - 12.260552631278191) < 1e-8);
+    assert(std::abs(curve.nodesMm[3][1] - 205.08629610825602) < 1e-8);
+    assert(std::abs(curve.kappaPerMm[2] - 0.002861195495072671) < 1e-10);
+    std::puts("PASS: v2 relative sign and geometry agree with shared core");
+
+    MeasurementTime coverage;
+    coverage.startedUs = frame.timeUs;
+    bool gap = false;
+    assert(coverage.record(frame, gap) && !gap);
+    frame.timeUs += 21000;
+    ++frame.sampleSeq;
+    assert(coverage.record(frame, gap) && !gap && coverage.validMs == 21);
+    frame.timeUs += 21000;
+    frame.sampleSeq += 2;
+    assert(coverage.record(frame, gap) && gap && coverage.validMs == 21);
+    frame.timeUs += 21000;
+    ++frame.sampleSeq;
+    frame.quality[1] = SensorQuality::Missing;
+    assert(coverage.record(frame, gap) && !gap && coverage.validMs == 21);
+    assert(hasValidSensor(frame) && !hasCompleteMeasurement(frame));
+    assert(std::isnan(relativeDegrees(frame, 0)) && !buildSpineCurve(frame, lengths, curve));
+    assert(!coverage.record(frame, gap) && coverage.elapsedMs(frame.timeUs) == 63);
+    std::puts("PASS: v2 counts complete sample intervals and preserves gaps");
 }

@@ -31,7 +31,12 @@ async function createDevBroker({ port = 1883, host = '127.0.0.1', username, pass
   };
   broker.on('clientError', () => {});
   const server = net.createServer(broker.handle);
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  } catch (error) {
+    await new Promise(resolve => broker.close(resolve));
+    throw error;
+  }
   return { broker, server, port: server.address().port,
     async close() { await new Promise(resolve => broker.close(resolve)); await new Promise(resolve => server.close(resolve)); } };
 }
@@ -39,9 +44,13 @@ if (require.main === module) {
   (async () => {
     if (process.env.NODE_ENV === 'production') throw new Error('Development broker must not be used for production');
     const device = process.env.DEVICE_ID || 'esp32_01';
-    const instance = await createDevBroker({ username: process.env.MQTT_USERNAME, password: process.env.MQTT_PASSWORD,
+    const host = process.env.MQTT_LISTEN_HOST || '127.0.0.1';
+    const port = Number(process.env.MQTT_LISTEN_PORT || 1883);
+    if (!net.isIPv4(host) || host === '0.0.0.0') throw new Error('MQTT_LISTEN_HOST must be a specific local IPv4 address');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid MQTT_LISTEN_PORT');
+    const instance = await createDevBroker({ host, port, username: process.env.MQTT_USERNAME, password: process.env.MQTT_PASSWORD,
       devices: { [device]: process.env.DEVICE_MQTT_PASSWORD } });
-    console.log(`Authenticated development MQTT broker listening at 127.0.0.1:${instance.port}`);
+    console.log(`Authenticated development MQTT broker listening at ${host}:${instance.port}`);
     let stopping = false;
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (!stopping) { stopping = true; await instance.close(); } });
   })().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -28,7 +28,7 @@ Danh sách phân trang dùng `limit` 1–200 (mặc định 50), `before` lấy 
 {"command":"START","command_id":"ui_start_001","mode":"measurement_only"}
 ```
 
-`mode:reference` yêu cầu mốc đã xác nhận. Backend cấp `session_id`; dùng ID đó cho STOP:
+`mode:reference` yêu cầu mốc đã xác nhận. Khi state công bố `config.diagnostic_only:true`, `measurement_only` có thể thử đường truyền với một MPU mà chưa xác nhận cách lắp. Phiên đó có `meta.diagnostic_only:true`. Backend cấp `session_id` cho STOP.
 
 ```json
 {"command":"STOP","command_id":"ui_stop_001","session_id":"ses_ID_FROM_START"}

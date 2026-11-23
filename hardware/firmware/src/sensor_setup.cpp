@@ -1,5 +1,6 @@
 
 #include "sensor_setup.h"
+#include "device_config.h"
 
 // MPU6050 registers
 constexpr uint8_t PWR_MGMT_1  = 0x6B;
@@ -8,9 +9,17 @@ constexpr uint8_t GYRO_CONFIG = 0x1B;
 constexpr uint8_t ACCEL_CONFIG = 0x1C;
 constexpr uint8_t CONFIG_REG  = 0x1A;
 
+static bool multiplexerPresent = false;
+static bool initialized[MPU_COUNT] = {};
+static uint8_t selectedAddress = MPU_ADDR;
+
+bool usesMultiplexer() { return multiplexerPresent; }
+uint8_t sensorAddress() { return selectedAddress; }
+bool sensorReady(uint8_t index) { return initialized[index]; }
+
 // Write one byte to an MPU register
 static bool writeMPURegister(uint8_t reg, uint8_t value) {
-    Wire.beginTransmission(MPU_ADDR);
+    Wire.beginTransmission(selectedAddress);
     Wire.write(reg);
     Wire.write(value);
 
@@ -19,14 +28,14 @@ static bool writeMPURegister(uint8_t reg, uint8_t value) {
 
 // Read one MPU register
 static bool readMPURegister(uint8_t reg, uint8_t &value) {
-    Wire.beginTransmission(MPU_ADDR);
+    Wire.beginTransmission(selectedAddress);
     Wire.write(reg);
 
     if (Wire.endTransmission(false) != 0) {
         return false;
     }
 
-    if (Wire.requestFrom(MPU_ADDR, (uint8_t)1) != 1) {
+    if (Wire.requestFrom(selectedAddress, (uint8_t)1) != 1) {
         return false;
     }
 
@@ -35,23 +44,17 @@ static bool readMPURegister(uint8_t reg, uint8_t &value) {
 }
 
 // Select one TCA9548A channel
-bool selectTCAChannel(uint8_t channel) {
-    if (channel >= 8) {
-        return false;
-    }
-
+bool selectSensor(uint8_t index) {
+    if (!multiplexerPresent) return index == DirectSensorIndex;
+    selectedAddress = MPU_ADDR;
     Wire.beginTransmission(TCA_ADDR);
-    Wire.write(1u << channel);
+    Wire.write(1u << SensorChannels[index]);
 
     return Wire.endTransmission() == 0;
 }
 
 // Initialize one MPU6050
-static bool setupPerMPU(uint8_t channel) {
-    if (!selectTCAChannel(channel)) {
-        return false;
-    }
-
+static bool setupMPU() {
     uint8_t id;
 
     // Check sensor identity
@@ -68,7 +71,7 @@ static bool setupPerMPU(uint8_t channel) {
         return false;
     }
 
-    delay(100); // Startup only
+    delay(30);
 
     // Gyroscope: +/- 250 degrees/second
     if (!writeMPURegister(GYRO_CONFIG, 0x00)) {
@@ -89,15 +92,32 @@ static bool setupPerMPU(uint8_t channel) {
 }
 
 // Initialize I2C and four sensors
-bool setupSensors() {
+bool initializeSensor(uint8_t index) {
+    initialized[index] = false;
+    if (!selectSensor(index)) return false;
+    selectedAddress = MPU_ADDR;
+    bool ready = setupMPU();
+    if (!ready && !multiplexerPresent) {
+        selectedAddress = MPU_ADDR + 1;
+        ready = setupMPU();
+    }
+    initialized[index] = ready;
+    return ready;
+}
+
+void invalidateSensor(uint8_t index) { initialized[index] = false; }
+
+void setupSensors() {
     Wire.begin(SDA_PIN, SCL_PIN);
     Wire.setClock(100000);
     Wire.setTimeOut(20);
 
-    bool allReady = true;
+    Wire.beginTransmission(TCA_ADDR);
+    multiplexerPresent = Wire.endTransmission() == 0;
+    Serial.println(multiplexerPresent ? "Sensor bus: TCA9548A" : "Sensor bus: direct MPU diagnostic");
 
     for (uint8_t i = 0; i < MPU_COUNT; i++) {
-        bool ready = setupPerMPU(i);
+        bool ready = initializeSensor(i);
 
         Serial.printf(
             "MPU %u: %s\n",
@@ -105,10 +125,5 @@ bool setupSensors() {
             ready ? "READY" : "FAILED"
         );
 
-        if (!ready) {
-            allReady = false;
-        }
     }
-
-    return allReady;
 }

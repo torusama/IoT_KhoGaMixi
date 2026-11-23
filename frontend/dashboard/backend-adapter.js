@@ -12,6 +12,7 @@ const LABELS = { pending: 'Đang chờ xác nhận', running: 'Đang đo', stopp
 const REASONS = {
   REFERENCE_UNSTABLE: 'Chưa đủ thời gian ổn định. Giữ yên tư thế rồi thử lại.',
   SENSOR_INVALID: 'Chưa nhận đủ dữ liệu hợp lệ từ bốn cảm biến.',
+  FEATURE_UNAVAILABLE: 'Chức năng này chưa được thiết bị hỗ trợ.',
   REFERENCE_REQUIRED: 'Hãy lưu mốc cá nhân trước.',
   REFERENCE_STALE: 'Cấu hình hiệu chuẩn đã đổi. Hãy lấy lại mốc.',
   REFERENCE_STORAGE_FAILED: 'Thiết bị chưa lưu được mốc. Hãy thử lại.',
@@ -34,7 +35,8 @@ function sessionView(meta, summary) {
     elapsedMs: summary?.elapsed_ms, validMs: summary?.valid_measurement_ms, invalidMs: summary?.invalid_ms,
     histogram: summary?.histogram_ms, angleStats: summary?.angle_stats, deviationStats: summary?.deviation_stats,
     validMetricMs: summary?.valid_metric_ms, events: summary?.deviation_stats?.posture_event_count,
-    status: LABELS[meta.status] || meta.status, saved: meta.storage_status === 'saved', simulated: meta.simulated === true || summary?.simulated === true
+    status: LABELS[meta.status] || meta.status, saved: meta.storage_status === 'saved', diagnosticOnly: meta.diagnostic_only === true,
+    simulated: meta.simulated === true || summary?.simulated === true
   };
 }
 
@@ -132,7 +134,9 @@ class BackendDashboard {
       if (['applied', 'rejected', 'cancelled'].includes(command.status)) {
         state.pending = null;
         this.request = null;
-        state.error = command.status === 'applied' ? '' : REASONS[command.result?.reason] || command.result?.reason || 'Lệnh chưa thực hiện được.';
+        state.error = command.status === 'applied' ? '' :
+          command.result?.reason === 'SENSOR_INVALID' && state.diagnosticOnly ? 'Chưa nhận được mẫu hợp lệ từ MPU.' :
+          REASONS[command.result?.reason] || command.result?.reason || 'Lệnh chưa thực hiện được.';
         state.notice = command.status === 'applied' && command.payload.command === 'SET_REFERENCE' ? 'Đã lưu mốc cá nhân.' : '';
       } else {
         state.pending.status = command.status;
@@ -149,6 +153,9 @@ class BackendDashboard {
     Object.assign(state, {
       connection: device.connection, session, sessionId: wire?.session_id ?? null, simulated: wire?.simulated === true,
       valid: sensorStatus.length === 4 && sensorStatus.every(quality => quality === 'ok'), sensorStatus,
+      diagnosticOnly: config?.diagnostic_only === true,
+      diagnosticSensorReady: sensorStatus.some(quality => quality === 'ok'),
+      referenceSupported: config?.reference_supported !== false,
       curveReady: session === 'idle' ? !!frame && wire.simulated === true : frame?.curve_valid === true,
       pitch: frame?.pitch_deg ?? null, relative: frame?.relative_deg ?? null, deviation: frame?.metric_valid ? frame.deviation : null,
       updated: frame?.received_at_ms ?? device.last_state_at_ms, distances: config?.distances_mm ?? [],
@@ -224,10 +231,12 @@ class BackendDashboard {
     const allEvents = events ? [...(more ? previous.eventLog : []), ...eventLog].sort((a,b) => b.start - a.start) : previous.eventLog;
     const allSamples = samples ? [...(more ? previous.samples : []), ...samples.items.map(frame => keyframe(frame, view.started, startUs))]
       .sort((a,b) => a.mono - b.mono) : previous.samples;
+    const conditions = config ? [config.reference_rev ?? (config.diagnostic_only ? 'Chẩn đoán cảm biến' : 'Chỉ đo'),
+      config.calibration_rev, config.distances_mm && `${config.distances_mm.join(' / ')} mm`].filter(Boolean).join(' · ') : '';
     if (Object.keys(details).length >= 3 && !previous) delete details[Object.keys(details)[0]];
     details[id] = { ...view, samples: allSamples, eventLog: allEvents, gaps: allEvents.filter(event => event.type === 'data_gap'),
       reference: referenceView(config?.reference ?? null, this.state.deviceId),
-      conditions: config ? `${config.reference_rev ?? 'Chỉ đo'} · ${config.calibration_rev} · ${config.distances_mm.join(' / ')} mm` : '',
+      conditions,
       cursors: { samples: samples ? samples.next_cursor : previous.cursors.samples, events: events ? events.next_cursor : previous.cursors.events } };
   }
 }

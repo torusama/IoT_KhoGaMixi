@@ -197,13 +197,16 @@ class PostureService extends EventEmitter {
       const updates = {};
       if (request.command === 'START') {
         assert(state.state === 'IDLE', 'SESSION_CONFLICT', 'Device is not IDLE', 409);
-        assert(snapshot.mounting_confirmed, 'MOUNTING_NOT_CONFIRMED', 'Confirm mounting on the device before START', 409);
-        assert(['measurement_only', 'reference'].includes(request.mode || 'measurement_only'), 'INVALID_COMMAND', 'Invalid mode');
-        assert(request.mode !== 'reference' || snapshot.reference_rev !== null, 'REFERENCE_REQUIRED', 'Set a guided reference first', 409);
-        assert(request.mode !== 'reference' || referenceMatches(snapshot), 'REFERENCE_STALE', 'Capture a reference for the current calibration and geometry', 409);
+        const mode = request.mode ?? 'measurement_only';
+        assert(['measurement_only', 'reference'].includes(mode), 'INVALID_COMMAND', 'Invalid mode');
+        assert(snapshot.mounting_confirmed || (snapshot.diagnostic_only && mode === 'measurement_only'),
+          'MOUNTING_NOT_CONFIRMED', 'Confirm mounting on the device before START', 409);
+        assert(mode !== 'reference' || snapshot.reference_rev !== null, 'REFERENCE_REQUIRED', 'Set a guided reference first', 409);
+        assert(mode !== 'reference' || referenceMatches(snapshot), 'REFERENCE_STALE', 'Capture a reference for the current calibration and geometry', 409);
         const sessionId = key('ses');
-        Object.assign(payload, { session_id: sessionId, mode: request.mode || 'measurement_only', preflight_timeout_ms: 5000 });
+        Object.assign(payload, { session_id: sessionId, mode, preflight_timeout_ms: 5000 });
         const meta = { session_id: sessionId, device_id: deviceId, boot_id: state.boot_id, status: 'pending', mode: payload.mode,
+          diagnostic_only: snapshot.diagnostic_only === true,
           command_id: commandId, created_at_ms: time, started_at_ms: null, ended_at_ms: null, simulated: state.simulated === true,
           storage_driver: this.store.kind, storage_status: 'awaiting_final', cloud_status: this.store.kind === 'firebase' ? 'awaiting_final' : 'not_configured' };
         updates[`sessions/${sessionId}/meta`] = meta;
@@ -216,6 +219,7 @@ class PostureService extends EventEmitter {
         payload.session_id = request.session_id;
       } else if (request.command === 'SET_REFERENCE') {
         assert(state.state === 'IDLE', 'SESSION_LOCKED', 'Reference can only change in IDLE', 409);
+        assert(snapshot.reference_supported !== false, 'FEATURE_UNAVAILABLE', 'Reference capture is unavailable on this device', 409);
         assert(snapshot.mounting_confirmed, 'MOUNTING_NOT_CONFIRMED', 'Confirm mounting before capturing a reference', 409);
         assert(request.guided_confirmation === true, 'GUIDANCE_REQUIRED', 'Confirm the guided reference procedure');
         const posture = request.posture ?? 'seated';
@@ -223,9 +227,11 @@ class PostureService extends EventEmitter {
         Object.assign(payload, { reference_rev: key('ref'), capture: 'current_stable', posture });
       } else if (request.command === 'SET_REMINDER') {
         assert(typeof request.enabled === 'boolean', 'INVALID_COMMAND', 'enabled must be boolean');
+        assert(!request.enabled || snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         assert(!request.enabled || snapshot.reference_rev !== null, 'REFERENCE_REQUIRED', 'Reminder requires a reference', 409);
         payload.enabled = request.enabled;
       } else if (request.command === 'TEST_VIBRATION') {
+        assert(snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         integer(request.duration_ms, 'duration_ms', 20);
         assert(request.duration_ms <= 1000, 'INVALID_COMMAND', 'Test duration must be 20–1000 ms');
         payload.duration_ms = request.duration_ms;
@@ -313,6 +319,7 @@ class PostureService extends EventEmitter {
     for (const rev of ['config_rev', 'geometry_rev', 'calibration_rev', 'reference_rev', 'algorithm_version']) {
       assert(message[rev] === snapshot[rev], 'CONFIG_MISMATCH', `Frame ${rev} differs from frozen session snapshot`);
     }
+    assert(!snapshot.diagnostic_only || !message.curve_valid, 'CONFIG_MISMATCH', 'Diagnostic frame cannot claim geometry');
     assert(!message.metric_valid || session.meta.mode === 'reference', 'METRIC_MODE_MISMATCH', 'Measurement-only session cannot claim a reference metric');
     const values = evaluateFrame(message, snapshot, session.meta.mode);
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');

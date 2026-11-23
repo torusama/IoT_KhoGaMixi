@@ -38,7 +38,13 @@ function configSnapshot(value) {
   for (const key of ['config_rev', 'geometry_rev', 'calibration_rev', 'algorithm_version']) id(value[key], key);
   assert(value.reference_rev === null || (typeof value.reference_rev === 'string' && ID.test(value.reference_rev)), 'INVALID_CONFIG', 'Invalid reference revision');
   if (value.reference_rev !== null) id(value.reference_rev, 'reference_rev');
-  array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
+  for (const key of ['diagnostic_only', 'reference_supported', 'vibration_supported']) {
+    if (value[key] !== undefined) assert(typeof value[key] === 'boolean', 'INVALID_CONFIG', `Invalid ${key}`);
+  }
+  if (value.diagnostic_only === true) {
+    assert(value.distances_mm === null && value.mounting_confirmed === false && value.reference_rev === null,
+      'INVALID_CONFIG', 'Diagnostic configuration requires unconfirmed mounting and no geometry or reference');
+  } else array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
   array(value.sensor_map, 4, n => Number.isInteger(n) && n >= 0 && n < 8, 'sensor_map');
   assert(new Set(value.sensor_map).size === 4, 'INVALID_CONFIG', 'Duplicate sensor channels');
   assert(typeof value.mounting_confirmed === 'boolean', 'INVALID_CONFIG', 'Missing mounting confirmation');

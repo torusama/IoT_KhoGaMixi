@@ -1,8 +1,8 @@
 # Backend Smart Posture Tracker
 
-Backend chạy trên **Node-RED 5**, kết nối MQTT và lưu bằng **Firebase Realtime Database** hoặc file cục bộ để phát triển. Kiến trúc đích để ESP32 tính góc, cung và thống kê; firmware hiện chỉ có góc/MQTT legacy, còn simulator đã phát contract v2.
+Backend chạy trên **Node-RED 5**, kết nối MQTT và lưu bằng **Firebase Realtime Database** hoặc file cục bộ để phát triển. Firmware ESP32 và simulator phát contract MQTT v2.
 
-**Backend đã có bộ nhận dữ liệu MQTT; chưa nhận trực tiếp được payload firmware ESP32 hiện tại.** Đọc [đấu mạch](../hardware/README.md) và [đường nhận dữ liệu/những phần còn thiếu](../docs/device-integration.md) trước khi thay simulator bằng mạch thật.
+Firmware hỗ trợ phiên chẩn đoán với một MPU qua LAN. Đọc [đấu mạch](../hardware/README.md) và [hướng dẫn thử trên ESP32](../docs/device-integration.md).
 
 ## Cơ chế nhận dữ liệu hiện có
 
@@ -20,7 +20,7 @@ Các topic nhận là `posture/+/{state,ack,data,summary,event}`. Backend phát 
 
 `mqtt_connected=true` chỉ xác nhận backend nối được broker. Thiết bị phải gửi state/heartbeat v2 mới xuất hiện hợp lệ và được phép START; telemetry phải thuộc đúng session đang RUNNING. JSON cũ `pitch/relative/status/timestamp_us` bị từ chối `SCHEMA_UNSUPPORTED`, không tự được chuyển đổi sang v2.
 
-Dashboard cổng 1881 chưa tự consume REST/SSE này. `frontend/assets/js/posture-api.js` là client có sẵn nhưng adapter F06.1 của dashboard còn thiếu.
+Dashboard cổng 1881 truy vấn REST bằng adapter trong `frontend/dashboard/` khi chạy `npm run connected`. Client trong `frontend/assets/js/posture-api.js` cũng cung cấp SSE.
 
 ## Chạy nhanh
 
@@ -38,11 +38,10 @@ Mặc định STORE_DRIVER=file lưu `.runtime/store.json`, **chưa là cloud**.
 
 ## Khi nối ESP32 trong LAN
 
-- `npm run broker` chỉ lắng nghe 127.0.0.1:1883; `.env MQTT_URL` chỉ đổi nơi Node kết nối, không đổi địa chỉ broker đang listen.
-- Compose mặc định cũng publish broker ở loopback. Cần cấu hình listener/host binding LAN và firewall trước; giữ password/ACL. Xem [hướng dẫn Mosquitto LAN](../docs/device-integration.md#3-chuẩn-bị-broker-lan-cho-esp32).
+- `npm run broker` mặc định lắng nghe 127.0.0.1:1883. Đặt `MQTT_LISTEN_HOST` thành IPv4 LAN thực tế và cập nhật `MQTT_URL` của backend để kết nối cùng broker.
+- Compose mặc định publish broker trên loopback. Có thể chọn địa chỉ LAN qua `MQTT_PUBLISHED_HOST` và giữ password/ACL. Xem [hướng dẫn chạy LAN](../docs/device-integration.md#khởi-động-trên-lan).
 - `scripts/mosquitto-config.js` chỉ sinh password hash/ACL. Nó không bật broker hay kết nối mạch thay bạn.
-- Firmware hiện gọi `mqtt.connect(DEVICE_ID)` chưa có user/password, nên broker có auth sẽ từ chối. Sau khi thêm auth vẫn phải hoàn thiện payload/state/session v2.
-- ESP32 dùng MQTT_HOST=IPv4 LAN của broker, MQTT_PORT=1883; username/client ID là device ID, password thiết bị riêng. `.env` không tự được nạp vào ESP32.
+- ESP32 đọc `SPT_MQTT_HOST`, `SPT_MQTT_PORT` và thông tin xác thực từ `device_config.local.h`. Username và client ID là device ID, mật khẩu lấy từ `DEVICE_MQTT_PASSWORD` trong `.env`.
 - Dừng simulator cùng ID trước khi thử mạch. Không cấp tài khoản backend cho thiết bị, không nhúng API_TOKEN vào widget/firmware.
 
 ## Các thành phần
@@ -78,4 +77,4 @@ Lệnh cuối cần JDK 21 và tải Firebase Emulator lần đầu. Bộ test g
 - [Checklist firmware v2](../docs/device-integration.md)
 - [Kiến trúc](../docs/architecture.md), [kế hoạch](../docs/PLAN.md)
 
-Firmware hiện có còn legacy; backend từ chối dữ liệu thiếu schema/boot/session thay vì tạo danh tính giả. Có dashboard mô phỏng riêng, chưa nối production; gửi email thật, journal firmware hoặc phân quyền nhiều người dùng chưa hoàn chỉnh. Event có yêu cầu thông báo được lưu pending để tích hợp dịch vụ email sau.
+Backend yêu cầu schema, boot và session v2. Dashboard connected hiển thị dữ liệu MQTT thật hoặc mô phỏng theo cờ thiết bị. Event có yêu cầu gửi email được lưu ở trạng thái `pending`. Gửi email, nhật ký firmware bền qua reboot và phân quyền đa người dùng vẫn cần triển khai thêm.

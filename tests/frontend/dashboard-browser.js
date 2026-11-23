@@ -1,4 +1,4 @@
-// Chạy với dashboard demo, hoặc connected + simulator exercise khi đặt SPT_DASHBOARD_MODE=connected.
+// Chạy với dashboard demo, connected + simulator exercise, hoặc diagnostic + một MPU thật.
 // Có thể đặt CHROME_PATH và SPT_DASHBOARD_ORIGIN khi dùng cài đặt khác.
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
@@ -73,6 +73,29 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+    if (process.env.SPT_DASHBOARD_MODE === 'diagnostic') {
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
+      await waitFor("document.querySelector('.banner')?.textContent.includes('Chẩn đoán cảm biến ESP32')");
+      await waitFor("document.querySelectorAll('.sensor-reading:not(.unavailable)').length === 1");
+      await waitFor("document.querySelector('.start-session:not([disabled])') !== null");
+      await evaluate("document.querySelector('.start-session').click()");
+      await waitFor("document.querySelector('.stop-session:not([disabled])') !== null");
+      try {
+        await waitFor("document.querySelectorAll('.sensor-reading:not(.unavailable)').length === 1");
+        assert.equal(await evaluate("document.querySelector('.livepath') === null"), true);
+        await screenshot('diagnostic-esp32.png');
+      } finally {
+        await evaluate("document.querySelector('.stop-session').click()");
+      }
+      await waitFor("document.querySelector('.stop-session') === null");
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/history' });
+      await waitFor("document.querySelector('.history-row')?.textContent.includes('Chẩn đoán cảm biến')");
+      await evaluate("document.querySelector('.history-row').click()");
+      await waitFor("document.querySelector('.spt')?.textContent.includes('Đã lưu bản tổng hợp cuối')");
+      assert.deepEqual(errors, []);
+      console.log('ESP32 diagnostic dashboard: one live MPU, START/STOP, and saved final summary.');
+      return;
+    }
     if (process.env.SPT_DASHBOARD_MODE === 'connected') {
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.spt .checklist .ok') !== null");

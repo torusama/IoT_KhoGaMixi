@@ -2,7 +2,7 @@
 
 Tài liệu dành cho người nhận lại mạch và firmware. Bảng nối dưới đây khớp **source hiện tại**, chưa phải kết quả kiểm tra trên mạch đã lắp. Chưa có ảnh/schematic của đúng breakout thực tế trong repository, nên cần đối chiếu nhãn chân và nguồn của module đang dùng.
 
-**Đọc được bốn MPU không đồng nghĩa backend đã nhận được dữ liệu.** Firmware hiện vẫn dùng MQTT legacy, chưa auth với broker mặc định và chưa có contract v2. Xem [tích hợp thiết bị thật](../docs/device-integration.md).
+Có thể thử đường truyền ESP32 tới Dashboard bằng một MPU. Xem [tích hợp thiết bị thật](../docs/device-integration.md) để cấu hình MQTT v2 và xác nhận phiên chẩn đoán.
 
 ## 1. Chuẩn bị
 
@@ -75,93 +75,26 @@ Xem [giải thích đo góc và dựng cung](../docs/F02.1-giai-thich.md) để 
 
 ## 4. Nạp firmware và kiểm tra mạch
 
-### 4.1. Cấu hình build và các chỗ cần xem
+### 4.1. Cấu hình firmware
 
-| File | Thông tin người nối mạch cần biết |
-|---|---|
-| `firmware/platformio.ini` | `esp32dev`, Arduino, Serial 115200, PubSubClient và ArduinoJson |
-| `firmware/include/sensor_setup.h` | SDA=21, SCL=22, TCA=0x70, MPU=0x68, bốn cảm biến |
-| `firmware/src/sensor_setup.cpp` | Chọn kênh, WHO_AM_I=0x68, cấu hình ±2 g/±250°/s |
-| `firmware/src/mpu_reader.cpp` | Đọc accel/gyro và timestamp micros() |
-| `firmware/src/angle_calculator.cpp` | Lọc Pitch, status 1/0 và relative legacy |
-| `firmware/src/main.cpp` | Sensor task, MQTT task, queue frame mới nhất |
-| `firmware/src/mqtt_handler.cpp` | Placeholder Wi-Fi/broker, topic, START/STOP/CONFIG và JSON cũ |
+Firmware dùng GPIO21/22 cho I²C. Mặc định TCA9548A ở địa chỉ 0x70 và các MPU phía sau TCA dùng 0x68. Nếu TCA vắng mặt lúc boot, firmware thử một MPU nối thẳng cho phiên chẩn đoán. Xem các vị trí P1–P4 trong phần đấu mạch.
 
-`WIFI_SSID`, `WIFI_PASS`, `MQTT_HOST`, `MQTT_PORT` hiện là hằng số trong mqtt_handler.cpp. `192.168.1.100` chỉ là địa chỉ mẫu, không tự tìm broker. `DEVICE_ID` và ba TOPIC_* cũng đang viết cố định; đổi ID phải đổi topic tương ứng. `backend/.env` không tự được firmware đọc. Không commit mật khẩu Wi-Fi/MQTT thực; trước khi dùng thật nên tách credential sang cấu hình riêng được Git ignore.
+Sao chép firmware/include/device_config.example.h thành firmware/include/device_config.local.h và điền thông tin Wi-Fi, IPv4 LAN broker, ID và mật khẩu thiết bị. Git bỏ qua tệp local. Ghi ba khoảng cách đo thật theo d12/d23/d34 khi xác nhận cách lắp. [Chi tiết cấu hình và lệnh chạy LAN](../docs/device-integration.md).
 
-### 4.2. Lệnh PlatformIO
+### 4.2. Nạp và kiểm tra
 
-Từ root repository, chọn đúng COM bằng `pio device list`:
+Chọn cổng ESP32 bằng pio device list rồi chạy các lệnh dưới đây từ gốc repo. COM10 là ví dụ.
 
 ```powershell
-pio device list
-pio run -d hardware/firmware
-pio run -d hardware/firmware -t upload --upload-port COM5
-pio device monitor -d hardware/firmware -p COM5 -b 115200
+pio run -d hardware/firmware -t upload --upload-port COM10
+pio device monitor --port COM10 --baud 115200
 ```
 
-`COM5` là ví dụ, thay theo máy. Trên Linux/macOS dùng đúng đường thiết bị. Đóng Serial Monitor trước khi upload nếu cổng bị giữ. Nếu board không tự vào bootloader, dùng quy trình BOOT/EN của đúng dev board.
+Serial in loại bus, MPU 0 đến MPU 3 READY/FAILED và MQTT connected (v2). READY xác nhận đọc danh tính và cấu hình I²C. Firmware đọc cảm biến cả lúc IDLE. Phiên chẩn đoán yêu cầu ít nhất một vị trí có số đo hợp lệ, còn phiên cấu hình đã xác nhận lắp yêu cầu đủ bốn.
 
-Các lệnh là quy trình cho source PlatformIO hiện có; chưa được chạy build/upload ESP32 trong môi trường bàn giao này. Bộ test C++ host không thay cho bước build/upload.
+### 4.3. Kiểm tra qua MQTT
 
-Tham khảo tùy chọn port/baud/project-dir của [PlatformIO Serial Monitor](https://docs.platformio.org/en/latest/core/userguide/device/cmd_monitor.html).
-
-### 4.3. Kết quả Serial cần thấy
-
-Sau reset, phần khởi tạo in một lần:
-
-```text
-MPU 0: READY
-MPU 1: READY
-MPU 2: READY
-MPU 3: READY
-```
-
-Đây là log kỳ vọng theo source, **không phải log thu được từ phần cứng đã thử**. READY nghĩa bước I2C/identity/config thành công; chưa xác nhận hướng lắp hay độ chính xác góc. Main hiện chưa dừng khởi động khi setupSensors() trả false, nên cần tự kiểm tra đủ bốn dòng trước khi đi tiếp.
-
-Khi MQTT thành công có `MQTT connected`; nếu lỗi có `MQTT failed: <code>`. Hiện không có log Wi-Fi IP hay in liên tục bốn Pitch ra Serial. Serial Monitor trống sau các log khởi động chưa đủ kết luận sensor hỏng.
-
-**Firmware mặc định chưa đo liên tục ngay sau boot.** `measurementRunning=false`; sensor task chỉ đọc frame khi nhận MQTT START. Chu kỳ task đặt 20 ms (mục tiêu khoảng 50 Hz); publish mặc định 100 ms (khoảng 10 Hz). Đây là lịch cấu hình, chưa đo được tần suất thực trên đồ gá.
-
-### 4.4. Payload và lệnh của firmware hiện tại
-
-Firmware subscribe `posture/esp32_01/cmd`, publish `posture/esp32_01/ack` và `/data`. Nó đang gọi `mqtt.connect(DEVICE_ID)` — **chưa gửi username/password**, nên broker có auth của dự án sẽ từ chối.
-
-Trên một môi trường bench riêng đã cấu hình MQTT phù hợp, callback legacy hiểu các payload sau:
-
-```json
-{"command_id":"bench_start_001","command":"START"}
-```
-
-```json
-{"command_id":"bench_rate_001","command":"CONFIG","publish_interval_ms":100}
-```
-
-```json
-{"command_id":"bench_stop_001","command":"STOP"}
-```
-
-Đây là ví dụ để đọc hiểu/kiểm tra firmware legacy, **không phải cách START phiên v2 qua backend**. Không dùng chúng để giả lập việc backend đã cấp session. CONFIG legacy chấp nhận số nguyên 50..5000 ms. ACK legacy dùng status `ok`/`error`, khác `accepted`/`applied`/`rejected` của v2.
-
-Ví dụ JSON đúng hình dạng firmware phát, số bên dưới chỉ để minh họa:
-
-```json
-{
-  "device_id":"esp32_01",
-  "timestamp_us":1000000,
-  "pitch":[30,20,10,0],
-  "relative":[-10,-10,-10],
-  "status":[1,1,1,1]
-}
-```
-
-Thiếu sensor: vị trí pitch và relative liên quan là null. `relative` legacy tính góc dưới trừ góc trên; SPT/F02.1 dùng dấu ngược. `timestamp_us` là micros() 32 bit, không phải Unix time. Không gửi timestamp này như ngày/giờ hoặc coi nó là bằng chứng đồng bộ cả bốn sensor.
-
-## 5. Kết nối Wi-Fi/MQTT tới máy tính
-
-ESP32 phải trỏ tới **IPv4 LAN của máy chạy broker**, ví dụ 192.168.1.100:1883, không dùng 127.0.0.1. Cùng Wi-Fi chưa chắc truy cập được nếu đang ở guest network/client isolation. Broker mặc định `npm run broker` chỉ bind loopback; Docker Compose mặc định cũng chỉ publish loopback. Cách chuẩn bị listener LAN có auth/ACL nằm trong [device-integration.md](../docs/device-integration.md#3-chuẩn-bị-broker-lan-cho-esp32).
-
-Cần hoàn thiện cả ba việc: broker có thể truy cập từ LAN; firmware gửi credential thiết bị; firmware đáp ứng v2. Chỉ sửa Wi-Fi/IP hoặc chỉ thêm auth chưa nối được backend hiện tại. Không chạy simulator và ESP32 cùng client/device ID đồng thời.
+Khởi động một broker có auth cho ESP32 và backend trên cùng mạng LAN. Backend phát lệnh v2 và cấp session ID. Theo dõi state, ack và telemetry bằng Dashboard connected hoặc API để thấy từng MPU. [Hợp đồng MQTT v2](../docs/mqtt-contract.md).
 
 ## 6. Tìm lỗi theo từng chặng
 
@@ -174,9 +107,9 @@ Cần hoàn thiện cả ba việc: broker có thể truy cập từ LAN; firmwa
 | Scanner không thấy bốn MPU trên bus chính | Phải chọn từng kênh TCA; cùng địa chỉ 0x68 không hiện thành bốn địa chỉ |
 | Có READY nhưng không có /data | MQTT chưa kết nối, chưa START hoặc đang STOP; firmware không tự stream ngay sau boot |
 | MQTT failed | Wi-Fi 2.4 GHz, đúng IP, listener LAN/firewall; source hiện thiếu auth với broker dự án |
-| Broker có JSON nhưng API không thấy telemetry | Schema legacy bị từ chối, thiếu state/session/revision v2; xem log backend |
+| Broker có JSON nhưng API không thấy telemetry | Kiểm tra version, boot ID, session ID và các revision trong log backend |
 | API đã có telemetry mà dashboard vẫn mô phỏng | Adapter production chưa được triển khai; dashboard demo không đọc API tự động |
-| Góc ngược/khác vị trí | Mapping 0..3, hướng trục, cách gắn, dấu relative legacy; cần kiểm chuẩn ngoài |
+| Góc ngược/khác vị trí | Mapping 0..3, hướng trục, cách gắn và quy ước góc trên trừ góc dưới; cần kiểm chuẩn ngoài |
 
 Chưa có I2C scanner utility riêng trong repo; không suy ra chỉ một địa chỉ 0x68 trên scanner nghĩa chỉ một module hoạt động. Firmware tự chọn lần lượt kênh để khởi tạo.
 

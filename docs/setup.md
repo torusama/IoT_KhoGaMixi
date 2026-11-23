@@ -127,4 +127,4 @@ pio run -d hardware/firmware -t upload
 pio device monitor -d hardware/firmware -b 115200
 ```
 
-Các lệnh này là workflow PlatformIO của thư mục hiện có, chưa được xác minh build/upload ESP32 trong môi trường bàn giao. Có unit test C++ host cho tính góc, không thay kiểm thử mạch thật. Firmware MQTT hiện còn legacy, chưa gửi username/password, còn broker mặc định chỉ mở loopback; hoàn thiện [hướng dẫn LAN và contract v2](device-integration.md) trước khi nghiệm thu. Dashboard cổng 1881 là demo độc lập và chưa có adapter dữ liệu thật, không tự nối backend chỉ bằng đổi mode.
+Firmware dùng MQTT v2 và tài khoản riêng của thiết bị. Xem [hướng dẫn LAN và thử với một MPU](device-integration.md) để đặt listener, khởi chạy Dashboard connected và xác nhận IDLE, START/STOP và bản tổng kết. Dùng `npm run demo` để mở chế độ minh họa độc lập, hoặc `npm run connected` để đọc dữ liệu thật hay simulator qua REST.

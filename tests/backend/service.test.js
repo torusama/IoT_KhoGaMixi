@@ -38,6 +38,26 @@ test('HTTP idempotency and one pending command; accepted is not applied', async 
   await rejects(f.service.command('esp32_01', { command: 'START' }), 'SESSION_CONFLICT');
 });
 
+test('one live MPU can start a diagnostic session without claiming mounting, geometry or reference', async () => {
+  const f = await fixture();
+  const config = { ...snapshot(), distances_mm: null, mounting_confirmed: false, diagnostic_only: true,
+    reference_supported: false, vibration_supported: false };
+  const angles = { pitch_deg: [7, null, null, null], relative_deg: [null, null, null],
+    sensor_quality: ['OK', 'MISSING', 'MISSING', 'MISSING'] };
+  await rejects(f.ingest(state({ config: { ...config, mounting_confirmed: true } })), 'INVALID_CONFIG');
+  await f.ingest(state({ config, idle_sample: { ...angles, t_mono_us: 990000 } }));
+  await rejects(f.service.command('esp32_01', { command: 'TEST_VIBRATION', duration_ms: 200 }), 'FEATURE_UNAVAILABLE');
+  await rejects(f.service.command('esp32_01', { command: 'START', mode: 'reference' }), 'MOUNTING_NOT_CONFIRMED');
+  const start = await f.service.command('esp32_01', { command: 'START', mode: 'measurement_only' });
+  await f.ingest(ack(start));
+  await rejects(f.ingest(data(start)), 'CONFIG_MISMATCH');
+  await f.ingest(data(start, { ...angles, curve_valid: false, curve: null }));
+  const device = f.service.device('esp32_01');
+  assert.deepEqual(device.telemetry.pitch_deg, angles.pitch_deg);
+  assert.equal(device.telemetry.measurement_valid, false);
+  assert.equal((await f.service.sessionInfo(start.payload.session_id)).meta.diagnostic_only, true);
+});
+
 test('wrong boot/session ACK cannot mutate the pending command', async () => {
   const f = await fixture(); await f.ingest(state());
   const command = await f.service.command('esp32_01', { command: 'START' });

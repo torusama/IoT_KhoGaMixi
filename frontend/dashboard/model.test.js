@@ -1,4 +1,5 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {step}=require('./model');
+const { BackendDashboard } = require('./backend-adapter');
 const tick=(s,t)=>step(s,{kind:'tick'},t,'demo').state;
 test('demo angles and missing sensor gaps',()=>{let s=tick(null,100000);assert.equal(s.pitch.length,4);assert.equal(s.relative[0],s.pitch[0]-s.pitch[1]);s=step(s,{kind:'scenario',value:'missing'},100001,'demo').state;s=tick(s,101000);assert.equal(s.pitch[2],null);assert.equal(s.pitch.length,4);assert.equal(s.samples.at(-1).pitch,null)});
 test('session waits for matching applied acknowledgement',()=>{let s=tick(null,100000);s=step(s,{kind:'command',command:'START_SESSION'},100001,'demo').state;assert.equal(s.session,'idle');let c=s.pending;s=step(s,{kind:'ack',requestId:'wrong',deviceId:c.deviceId,commandType:c.commandType,status:'applied'},100002,'demo').state;assert.equal(s.session,'idle');s=step(s,{kind:'ack',requestId:c.requestId,deviceId:c.deviceId,commandType:c.commandType,status:'applied'},100003,'demo').state;assert.equal(s.session,'active')});
@@ -11,3 +12,22 @@ test('demo settings validate distances and hysteresis',()=>{let s=tick(null,1000
 test('missing sensor blocks session and leaves other sensors visible',()=>{let s=tick(null,100000);s=step(s,{kind:'scenario',value:'missing'},100001,'demo').state;s=tick(s,101000);assert.deepEqual(s.sensorStatus,['ok','ok','missing','ok']);assert.equal(s.relative[1],null);s=step(s,{kind:'command',command:'START_SESSION'},101001,'demo').state;assert.equal(s.pending,null);assert.equal(s.session,'idle')});
 
 test('demo session notes and writing mode remain separate from production',()=>{let s=tick(null,100000);const id=s.history[0].id;s=step(s,{kind:'sessionNote',id,value:'Demo note'},100001,'demo').state;assert.equal(s.history[0].note,'Demo note');s=step(s,{kind:'writingMode',value:true},100002,'demo').state;assert.equal(s.writingMode,true);let p=step(null,{kind:'writingMode',value:true},100000,'production').state;assert.equal(p.writingMode,undefined)});
+
+test('connected diagnostic history displays a saved session without configured distances', async () => {
+  const sessionId = 'spt_diagnostic';
+  const api = {
+    async session() {
+      return {
+        meta: { session_id: sessionId, diagnostic_only: true, status: 'stopped', storage_status: 'saved' },
+        summary: { elapsed_ms: 5000, valid_measurement_ms: 0, invalid_ms: 5000 },
+        config_snapshot: { diagnostic_only: true, reference_rev: null, calibration_rev: 'imu_pitch_v1', distances_mm: null }
+      };
+    },
+    async history() { return { items: [], next_cursor: null }; }
+  };
+  const dashboard = new BackendDashboard({ api, deviceId: 'esp32_01' });
+  dashboard.state.history = [{ id: sessionId }];
+  const state = await dashboard.handle({ kind: 'historyDetail', id: sessionId });
+  assert.equal(state.historyDetails[sessionId].saved, true);
+  assert.equal(state.historyDetails[sessionId].conditions, 'Chẩn đoán cảm biến · imu_pitch_v1');
+});
