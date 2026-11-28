@@ -16,5 +16,32 @@ if ((process.env.SPT_MODE || '').toLowerCase() === 'connected') {
     token
   });
 }
+const manifest = {
+  name: 'Smart Posture Tracker',
+  short_name: 'SPT',
+  lang: 'vi',
+  start_url: '/spt/dashboard',
+  scope: '/spt/',
+  display: 'standalone',
+  background_color: '#ffffff',
+  icons: [192, 512].map(size => ({ src: `/spt/pwa-${size}x${size}.png`, sizes: `${size}x${size}`, type: 'image/png' }))
+};
+
+function dashboardMiddleware(req, res, next) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+
+  // FlowFuse serves its manifest under /dashboard, while this flow is mounted at /spt.
+  if (req.originalUrl.split('?')[0] === '/spt/manifest.webmanifest') {
+    return res.type('application/manifest+json').json(manifest);
+  }
+
+  // Cached pages with a trailing slash can resolve these URLs relative to the page.
+  const resource = /^\/spt\/(?:dashboard|history|progress|settings)\/((?:assets\/[^/?]+|manifest\.webmanifest)(?:\?.*)?)$/.exec(req.originalUrl);
+  if (resource) {
+    return res.redirect(307, `/spt/${resource[1]}`);
+  }
+  next();
+}
+
 module.exports = {uiHost:'127.0.0.1',uiPort:Number(process.env.SPT_PORT||1881),flowFile:path.join(__dirname,'flows_spt_frontend.json'),
-  httpAdminRoot:false, functionGlobalContext, logging:{console:{level:'info'}}};
+  httpAdminRoot:false, functionGlobalContext, dashboard: { middleware: dashboardMiddleware }, logging:{console:{level:'info'}}};

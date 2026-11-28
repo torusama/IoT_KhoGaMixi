@@ -43,14 +43,17 @@ static bool readMPURegister(uint8_t reg, uint8_t &value) {
     return true;
 }
 
+static bool writeMultiplexerMask(uint8_t mask) {
+    Wire.beginTransmission(TCA_ADDR);
+    Wire.write(mask);
+    return Wire.endTransmission() == 0;
+}
+
 // Select one TCA9548A channel
 bool selectSensor(uint8_t index) {
     if (!multiplexerPresent) return index == DirectSensorIndex;
     selectedAddress = MPU_ADDR;
-    Wire.beginTransmission(TCA_ADDR);
-    Wire.write(1u << SensorChannels[index]);
-
-    return Wire.endTransmission() == 0;
+    return writeMultiplexerMask(1u << SensorChannels[index]);
 }
 
 // Initialize one MPU6050
@@ -112,8 +115,8 @@ void setupSensors() {
     Wire.setClock(100000);
     Wire.setTimeOut(20);
 
-    Wire.beginTransmission(TCA_ADDR);
-    multiplexerPresent = Wire.endTransmission() == 0;
+    // Reset the channel mask using a write with data, leaving every branch disconnected.
+    multiplexerPresent = writeMultiplexerMask(0);
     Serial.println(multiplexerPresent ? "Sensor bus: TCA9548A" : "Sensor bus: direct MPU diagnostic");
 
     for (uint8_t i = 0; i < MPU_COUNT; i++) {

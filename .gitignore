@@ -20,6 +20,7 @@ secrets/
 
 # Local ESP32 diagnostics
 /test/
+/hardware/wokwi/
 
 # Temporary files
 *.tmp
