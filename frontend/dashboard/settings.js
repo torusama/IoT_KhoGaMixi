@@ -29,6 +29,8 @@ const manifest = {
 
 function dashboardMiddleware(req, res, next) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (req.path === '/spt/vendor/three.min.js') return res.sendFile(path.join(__dirname, 'node_modules/three/build/three.min.js'));
+  if (req.path === '/spt/vendor/posture-3d.js') return res.sendFile(path.join(__dirname, 'posture-3d.js'));
 
   // FlowFuse serves its manifest under /dashboard, while this flow is mounted at /spt.
   if (req.originalUrl.split('?')[0] === '/spt/manifest.webmanifest') {

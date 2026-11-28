@@ -79,6 +79,32 @@ Mở http://127.0.0.1:1881/spt/dashboard. Các trang Nhật ký/Tiến trình/C�
 
 Demo toán học riêng: tại root chạy `node frontend/geometry-demo/serve.js`, mở http://127.0.0.1:1882/frontend/geometry-demo/. Hai trang 1881 và 1882 đều cần tiến trình server tương ứng còn chạy. Ctrl+C dừng tiến trình.
 
+### Chạy toàn bộ web bằng một file PowerShell (Windows)
+
+Mở PowerShell tại root repository và chạy:
+
+```powershell
+.\run-web.ps1
+```
+
+Script tự cài dependency còn thiếu, tạo `backend/.env` nếu chưa có, rồi chạy MQTT broker trên IPv4 LAN, backend API và dashboard connected. Mặc định dành cho **ESP32 thật**, không chạy simulator. Mở http://127.0.0.1:1881/spt/dashboard. IP broker được in khi chạy; đặt IP đó vào `SPT_MQTT_HOST` trong `device_config.local.h`, điền Wi-Fi và credential thiết bị khớp `backend/.env`, rồi nạp firmware. ESP32 và máy tính cần kết nối cùng LAN, và firewall phải cho phép TCP 1883 từ ESP32.
+
+Nếu máy có nhiều kết nối mạng, chỉ định IP: `.\run-web.ps1 -MqttHost 192.168.1.37` (thay bằng IPv4 LAN thực tế). Để chạy dữ liệu mô phỏng, dùng `.\run-web.ps1 -Simulator`. Dừng các dịch vụ bằng `.\stop-web.ps1` trước khi đổi chế độ; simulator dùng cùng device ID sẽ tranh kết nối với ESP32. Log nằm ở `.runtime/services/`. File chạy kiểm tra API và in riêng trạng thái ESP32; `ESP32 OFFLINE` nghĩa là chưa thể bắt đầu theo dõi, dù trang web đã mở được.
+
+### Setup lần đầu cho ESP32 trên Windows
+
+Mở **PowerShell → Run as Administrator**, vào thư mục repo rồi chạy:
+
+```powershell
+.\setup-device.ps1 -WifiSsid 'Tên Wi-Fi 2.4 GHz'
+```
+
+Script hỏi mật khẩu Wi-Fi bằng ô nhập ẩn, đồng bộ IP/ID/mật khẩu MQTT giữa `backend/.env` và `hardware/firmware/include/device_config.local.h`, cài driver CP210x đã ký từ Microsoft Update Catalog, cho phép Node nhận MQTT cổng 1883 từ mạng con cục bộ, cài PlatformIO vào `.runtime/firmware-tools`, tìm cổng COM và nạp firmware. Quyền Administrator cần cho driver và firewall. Dữ liệu được lưu trên máy (`STORE_DRIVER=file`), không cần setup Firebase. Các tệp chứa credential được Git bỏ qua. Nếu có nhiều board/mạng, thêm `-Port COMx -MqttHost <IPv4 LAN>`.
+
+Sau khi nạp, script chạy lại backend/web và chờ heartbeat ESP32 tối đa 45 giây. Chỉ khi hiện `ESP32 ... ONLINE (physical firmware)` mới xác nhận đường truyền mạch thật. Nếu không có cảm biến `OK`, kiểm tra dây I2C. Nếu upload báo không kết nối, thử giữ nút BOOT khi hiện `Connecting...`, rồi thả khi bắt đầu ghi. Lần sau chạy `.\run-web.ps1`; khi đổi IP LAN hoặc Wi-Fi, chạy lại setup để đồng bộ và nạp lại firmware.
+
+Nếu driver và cấu hình đã có, nạp lại bằng `.\firmware.ps1 -Task Upload -Port COM3` hoặc mở log bằng `.\firmware.ps1 -Task Monitor -Port COM3` (thay COM3 theo board). Công cụ này dùng ổ đĩa tạm để tránh lỗi PlatformIO khi đường dẫn repo chứa dấu cách hoặc tiếng Việt; ổ tạm được gỡ sau khi lệnh kết thúc.
+
 ## 3. Chạy thử đường nhận MQTT/backend bằng simulator
 
 Từ root, mở terminal thứ nhất:

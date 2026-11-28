@@ -4,7 +4,8 @@ const model=fs.readFileSync('model.js','utf8').replace(/if \(typeof module !== '
 // Shadow module so Node-RED's widget compiler always takes the browser branch.
 const geometry=fs.readFileSync('../../shared/geometry/spine2d.js','utf8');
 const widget=fs.readFileSync('widget.vue','utf8').replace('/* F02.1_CORE */',
-  '(function(){const module=undefined;\n'+geometry+'\n})();');
+  '(function(){const module=undefined;\n'+geometry+'\n})();').replace('/* POSTURE_VIEW_CORE */',
+  '(function(){const module=undefined;\n'+fs.readFileSync('view-math.js','utf8')+'\n})();');
 const fonts=[['BeVietnamPro-Regular.ttf',400],['BeVietnamPro-SemiBold.ttf',600]].map(([file,weight])=>`@font-face{font-family:'Be Vietnam Pro';font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/ttf;base64,${fs.readFileSync('fonts/'+file).toString('base64')}) format('truetype');}`).join('\n');
 const styles=fonts+'\n'+fs.readFileSync('styles.css','utf8');
 const nodes=[
@@ -17,10 +18,11 @@ const nodes=[
 {id:'state062',type:'function',z:'f062',name:'Frontend state, command correlation and demo',func:model+"\nconst mode = (env.get('SPT_MODE') || 'production').toLowerCase();\nif (mode === 'connected') return [{payload:await global.get('connectedDashboard').handle(msg.payload)},null];\nconst r=step(flow.get('sptFrontendState'),msg.payload,Date.now(),mode);\nflow.set('sptFrontendState',r.state);\nreturn [{payload:r.state},r.emit.map(payload=>({payload}))];",outputs:2,noerr:0,initialize:'',finalize:'',libs:[],x:440,y:120,wires:[['u0','u1','u2','u3'],['out062']]},
 {id:'out062',type:'link out',z:'f062',name:'F06.1 command adapter OUT',mode:'link',links:[],x:765,y:180,wires:[]}
 ];
-['Dashboard','History','Progress','Settings'].forEach((name,i)=>{
- const pageTitle=['Tổng quan','Nhật ký','Tiến trình','Cài đặt'][i];
- nodes.push({id:'p'+i,type:'ui-page',name:pageTitle,ui:'base062',path:'/'+name.toLowerCase(),icon:['view-dashboard','history','chart-line','cog'][i],layout:'grid',theme:'theme062',breakpoints:[{name:'Default',px:'0',cols:'12'},{name:'Tablet',px:'576',cols:'12'},{name:'Desktop',px:'1024',cols:'12'}],order:i+1,className:'',visible:true,disabled:false});
+['Dashboard','Tracking','History','Progress','Settings'].forEach((name,i)=>{
+ const pageTitle=['Tổng quan','Theo dõi','Nhật ký','Tiến trình','Cài đặt'][i];
+ nodes.push({id:'p'+i,type:'ui-page',name:pageTitle,ui:'base062',path:'/'+name.toLowerCase(),icon:['view-dashboard','chart-timeline-variant','history','chart-line','cog'][i],layout:'grid',theme:'theme062',breakpoints:[{name:'Default',px:'0',cols:'12'},{name:'Tablet',px:'576',cols:'12'},{name:'Desktop',px:'1024',cols:'12'}],order:i+1,className:'',visible:true,disabled:false});
  nodes.push({id:'g'+i,type:'ui-group',name,page:'p'+i,width:'12',height:'0',order:1,showTitle:false,className:'',visible:true,disabled:false,groupType:'default'});
  nodes.push({id:'u'+i,type:'ui-template',z:'f062',group:'g'+i,page:'',ui:'',name:'F06.2 '+name,order:1,width:12,height:0,head:'',format:widget.replace('PAGE_NAME',JSON.stringify(name)),storeOutMessages:true,passthru:false,resendOnRefresh:true,templateScope:'local',className:'',x:825,y:80+i*55,wires:[['state062']]});
 });
+nodes.find(node=>node.id==='state062').wires[0].push('u4');
 fs.writeFileSync('flows_spt_frontend.json',JSON.stringify(nodes,null,2)+'\n');

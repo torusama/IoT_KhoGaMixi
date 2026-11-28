@@ -4,15 +4,16 @@ Firmware dùng MQTT v2. ESP32 gửi heartbeat, phản hồi lệnh và dữ li�
 
 ## Chuẩn bị ESP32
 
+Trên Windows, có thể chạy `setup-device.ps1` ở root bằng **PowerShell Administrator**. Ví dụ: `.\setup-device.ps1 -WifiSsid 'Tên Wi-Fi 2.4 GHz'`. Script hỏi mật khẩu ẩn, ghép credential MQTT với backend, cài driver CP210x, tạo firewall rule LAN, nạp firmware và kiểm tra heartbeat. Không cần Firebase cho bước thử mạch này. Dùng `.\stop-web.ps1` để dừng dịch vụ nền. Xem [setup Windows](../README.md#setup-lần-đầu-cho-esp32-trên-windows).
+
 Sao chép `hardware/firmware/include/device_config.example.h` thành `device_config.local.h` trong cùng thư mục. Điền SSID/mật khẩu Wi-Fi, IPv4 LAN của máy chạy broker vào `SPT_MQTT_HOST`, cùng `SPT_DEVICE_ID` và `SPT_DEVICE_MQTT_PASSWORD` tương ứng với `DEVICE_ID` và `DEVICE_MQTT_PASSWORD` trong `backend/.env`. Git bỏ qua tệp cấu hình firmware cục bộ. Firmware dùng device ID làm cả client ID lẫn username.
 
 Giữ `SPT_MOUNTING_CONFIRMED=false` để thử mạch. Với TCA ở `0x70`, bốn vị trí dùng kênh theo `SPT_TCA_CHANNELS`. Khi TCA không có mặt lúc khởi động, firmware thử một MPU nối thẳng trên GPIO21/22 và mặc định báo mẫu đó ở P4; có thể chọn vị trí bằng `SPT_DIRECT_SENSOR_INDEX`. Khi xác nhận đồ gá, điền **ba khoảng cách đo thật** vào `SPT_DISTANCES_MM` theo thứ tự d12/d23/d34 trước khi bật `SPT_MOUNTING_CONFIRMED`.
 
 ```powershell
 # Từ thư mục gốc; chọn cổng ESP32 bằng pio device list.
-$pio = Join-Path $env:USERPROFILE '.platformio\penv\Scripts\pio.exe'
-& $pio run -d .\hardware\firmware -t upload --upload-port COM10
-& $pio device monitor --port COM10 --baud 115200
+.\firmware.ps1 -Task Upload -Port COM10
+.\firmware.ps1 -Task Monitor -Port COM10
 ```
 
 Serial hiển thị nguồn dữ liệu `TCA9548A` hoặc `direct MPU diagnostic`, kết quả khởi tạo từng MPU, trạng thái Wi-Fi và `MQTT connected (v2)`.

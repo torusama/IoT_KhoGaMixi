@@ -283,7 +283,7 @@ void sendOutbox(uint64_t now) {
 
 void receipt(const uint8_t *payload, unsigned int length) {
     JsonDocument doc;
-    if (deserializeJson(doc, payload, length) || doc["schema_version"] != 2 ||
+    if (deserializeJson(doc, payload, length) || doc["schema_version"].as<JsonVariantConst>() != 2 ||
         doc["device_id"] != DeviceId || doc["boot_id"] != bootId || doc["status"] != "stored") return;
     for (auto &entry : outbox) {
         if (entry.topic && doc["session_id"] == entry.session && doc["message_id"] == entry.id) {
@@ -426,7 +426,7 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
 
 void processCommand(uint64_t now) {
     JsonDocument doc;
-    if (deserializeJson(doc, static_cast<const char *>(pendingCommand)) || doc["schema_version"] != 2 ||
+    if (deserializeJson(doc, static_cast<const char *>(pendingCommand)) || doc["schema_version"].as<JsonVariantConst>() != 2 ||
         doc["device_id"] != DeviceId || doc["target_boot_id"] != bootId || !doc["not_after_mono_us"].is<uint64_t>()) return;
     const char *id = doc["command_id"] | "";
     const char *session = doc["session_id"] | "";

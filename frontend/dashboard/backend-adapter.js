@@ -72,6 +72,7 @@ class BackendDashboard {
       } catch (error) {
         if (input.kind === 'tick' || !error.status) {
           Object.assign(state, { connection: 'offline', valid: false, curveReady: false, pitch: null, relative: null, deviation: null, sensorStatus: [] });
+          if (state.session === 'active' && state.samples.at(-1)?.pitch) state.samples.push({ t: Date.now(), pitch: null, relative: null });
           this.connectionError = true;
         }
         state.error = REASONS[error.code] || (error.status ? error.message : 'Không nhận được phản hồi từ backend.');
@@ -160,6 +161,7 @@ class BackendDashboard {
       pitch: frame?.pitch_deg ?? null, relative: frame?.relative_deg ?? null, deviation: frame?.metric_valid ? frame.deviation : null,
       updated: frame?.received_at_ms ?? device.last_state_at_ms, distances: config?.distances_mm ?? [],
       mountingConfirmed: config?.mounting_confirmed === true,
+      geometryRev: config?.geometry_rev, calibrationRev: config?.calibration_rev,
       reference: referenceView(reference ?? null, state.deviceId), referenceCapture: online ? wire?.reference_capture : null,
       referenceReady: !!reference && (reference.calibration_rev == null || reference.calibration_rev === config.calibration_rev) &&
         (reference.geometry_rev == null || reference.geometry_rev === config.geometry_rev),

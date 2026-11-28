@@ -17,18 +17,23 @@ test('generated Dashboard widget uses shared core, wraps angles and clears inval
   assert.ok(widget.includes('v-bind="{viewBox:curve.viewBox}"'));
   const sandbox = vm.createContext({});
   vm.runInContext(script.replace('export default', 'globalThis.component ='), sandbox);
-  const method = sandbox.component.methods.geometry;
+  const methods = sandbox.component.methods;
+  const context = s => ({ s, displayDistances: null, viewMath: methods.viewMath });
+  const method = methods.geometry;
   const s = { mode: 'demo', valid: true, distances: [70, 70, 70], sensorStatus: ['ok', 'ok', 'ok', 'ok'] };
-  const result = method.call({ s }, [30, 30, 30, 30]);
-  assert.ok(Math.abs(result.points[3][0] - 105) < 1e-9);
-  assert.ok(Math.abs(result.points[3][1] + 210 * Math.sqrt(3) / 2) < 1e-9);
+  const result = method.call(context(s), [30, 30, 30, 30]);
+  assert.ok(Math.abs(result.points[3][0] - 150) < 1e-9);
+  assert.ok(Math.abs(result.points[3][1] + 300 * Math.sqrt(3) / 2) < 1e-9);
   const viewBox = result.viewBox.split(' ').map(Number); assert.equal(viewBox[2], viewBox[3]);
-  assert.ok(result.head.radiusX > 0 && result.head.radiusY > 0);
   assert.ok(result.bodyPath.startsWith('M '));
-  const wrap = method.call({ s }, [-175, -177, -179, 179]); assert.ok(wrap.path); // A 358-degree arc would be rejected by the core.
-  assert.equal(method.call({ s: { ...s, valid: false } }, [30, 30, 30, 30]), null);
-  assert.equal(method.call({ s: { ...s, distances: undefined } }, [30, 30, 30, 30]), null);
-  assert.equal(method.call({ s: { ...s, mode: 'production' } }, [30, 30, 30, 30]), null);
+  assert.ok(result.shoulderPath.startsWith('M '));
+  const wrap = method.call(context(s), [-175, -177, -179, 179]); assert.ok(wrap.path); // A 358-degree arc would be rejected by the core.
+  assert.equal(method.call(context({ ...s, valid: false }), [30, 30, 30, 30]), null);
+  const normalized = method.call(context({ ...s, distances: undefined }), [30, 30, 30, 30]);
+  assert.ok(normalized);
+  assert.equal(normalized.lengths.measured, false);
+  assert.equal(normalized.offsetMm, null);
+  assert.equal(method.call(context({ ...s, mode: 'production' }), [30, 30, 30, 30]), null);
 });
 test('UMD browser entry and Node entry give identical numerical results', () => {
   const sandbox = vm.createContext({});
