@@ -2,7 +2,9 @@
 
 #include <stdint.h>
 
-#if __has_include("device_config.local.h")
+#if defined(SPT_WOKWI_BUILD)
+#include "device_config.wokwi.h"
+#elif __has_include("device_config.local.h")
 #include "device_config.local.h"
 #else
 #include "device_config.example.h"

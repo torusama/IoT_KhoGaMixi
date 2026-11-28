@@ -4,6 +4,28 @@ Tài liệu dành cho người nhận lại mạch và firmware. Bảng nối d�
 
 Có thể thử đường truyền ESP32 tới Dashboard bằng một MPU. Xem [tích hợp thiết bị thật](../docs/device-integration.md) để cấu hình MQTT v2 và xác nhận phiên chẩn đoán.
 
+## Thử bốn MPU trong Wokwi cho VS Code
+
+Các tệp mô phỏng nằm trong `hardware/wokwi/`. Từ terminal tại gốc repo, build firmware mô phỏng bằng PlatformIO.
+
+```powershell
+pio run -d hardware/wokwi
+```
+
+Nếu `pio` chưa có trong PATH trên Windows, dùng `& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -d hardware/wokwi`.
+
+Để thử đến Dashboard, cài dependencies bằng `npm ci` trong `backend` và `frontend/dashboard` nếu cần. Từ gốc repo, chạy `node hardware/wokwi/run.js` để mở broker, backend và Dashboard mô phỏng. Dashboard mặc định chạy ở cổng `1881`. Đặt `SPT_PORT` nếu cần dùng cổng khác. Runner nghe trên loopback và lưu vào `.runtime/wokwi/store.json`. ESP32 mô phỏng kết nối tới broker qua Wokwi Private IoT Gateway tại `host.wokwi.internal:18883`.
+
+Trong VS Code, dùng **F1 → Wokwi: Select Config File** và chọn `hardware/wokwi/wokwi.toml`, rồi dùng **F1 → Wokwi: Start Simulator**. Nếu mở trực tiếp thư mục `hardware/wokwi` trong VS Code, có thể bắt đầu mô phỏng ngay. Có thể chạy Wokwi riêng và xem số đo qua Serial Monitor khi chỉ cần thử I²C.
+
+1. Serial Monitor cần báo `Sensor bus: TCA9548A`, bốn dòng `MPU 0` đến `MPU 3` đều `READY` và Pitch P1–P4 xấp xỉ `12°, 6°, −3°, −8°`.
+2. Bốn MPU trên sơ đồ, từ trên xuống, tương ứng P1–P4. Nhấp từng MPU, đổi **Pitch (°)** và đợi bộ lọc hội tụ. Chỉ kênh tương ứng phải đổi góc. Đặt **Present** về `0` để mất tín hiệu rồi về `1` để kiểm tra phục hồi.
+3. Sau khi thấy `MQTT connected (v2)`, mở [Dashboard](http://127.0.0.1:1881/spt/dashboard), chọn **Bắt đầu theo dõi**, đổi góc hoặc ngắt và khôi phục một MPU giữa phiên, rồi bấm **Kết thúc phiên**. Trong **Nhật ký**, xác nhận phiên mô phỏng đã lưu, có thời lượng đo hợp lệ và sự kiện mất dữ liệu nếu đã ngắt một kênh.
+
+Hai mô hình linh kiện nằm trong `hardware/wokwi`. TCA nhận mask chọn kênh ở `0x70`. Bốn MPU mô phỏng dùng địa chỉ ảo `0x68`–`0x6B` trên bus dùng chung và chỉ trả lời khi kênh tương ứng được bật. Dây `CH0`–`CH3` biểu diễn hành vi chọn nhánh trong Wokwi. Trên mạch thật, mỗi MPU dùng `0x68` sau một cặp `SDn/SCn` riêng như sơ đồ ở mục 2. Firmware mô phỏng dùng khoảng cách giả định `70/75/80 mm` và chạy chế độ **Chỉ đo**. Khả năng lấy mốc cá nhân và thống kê theo độ lệch vẫn phụ thuộc firmware.
+
+Wokwi nạp sẵn các tệp `.chip.wasm` đi kèm. Khi sửa mô hình, dùng `wat2wasm` của WABT để biên dịch lại tệp tương ứng, ví dụ `wat2wasm hardware/wokwi/tca9548a.chip.wat -o hardware/wokwi/tca9548a.chip.wasm`. [Cấu hình custom chip trong Wokwi](https://docs.wokwi.com/vscode/project-config#custom-chips).
+
 ## 1. Chuẩn bị
 
 - Một board ESP32 classic phù hợp cấu hình PlatformIO `esp32dev`, cáp USB truyền dữ liệu và driver USB-UART tương ứng board.

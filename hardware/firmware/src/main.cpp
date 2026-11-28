@@ -34,6 +34,12 @@ static void sensorTask(void *) {
             frame.pitch[index] = filtered.pitch[index];
             frame.quality[index] = raw[index].valid && !filtered.status[index] ? SensorQuality::Motion : raw[index].quality;
         }
+#ifdef SPT_WOKWI_BUILD
+        if (sampleSeq % 50 == 0) {
+            Serial.printf("Pitch: P1=%.1f P2=%.1f P3=%.1f P4=%.1f deg\n",
+                frame.pitch[0], frame.pitch[1], frame.pitch[2], frame.pitch[3]);
+        }
+#endif
         xQueueSend(frameQueue, &frame, 0);
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }

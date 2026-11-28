@@ -144,6 +144,9 @@ void envelope(JsonDocument &doc, uint64_t time) {
     doc["boot_id"] = bootId;
     doc["t_mono_us"] = time;
     doc["ts_unix_ms"] = nullptr;
+#ifdef SPT_WOKWI_BUILD
+    doc["simulated"] = true;
+#endif
 }
 
 void revisions(JsonObject object) {

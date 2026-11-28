@@ -12,6 +12,9 @@ constexpr uint8_t CONFIG_REG  = 0x1A;
 static bool multiplexerPresent = false;
 static bool initialized[MPU_COUNT] = {};
 static uint8_t selectedAddress = MPU_ADDR;
+#ifdef SPT_WOKWI_MPU_ADDRESSES
+static constexpr uint8_t wokwiAddresses[MPU_COUNT] = SPT_WOKWI_MPU_ADDRESSES;
+#endif
 
 bool usesMultiplexer() { return multiplexerPresent; }
 uint8_t sensorAddress() { return selectedAddress; }
@@ -52,7 +55,11 @@ static bool writeMultiplexerMask(uint8_t mask) {
 // Select one TCA9548A channel
 bool selectSensor(uint8_t index) {
     if (!multiplexerPresent) return index == DirectSensorIndex;
+#ifdef SPT_WOKWI_MPU_ADDRESSES
+    selectedAddress = wokwiAddresses[index];
+#else
     selectedAddress = MPU_ADDR;
+#endif
     return writeMultiplexerMask(1u << SensorChannels[index]);
 }
 
@@ -97,8 +104,8 @@ static bool setupMPU() {
 // Initialize I2C and four sensors
 bool initializeSensor(uint8_t index) {
     initialized[index] = false;
-    if (!selectSensor(index)) return false;
     selectedAddress = MPU_ADDR;
+    if (!selectSensor(index)) return false;
     bool ready = setupMPU();
     if (!ready && !multiplexerPresent) {
         selectedAddress = MPU_ADDR + 1;
