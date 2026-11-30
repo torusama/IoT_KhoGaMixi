@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
 $backend = Join-Path $root 'backend'
+. (Join-Path $backend 'scripts/windows-network.ps1')
 $dashboard = Join-Path $root 'frontend\dashboard'
 $backendPackages = @(
   'node_modules\node-red\red.js',
@@ -106,14 +107,15 @@ try {
     throw "Node.js 22.9 or newer is required; found $nodeVersionText."
   }
 
+  $localAddresses = @(Get-SptLocalIPv4)
   if (-not $MqttHost) {
     if ($Simulator) {
       $MqttHost = '127.0.0.1'
     }
     else {
-      $addresses = @(Get-NetIPConfiguration | Where-Object {
-        $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up'
-      } | ForEach-Object { $_.IPv4Address.IPAddress } | Select-Object -Unique)
+      $wifi = @(Get-SptWifiConnection)
+      $wifiAdapter = if ($wifi.Count -eq 1) { $wifi[0].Adapter }
+      $addresses = @(Get-SptLanCandidates -Addresses $localAddresses -WifiAdapter $wifiAdapter)
       if ($addresses.Count -ne 1) {
         throw 'Specify the broker LAN IPv4 explicitly: .\run-web.ps1 -MqttHost 192.168.1.37'
       }
@@ -129,7 +131,7 @@ try {
   if (-not $Simulator -and [System.Net.IPAddress]::IsLoopback($parsedAddress)) {
     throw 'ESP32 needs the computer LAN IPv4, not a loopback address.'
   }
-  if (-not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $MqttHost)) {
+  if (-not ($localAddresses | Where-Object Address -eq $MqttHost)) {
     throw "MqttHost $MqttHost is not assigned to this computer."
   }
 

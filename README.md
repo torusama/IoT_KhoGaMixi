@@ -96,12 +96,14 @@ Nếu máy có nhiều kết nối mạng, chỉ định IP: `.\run-web.ps1 -Mqt
 Mở **PowerShell → Run as Administrator**, vào thư mục repo rồi chạy:
 
 ```powershell
-.\setup-device.ps1 -WifiSsid 'Tên Wi-Fi 2.4 GHz'
+.\setup-device.ps1
 ```
 
-Script hỏi mật khẩu Wi-Fi bằng ô nhập ẩn, đồng bộ IP/ID/mật khẩu MQTT giữa `backend/.env` và `hardware/firmware/include/device_config.local.h`, cài driver CP210x đã ký từ Microsoft Update Catalog, cho phép Node nhận MQTT cổng 1883 từ mạng con cục bộ, cài PlatformIO vào `.runtime/firmware-tools`, tìm cổng COM và nạp firmware. Quyền Administrator cần cho driver và firewall. Dữ liệu được lưu trên máy (`STORE_DRIVER=file`), không cần setup Firebase. Các tệp chứa credential được Git bỏ qua. Nếu có nhiều board/mạng, thêm `-Port COMx -MqttHost <IPv4 LAN>`.
+Script lấy IPv4 và tên Wi-Fi đang kết nối của máy, điền cấu hình backend và ESP32 rồi nạp firmware. Khi SSID khớp với cấu hình cũ, script dùng lại mật khẩu đã lưu. Khi đổi Wi-Fi, nhập mật khẩu qua ô nhập ẩn. Nếu mật khẩu của cùng SSID đã thay đổi, chạy với `-PromptWifiPassword`. ESP32 cần mạng có băng tần 2,4 GHz. Nếu cần chọn mạng hoặc board cụ thể, dùng `-WifiSsid`, `-MqttHost` hoặc `-Port COMx`.
 
-Sau khi nạp, script chạy lại backend/web và chờ heartbeat ESP32 tối đa 45 giây. Chỉ khi hiện `ESP32 ... ONLINE (physical firmware)` mới xác nhận đường truyền mạch thật. Nếu không có cảm biến `OK`, kiểm tra dây I2C. Nếu upload báo không kết nối, thử giữ nút BOOT khi hiện `Connecting...`, rồi thả khi bắt đầu ghi. Lần sau chạy `.\run-web.ps1`; khi đổi IP LAN hoặc Wi-Fi, chạy lại setup để đồng bộ và nạp lại firmware.
+Quyền Administrator cần để cài driver CP210x và cho phép Node nhận MQTT cổng 1883 từ mạng con cục bộ. Script cài PlatformIO vào `.runtime/firmware-tools` khi cần. Phiên đo được lưu trên máy (`STORE_DRIVER=file`) và các tệp chứa mật khẩu được Git bỏ qua.
+
+Sau khi nạp, script chạy lại backend/web và chờ heartbeat ESP32 tối đa 45 giây. Dòng `ESP32 ... ONLINE (physical firmware)` xác nhận đường truyền mạch thật. Nếu không có cảm biến `OK`, kiểm tra dây I2C. Nếu upload báo không kết nối, thử giữ nút BOOT khi hiện `Connecting...`, rồi thả khi bắt đầu ghi. Lần sau chạy `.\run-web.ps1`. Khi IP LAN hoặc Wi-Fi thay đổi, cắm USB và chạy lại `.\setup-device.ps1` để cập nhật cấu hình và nạp lại tự động.
 
 Nếu driver và cấu hình đã có, nạp lại bằng `.\firmware.ps1 -Task Upload -Port COM3` hoặc mở log bằng `.\firmware.ps1 -Task Monitor -Port COM3` (thay COM3 theo board). Công cụ này dùng ổ đĩa tạm để tránh lỗi PlatformIO khi đường dẫn repo chứa dấu cách hoặc tiếng Việt; ổ tạm được gỡ sau khi lệnh kết thúc.
 

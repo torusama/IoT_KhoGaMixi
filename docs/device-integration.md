@@ -4,7 +4,7 @@ Firmware dùng MQTT v2. ESP32 gửi heartbeat, phản hồi lệnh và dữ li�
 
 ## Chuẩn bị ESP32
 
-Trên Windows, có thể chạy `setup-device.ps1` ở root bằng **PowerShell Administrator**. Ví dụ: `.\setup-device.ps1 -WifiSsid 'Tên Wi-Fi 2.4 GHz'`. Script hỏi mật khẩu ẩn, ghép credential MQTT với backend, cài driver CP210x, tạo firewall rule LAN, nạp firmware và kiểm tra heartbeat. Không cần Firebase cho bước thử mạch này. Dùng `.\stop-web.ps1` để dừng dịch vụ nền. Xem [setup Windows](../README.md#setup-lần-đầu-cho-esp32-trên-windows).
+Trên Windows, cắm USB và chạy `.\setup-device.ps1` ở thư mục gốc bằng **PowerShell Administrator**. Script lấy IPv4 và SSID đang dùng, đồng bộ credential MQTT, cài driver CP210x và cấu hình firewall LAN, nạp firmware rồi kiểm tra heartbeat. Script dùng lại mật khẩu đã lưu khi SSID trùng khớp và hỏi qua ô nhập ẩn khi cần. Chạy lại script khi IP hoặc Wi-Fi đổi. Dùng `.\stop-web.ps1` để dừng các dịch vụ nền. [Setup Windows](../README.md#setup-lần-đầu-cho-esp32-trên-windows).
 
 Sao chép `hardware/firmware/include/device_config.example.h` thành `device_config.local.h` trong cùng thư mục. Điền SSID/mật khẩu Wi-Fi, IPv4 LAN của máy chạy broker vào `SPT_MQTT_HOST`, cùng `SPT_DEVICE_ID` và `SPT_DEVICE_MQTT_PASSWORD` tương ứng với `DEVICE_ID` và `DEVICE_MQTT_PASSWORD` trong `backend/.env`. Git bỏ qua tệp cấu hình firmware cục bộ. Firmware dùng device ID làm cả client ID lẫn username.
 

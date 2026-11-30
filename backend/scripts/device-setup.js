@@ -5,10 +5,20 @@ const net = require('node:net');
 const { parseEnv } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '../..');
+const WIFI_PASSWORD_REQUIRED = 'WIFI_PASSWORD_REQUIRED';
+
+function configString(header, key) {
+  const pattern = new RegExp(String.raw`^[ \t]*#define[ \t]+${key}[ \t]+("(?:[^"\\\r\n]|\\.)*")[ \t]*(?://[^\r\n]*)?\r?$`, 'm');
+  const match = header.match(pattern);
+  if (!match) return undefined;
+  try { return JSON.parse(match[1]); }
+  catch { return undefined; }
+}
+
 function configureDevice({ root = ROOT, host, ssid, password }) {
   if (!net.isIPv4(host) || host.startsWith('127.') || host === '0.0.0.0') throw new Error('Use the computer LAN IPv4 for the broker.');
   if (typeof ssid !== 'string' || !ssid || Buffer.byteLength(ssid) > 32) throw new Error('Enter a valid Wi-Fi SSID.');
-  if (typeof password !== 'string' || password.includes('\0')) throw new Error('Enter the Wi-Fi password.');
+  if (password !== undefined && (typeof password !== 'string' || password.includes('\0'))) throw new Error('Enter the Wi-Fi password.');
   const envFile = path.join(root, 'backend/.env');
   let body = fs.readFileSync(envFile, 'utf8');
   const env = parseEnv(body);
@@ -21,6 +31,12 @@ function configureDevice({ root = ROOT, host, ssid, password }) {
   const headerFile = path.join(include, 'device_config.local.h');
   let header = fs.readFileSync(fs.existsSync(headerFile) ? headerFile : path.join(include, 'device_config.example.h'), 'utf8');
   if (/^\s*#define\s+SPT_MQTT_CA_CERT\b/m.test(header)) throw new Error('Existing firmware uses TLS. Review that configuration before switching to the local broker.');
+  if (password === undefined) {
+    if (configString(header, 'SPT_WIFI_SSID') === ssid) password = configString(header, 'SPT_WIFI_PASSWORD');
+    if (typeof password !== 'string' || password.includes('\0')) {
+      throw Object.assign(new Error('A password entry is needed for this Wi-Fi.'), { code: WIFI_PASSWORD_REQUIRED });
+    }
+  }
   for (const [key, value] of Object.entries({ SPT_WIFI_SSID: ssid, SPT_WIFI_PASSWORD: password, SPT_MQTT_HOST: host,
     SPT_MQTT_PORT: 1883, SPT_DEVICE_ID: env.DEVICE_ID, SPT_DEVICE_MQTT_PASSWORD: env.DEVICE_MQTT_PASSWORD })) {
     const line = `#define ${key} ${JSON.stringify(value)}`;
@@ -40,6 +56,14 @@ if (require.main === module) {
   try {
     const result = configureDevice(JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '')));
     console.log(`Configured ${result.deviceId}: broker ${result.host}:1883, Wi-Fi ${result.ssid}, local file storage. Passwords were not printed.`);
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) {
+    if (error.code === WIFI_PASSWORD_REQUIRED) {
+      console.log(error.message);
+      process.exitCode = 2;
+    } else {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  }
 }
 module.exports = { configureDevice };

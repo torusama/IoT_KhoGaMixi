@@ -50,6 +50,25 @@ test('rerunning device setup preserves measured geometry and is idempotent', t =
   assert.match(first, /#define SPT_DISTANCES_MM \{71, 82, 93\}/);
 });
 
+test('an IP change reuses the saved password only for the same Wi-Fi', t => {
+  const { password, ...options } = fixture(t);
+  const savedPassword = `${password}"\\`;
+  configureDevice({ ...options, password: savedPassword });
+  const headerFile = path.join(options.root, 'hardware/firmware/include/device_config.local.h');
+  const envFile = path.join(options.root, 'backend/.env');
+  const newHost = '192.168.0.92';
+  configureDevice({ ...options, host: newHost });
+  const header = fs.readFileSync(headerFile, 'utf8');
+  const env = fs.readFileSync(envFile, 'utf8');
+  assert.equal(JSON.parse(header.match(/^#define SPT_WIFI_PASSWORD (.+)$/m)[1]), savedPassword);
+  assert.equal(JSON.parse(header.match(/^#define SPT_MQTT_HOST (.+)$/m)[1]), newHost);
+  assert.equal(parseEnv(env).MQTT_LISTEN_HOST, newHost);
+
+  assert.throws(() => configureDevice({ ...options, ssid: 'Different Wi-Fi' }), { code: 'WIFI_PASSWORD_REQUIRED' });
+  assert.equal(fs.readFileSync(headerFile, 'utf8'), header);
+  assert.equal(fs.readFileSync(envFile, 'utf8'), env);
+});
+
 test('invalid broker or TLS configuration is rejected before changing files', t => {
   const options = fixture(t);
   const envFile = path.join(options.root, 'backend/.env');
