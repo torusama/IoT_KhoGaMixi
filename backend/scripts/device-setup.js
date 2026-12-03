@@ -5,10 +5,16 @@ const net = require('node:net');
 const { parseEnv } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '../..');
-function configureDevice({ root = ROOT, host, ssid, password }) {
+function savedWifiString(header, key) {
+  const match = header.match(new RegExp('^[ \\t]*#define[ \\t]+' + key + '[ \\t]+("[^\\r\\n]*")[ \\t]*\\r?$', 'm'));
+  if (!match) return null;
+  try { return JSON.parse(match[1]); }
+  catch { return null; }
+}
+
+function configureDevice({ root = ROOT, host, ssid, password, reuseWifi = false }) {
   if (!net.isIPv4(host) || host.startsWith('127.') || host === '0.0.0.0') throw new Error('Use the computer LAN IPv4 for the broker.');
   if (typeof ssid !== 'string' || !ssid || Buffer.byteLength(ssid) > 32) throw new Error('Enter a valid Wi-Fi SSID.');
-  if (typeof password !== 'string' || password.includes('\0')) throw new Error('Enter the Wi-Fi password.');
   const envFile = path.join(root, 'backend/.env');
   let body = fs.readFileSync(envFile, 'utf8');
   const env = parseEnv(body);
@@ -21,6 +27,12 @@ function configureDevice({ root = ROOT, host, ssid, password }) {
   const headerFile = path.join(include, 'device_config.local.h');
   let header = fs.readFileSync(fs.existsSync(headerFile) ? headerFile : path.join(include, 'device_config.example.h'), 'utf8');
   if (/^\s*#define\s+SPT_MQTT_CA_CERT\b/m.test(header)) throw new Error('Existing firmware uses TLS. Review that configuration before switching to the local broker.');
+  if (reuseWifi) {
+    const savedSsid = savedWifiString(header, 'SPT_WIFI_SSID');
+    password = savedWifiString(header, 'SPT_WIFI_PASSWORD');
+    if (savedSsid !== ssid || password === null) throw new Error('No saved credentials for this Wi-Fi. Run setup without -ReuseWifi.');
+  }
+  if (typeof password !== 'string' || password.includes('\0')) throw new Error('Enter the Wi-Fi password.');
   for (const [key, value] of Object.entries({ SPT_WIFI_SSID: ssid, SPT_WIFI_PASSWORD: password, SPT_MQTT_HOST: host,
     SPT_MQTT_PORT: 1883, SPT_DEVICE_ID: env.DEVICE_ID, SPT_DEVICE_MQTT_PASSWORD: env.DEVICE_MQTT_PASSWORD })) {
     const line = `#define ${key} ${JSON.stringify(value)}`;

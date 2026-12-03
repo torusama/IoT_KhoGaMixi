@@ -12,6 +12,14 @@ Hình thân người là minh họa định hướng; đường cong và marker 
 
 ## Chạy demo
 
+Web chính chạy bằng `run-web.ps1` có tab **Demo** trong menu, tại `/spt/demo`. Tổng quan và Demo đều có biểu đồ và panel cảm biến ở dưới; tab Theo dõi cũ đã được gộp vào đây. Chọn **3D** để mở popup lớn với ô 2D nhỏ và bốn biểu đồ P1–P4 bên dưới. Nút **Điều chỉnh demo** mở panel cạnh phải, dùng được cả trong popup để chỉnh pitch, khoảng cách, kết nối và trạng thái cảm biến. **Chạy P1–P4** tạo dữ liệu thay đổi liên tục cho cả model và biểu đồ; có tạm dừng, chỉnh tốc độ, kéo pitch để chuyển về chỉnh tay. Dữ liệu và thao tác phiên chỉ giả lập trong Demo, không cần mạch hay chuyển chế độ chạy của web.
+
+Số mẫu trên biểu đồ là số điểm đo trong bộ đệm, không phải số lần cử động. Demo mới mở chưa chạy có 0 mẫu; timer chỉ thêm điểm khi bật playback. Tạm dừng/Kết thúc giữ nguyên bộ đếm; kéo góc hoặc chọn preset thêm một điểm theo thao tác. Bắt đầu phiên mới xóa bộ đệm cũ và chạy P1–P4. Khi chạy lại sau tạm dừng, `gapBefore` ngắt đường vẽ và loại thời gian không đo khỏi thống kê phiên. Kiểm tra bằng `SPT_DASHBOARD_MODE=demo-sampling` với browser harness.
+
+Model 3D dựng lưới cơ thể một lần rồi biến dạng các đỉnh theo đường lưng mới. Chốt MPU vẫn lấy vị trí đo từ core hình học. `posture-3d.test.js` kiểm tra dùng lại lưới, vị trí cảm biến và giải phóng tài nguyên; `SPT_DASHBOARD_MODE=demo-tab npm run test:browser` kiểm tra luồng Demo và popup trên trình duyệt (PowerShell: đặt biến môi trường trước khi chạy).
+
+Phân tích các phiên đã lưu được đặt dưới biểu đồ trực tiếp trong Tổng quan, giống bố cục Demo; không còn tab Xu hướng riêng. Truy cập `/spt/dashboard#posture-analysis` hoặc bấm Xem chi tiết ở Tiến trình. Link cũ `/spt/trends` tự chuyển về đây. Tổng quan đọc History của thiết bị, Demo giữ lịch sử riêng. Kiểm tra bằng `SPT_DASHBOARD_MODE=overview-trends` với browser harness.
+
 Yêu cầu Node.js >= 22.9; package cố định Node-RED 5.0.9 và FlowFuse Dashboard 1.36.1. Trong PowerShell, từ thư mục này:
 
 ```powershell
@@ -29,7 +37,15 @@ History demo có biểu đồ mẫu, tổng hợp góc, sự kiện và ghi chú
 
 Chế độ `connected` chạy adapter [backend-adapter.js](backend-adapter.js) trong Node-RED của dashboard. Adapter đọc REST, theo dõi mã lệnh, tải từng trang lịch sử và giữ token phía máy chủ. Các phần tích hợp qua link F06.1 bên dưới dành cho môi trường triển khai riêng.
 
-Giao diện dùng `styles.css` làm bộ style chung. Font Be Vietnam Pro được lưu trong `fonts/` theo SIL Open Font License (`fonts/OFL.txt`); build nhúng font vào một `ui-template` CSS dùng chung, nên không cần truy cập Google Fonts khi chạy. Chỉnh giao diện trong `widget.vue` và `styles.css`, sau đó chạy `npm run build` và khởi động lại runtime để nạp flow mới.
+Giao diện dùng `styles.css` làm bộ style chung. Font Be Vietnam Pro được lưu trong `fonts/` theo SIL Open Font License (`fonts/OFL.txt`); build nhúng font vào một `ui-template` CSS dùng chung, nên không cần truy cập Google Fonts khi chạy.
+
+## Tự cập nhật khi lưu file
+
+`run-web.ps1`, `npm run connected`, `npm run demo` và `npm start` tự bật theo dõi frontend. Lưu `widget.vue`, `styles.css`, `view-math.js`, `model.js`, `build-flow.js`, font hoặc `shared/geometry/spine2d.js` sẽ tự build, khởi động lại riêng dashboard rồi reload trang đang mở. Backend và MQTT tiếp tục chạy. Lưu `posture-3d.js` chỉ reload trình duyệt, không restart dashboard. `settings.js`, `backend-adapter.js` và cấu hình backend `.env` cũng được theo dõi để dashboard đọc lại cấu hình.
+
+Các lần lưu sát nhau được gom lại. Nếu build thất bại, bản dashboard đang chạy vẫn được giữ và lần lưu tiếp theo sẽ thử lại. File JSON sinh ra, log, test và `node_modules` không kích hoạt vòng lặp restart. Xem thông báo `[watch]` trong terminal hoặc log dịch vụ dashboard ở `.runtime/services/`.
+
+Đây là reload toàn trang: số đo giả, phiên demo trong bộ nhớ và popup đang mở sẽ trở về trạng thái ban đầu; dữ liệu thiết bị được lấy lại từ backend. Chỉ theo dõi mã frontend, không tự khởi động lại backend hay nạp firmware. Để tắt trong PowerShell: `$env:SPT_WATCH='0'` trước khi chạy web, hoặc `npm run connected -- --no-watch`. Chạy `npm run test:reload` để kiểm tra watcher, reload trình duyệt và khả năng khôi phục sau lỗi build trên một bản sao tạm.
 
 Flow có link `F06.1 normalized events and ACK` vào state machine và `F06.1 command adapter OUT` cho lệnh. **Các link chưa kết nối adapter thực.** Backend hiện tại dùng REST/SSE có Bearer token, không phải link events, nên cần adapter phía server có xác thực và tải lại dữ liệu. Không đặt token trong widget. Tham khảo [API](../../docs/api.md), [MQTT v2](../../docs/mqtt-contract.md) và [backend Node-RED](../../backend/node-red/README.md). Những mapping sau là yêu cầu để hoàn thiện, không phải mapping đã chạy:
 

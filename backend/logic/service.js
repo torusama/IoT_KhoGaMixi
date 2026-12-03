@@ -4,6 +4,8 @@ const { randomUUID, createHash } = require('node:crypto');
 const { assert, AppError } = require('./errors');
 const { id, angle, integer, configSnapshot, validateMessage } = require('../integrations/mqtt/protocol');
 const { POSTURES, relativeAngles, referenceMatches, evaluateFrame } = require('./reference');
+const { AnalyticsRecorder } = require('../analytics/recorder');
+const { HistoryDataService } = require('../analytics/history-service');
 const clone = value => structuredClone(value);
 const terminal = status => ['applied', 'rejected', 'cancelled'].includes(status);
 const key = prefix => `${prefix}_${Date.now()}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
@@ -16,6 +18,8 @@ class PostureService extends EventEmitter {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
     this.devices = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map();
+    this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
+    this.analytics = new HistoryDataService(this);
     this.epoch = randomUUID(); this.stats = { received: 0, invalid: 0 }; this.lastStorageError = null;
   }
   async init() {
@@ -341,6 +345,7 @@ class PostureService extends EventEmitter {
     }
     record.telemetry = frame;
     this.emitLive('telemetry', message.device_id, frame);
+    await this.recordAnalytics(() => this.analyticsRecorder.record(session,frame));
   }
   async receipt(message) {
     try {
@@ -393,6 +398,7 @@ class PostureService extends EventEmitter {
     }
     await this.persist(updates);
     await this.receipt(message);
+    if (advances) await this.recordAnalytics(() => this.analyticsRecorder.summary(session,message));
     this.emitLive('summary', message.device_id, saved);
     if (message.is_final) this.emitLive('session', message.device_id, session.meta);
   }
@@ -424,7 +430,10 @@ class PostureService extends EventEmitter {
       }
     }
     await this.persist(updates); await this.receipt(message);
-    if (newer) this.emitLive('event', message.device_id, message);
+    if (newer) {
+      this.emitLive('event', message.device_id, message);
+      await this.recordAnalytics(() => this.analyticsRecorder.event(session,message));
+    }
   }
   async tick() {
     for (const deviceId of this.devices.keys()) await this.serial(deviceId, async () => {
@@ -517,7 +526,11 @@ class PostureService extends EventEmitter {
     }
     return { timezone: 'Asia/Ho_Chi_Minh', grouping: 'session_start_day', days: result };
   }
-  async close() { await Promise.all(this.queues.values()); await this.transport.close(); await this.store.close(); this.removeAllListeners(); }
+  async recordAnalytics(action) {
+    try { await action(); }
+    catch { this.stats.analytics_write_failures = (this.stats.analytics_write_failures || 0) + 1; }
+  }
+  async close() { await Promise.all(this.queues.values()); await this.recordAnalytics(() => this.analyticsRecorder.close()); await this.transport.close(); await this.store.close(); this.removeAllListeners(); }
 }
 
 module.exports = { PostureService, canonical, hash, localDay };

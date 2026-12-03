@@ -3,11 +3,29 @@ const model=fs.readFileSync('model.js','utf8').replace(/if \(typeof module !== '
 // Embed the same UMD core used by Node tests and the standalone geometry demo.
 // Shadow module so Node-RED's widget compiler always takes the browser branch.
 const geometry=fs.readFileSync('../../shared/geometry/spine2d.js','utf8');
-const widget=fs.readFileSync('widget.vue','utf8').replace('/* F02.1_CORE */',
+const trends=fs.readFileSync('trends-panel.vue','utf8');
+const trendsTemplate=trends.match(/<template>([\s\S]*)<\/template>\s*<script>/)[1];
+const trendsScript=trends.match(/<script>([\s\S]*)<\/script>/)[1].replace('export default','return');
+const trendsComponent='Object.assign((function(){'+trendsScript+'})(),{template:'+JSON.stringify(trendsTemplate)+'})';
+// Bundle only local, pure CommonJS modules so Demo records the same statistics as History.
+function bundleDemoRecorder() {
+ const path=require('node:path'),modules=new Map();
+ function visit(file) {
+  file=path.resolve(file);if(modules.has(file))return modules.get(file).id;
+  const entry={id:modules.size,code:''};modules.set(file,entry);
+  entry.code=fs.readFileSync(file,'utf8').replace(/require\(['"]([^'"]+)['"]\)/g,(_,name)=>{
+   if(!name.startsWith('.'))throw Error('Demo recorder must have local dependencies only');
+   return 'require('+visit(path.resolve(path.dirname(file),name+(path.extname(name)?'':'.js')))+')';
+  });return entry.id;
+ }
+ const entry=visit('../../backend/analytics/demo-session.js');
+ return '(function(){const modules={'+[...modules.values()].map(m=>m.id+':function(module,exports,require){'+m.code+'\n}').join(',')+'},cache={};function load(id){if(!cache[id]){const m=cache[id]={exports:{}};modules[id](m,m.exports,load);}return cache[id].exports;}globalThis.DemoSession=load('+entry+').DemoSession;})();';
+}
+const widget=fs.readFileSync('widget.vue','utf8').replace('/* F04_COMPONENT */',trendsComponent).replace('/* F04_DEMO_CORE */',bundleDemoRecorder()).replace('/* F02.1_CORE */',
   '(function(){const module=undefined;\n'+geometry+'\n})();').replace('/* POSTURE_VIEW_CORE */',
   '(function(){const module=undefined;\n'+fs.readFileSync('view-math.js','utf8')+'\n})();');
 const fonts=[['BeVietnamPro-Regular.ttf',400],['BeVietnamPro-SemiBold.ttf',600]].map(([file,weight])=>`@font-face{font-family:'Be Vietnam Pro';font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/ttf;base64,${fs.readFileSync('fonts/'+file).toString('base64')}) format('truetype');}`).join('\n');
-const styles=fonts+'\n'+fs.readFileSync('styles.css','utf8');
+const styles=fonts+'\n'+fs.readFileSync('styles.css','utf8')+'\n'+fs.readFileSync('trends.css','utf8');
 const nodes=[
 {id:'f062',type:'tab',label:'F06.2 Smart Posture frontend',disabled:false,info:'Isolated demo and explicit F06.1 integration links.'},
 {id:'base062',type:'ui-base',name:'Smart Posture Tracker',path:'/spt',appIcon:'',includeClientData:true,acceptsClientConfig:['ui-control','ui-notification'],showPathInSidebar:false,headerContent:'dashboard',navigationStyle:'fixed',titleBarStyle:'default'},
@@ -15,14 +33,14 @@ const nodes=[
 {id:'style062',type:'ui-template',z:'f062',group:'',page:'',ui:'base062',name:'SPT shared typography and theme',format:styles,templateScope:'site:style',storeOutMessages:false,passthru:false,resendOnRefresh:false,x:430,y:380,wires:[[]]},
 {id:'tick062',type:'inject',z:'f062',name:'One second / demo tick',props:[{p:'payload'}],repeat:'1',once:true,onceDelay:0.2,payload:'{"kind":"tick"}',payloadType:'json',x:150,y:100,wires:[['state062']]},
 {id:'in062',type:'link in',z:'f062',name:'F06.1 normalized events and ACK',links:[],x:105,y:180,wires:[['state062']]},
-{id:'state062',type:'function',z:'f062',name:'Frontend state, command correlation and demo',func:model+"\nconst mode = (env.get('SPT_MODE') || 'production').toLowerCase();\nif (mode === 'connected') return [{payload:await global.get('connectedDashboard').handle(msg.payload)},null];\nconst r=step(flow.get('sptFrontendState'),msg.payload,Date.now(),mode);\nflow.set('sptFrontendState',r.state);\nreturn [{payload:r.state},r.emit.map(payload=>({payload}))];",outputs:2,noerr:0,initialize:'',finalize:'',libs:[],x:440,y:120,wires:[['u0','u1','u2','u3'],['out062']]},
+{id:'state062',type:'function',z:'f062',name:'Frontend state, command correlation and demo',func:model+"\nconst mode = (env.get('SPT_MODE') || 'production').toLowerCase();\nif (mode === 'connected') return [{payload:await global.get('connectedDashboard').handle(msg.payload)},null];\nconst r=step(flow.get('sptFrontendState'),msg.payload,Date.now(),mode);\nflow.set('sptFrontendState',r.state);\nreturn [{payload:r.state},r.emit.map(payload=>({payload}))];",outputs:2,noerr:0,initialize:'',finalize:'',libs:[],x:440,y:120,wires:[['u0','u2','u3'],['out062']]},
 {id:'out062',type:'link out',z:'f062',name:'F06.1 command adapter OUT',mode:'link',links:[],x:765,y:180,wires:[]}
 ];
-['Dashboard','Tracking','History','Progress','Settings'].forEach((name,i)=>{
- const pageTitle=['Tổng quan','Theo dõi','Nhật ký','Tiến trình','Cài đặt'][i];
- nodes.push({id:'p'+i,type:'ui-page',name:pageTitle,ui:'base062',path:'/'+name.toLowerCase(),icon:['view-dashboard','chart-timeline-variant','history','chart-line','cog'][i],layout:'grid',theme:'theme062',breakpoints:[{name:'Default',px:'0',cols:'12'},{name:'Tablet',px:'576',cols:'12'},{name:'Desktop',px:'1024',cols:'12'}],order:i+1,className:'',visible:true,disabled:false});
+// Preserve existing page IDs; Tracking and Trends are embedded in Dashboard.
+[[0,'Dashboard','Tổng quan','view-dashboard'],[2,'History','Nhật ký','history'],[3,'Progress','Tiến trình','chart-line'],[4,'Settings','Cài đặt','cog'],[5,'Demo','Demo','cube-outline']].forEach(([i,name,pageTitle,icon],order)=>{
+ nodes.push({id:'p'+i,type:'ui-page',name:pageTitle,ui:'base062',path:'/'+name.toLowerCase(),icon,layout:'grid',theme:'theme062',breakpoints:[{name:'Default',px:'0',cols:'12'},{name:'Tablet',px:'576',cols:'12'},{name:'Desktop',px:'1024',cols:'12'}],order:order+1,className:'',visible:true,disabled:false});
  nodes.push({id:'g'+i,type:'ui-group',name,page:'p'+i,width:'12',height:'0',order:1,showTitle:false,className:'',visible:true,disabled:false,groupType:'default'});
  nodes.push({id:'u'+i,type:'ui-template',z:'f062',group:'g'+i,page:'',ui:'',name:'F06.2 '+name,order:1,width:12,height:0,head:'',format:widget.replace('PAGE_NAME',JSON.stringify(name)),storeOutMessages:true,passthru:false,resendOnRefresh:true,templateScope:'local',className:'',x:825,y:80+i*55,wires:[['state062']]});
 });
-nodes.find(node=>node.id==='state062').wires[0].push('u4');
+nodes.find(node=>node.id==='state062').wires[0].push('u4','u5');
 fs.writeFileSync('flows_spt_frontend.json',JSON.stringify(nodes,null,2)+'\n');

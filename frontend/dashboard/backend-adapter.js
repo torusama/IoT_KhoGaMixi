@@ -67,12 +67,13 @@ class BackendDashboard {
           if (state.history.some(session => session.id === input.id)) await this.loadDetail(input.id);
         }
         if (input.kind === 'historyMore' && state.historyCursor) await this.loadHistory(state.historyCursor);
-        if (input.kind === 'historyDetail' && state.history.some(session => session.id === input.id)) await this.loadDetail(input.id, input.more);
+        if (input.kind === 'historyDetail' && typeof input.id==='string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.id)) await this.loadDetail(input.id, input.more);
         if (input.kind === 'referenceMore' && state.referenceCursor) await this.loadReferences(state.referenceCursor);
       } catch (error) {
         if (input.kind === 'tick' || !error.status) {
-          Object.assign(state, { connection: 'offline', valid: false, curveReady: false, pitch: null, relative: null, deviation: null, sensorStatus: [] });
-          if (state.session === 'active' && state.samples.at(-1)?.pitch) state.samples.push({ t: Date.now(), pitch: null, relative: null });
+          if (state.samples.at(-1)?.pitch) state.samples.push({ t: Date.now(), pitch: null, relative: null });
+          Object.assign(state, { connection: 'offline', session: 'idle', started: null, valid: false,
+            curveReady: false, pitch: null, relative: null, deviation: null, sensorStatus: [] });
           this.connectionError = true;
         }
         state.error = REASONS[error.code] || (error.status ? error.message : 'Không nhận được phản hồi từ backend.');
@@ -144,8 +145,13 @@ class BackendDashboard {
       }
     }
     const priorSessionId = state.sessionId;
-    const session = wire?.state === 'RUNNING' ? 'active' : wire?.state === 'PREFLIGHT' || wire?.state === 'STOPPING' ? 'waiting' : 'idle';
     const online = device.connection === 'online';
+    const reportedRunning = wire?.state === 'RUNNING';
+    let session = 'idle';
+    if (online) {
+      if (reportedRunning) session = 'active';
+      else if (wire?.state === 'PREFLIGHT' || wire?.state === 'STOPPING') session = 'waiting';
+    }
     let frame = null;
     if (online && session === 'idle' && wire?.idle_sample && wire.t_mono_us - wire.idle_sample.t_mono_us <= 250000) frame = wire.idle_sample;
     if (online && session === 'active' && !device.telemetry_stale && device.telemetry?.session_id === wire.session_id) frame = device.telemetry;
@@ -153,6 +159,7 @@ class BackendDashboard {
     const sensorStatus = frame?.sensor_quality.map(quality => quality.toLowerCase()) ?? [];
     Object.assign(state, {
       connection: device.connection, session, sessionId: wire?.session_id ?? null, simulated: wire?.simulated === true,
+      started: null,
       valid: sensorStatus.length === 4 && sensorStatus.every(quality => quality === 'ok'), sensorStatus,
       diagnosticOnly: config?.diagnostic_only === true,
       diagnosticSensorReady: sensorStatus.some(quality => quality === 'ok'),
@@ -177,13 +184,14 @@ class BackendDashboard {
         if (entry.gapBefore) state.samples.push({ t: entry.t, pitch: null, relative: null });
         state.samples.push(entry);
         state.frameSeq = frame.sample_seq;
-      } else if (!frame && state.samples.at(-1)?.pitch) {
-        state.samples.push({ t: Date.now(), pitch: null, relative: null });
       }
-      state.samples = state.samples.slice(-120);
-    } else if (priorSessionId && session === 'idle') {
+    } else if (online && priorSessionId && session === 'idle') {
       this.finishedSession = priorSessionId;
     }
+    if (reportedRunning && !frame && state.samples.at(-1)?.pitch) {
+      state.samples.push({ t: Date.now(), pitch: null, relative: null });
+    }
+    state.samples = state.samples.slice(-120);
     if (this.finishedSession || !this.historyLoaded) {
       await this.loadHistory();
       const finished = state.history.some(item => item.id === this.finishedSession);
@@ -221,6 +229,7 @@ class BackendDashboard {
       !more || more === 'events' ? this.api.history(id, 'events', { limit: 100, before: more ? previous.cursors.events : undefined }) : null
     ]);
     const view = sessionView(detail.meta, detail.summary);
+    if (detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
     const startUs = detail.meta.started_at_mono_us ?? detail.summary?.coverage_start_mono_us ?? 0;
     const eventTime = mono => mono == null ? null : view.started + (mono - startUs) / 1000;
     const config = detail.config_snapshot;

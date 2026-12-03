@@ -31,3 +31,64 @@ test('connected diagnostic history displays a saved session without configured d
   assert.equal(state.historyDetails[sessionId].saved, true);
   assert.equal(state.historyDetails[sessionId].conditions, 'Chẩn đoán cảm biến · imu_pitch_v1');
 });
+
+test('connected dashboard only shows a running session while the device is online', async () => {
+  const sessionId = 'spt_previous_session';
+  const started = Date.UTC(2026, 10, 28);
+  let connection = 'offline';
+  let wireState = { state: 'RUNNING', session_id: sessionId };
+  let backendAvailable = true;
+  let sessionReads = 0;
+  let historyReads = 0;
+  const dashboard = new BackendDashboard({
+    deviceId: 'esp32_01',
+    api: {
+      async device() {
+        if (!backendAvailable) throw new Error('Backend unavailable');
+        return { connection, state: wireState };
+      },
+      async session() {
+        sessionReads++;
+        return { meta: { started_at_ms: started } };
+      },
+      async sessions() {
+        historyReads++;
+        return { items: [{ session_id: sessionId, started_at_ms: started, status: wireState.state === 'IDLE' ? 'stopped' : 'running' }] };
+      }
+    }
+  });
+  const poll = () => dashboard.handle({ kind: 'tick' });
+
+  let state = await poll();
+  assert.equal(state.session, 'idle');
+  assert.equal(state.started, null);
+  assert.equal(sessionReads, 0);
+  assert.equal(state.history[0].id, sessionId);
+
+  connection = 'online';
+  state = await poll();
+  assert.equal(state.session, 'active');
+  assert.equal(state.started, started);
+
+  connection = 'stale';
+  state = await poll();
+  assert.equal(state.session, 'idle');
+  assert.equal(state.started, null);
+  assert.equal(sessionReads, 1);
+  assert.equal(historyReads, 1);
+
+  connection = 'online';
+  state = await poll();
+  assert.equal(state.session, 'active');
+  backendAvailable = false;
+  state = await poll();
+  assert.equal(state.connection, 'offline');
+  assert.equal(state.session, 'idle');
+  assert.equal(state.started, null);
+
+  backendAvailable = true;
+  wireState = { state: 'IDLE' };
+  state = await poll();
+  assert.equal(state.session, 'idle');
+  assert.equal(state.history[0].status, 'Đã kết thúc');
+});

@@ -180,6 +180,11 @@ function validateMessage(topic, raw) {
         }
         if (message.reference_rev !== undefined) id(message.reference_rev, 'reference_rev');
         if (message.threshold_deg !== undefined) assert(finite(message.threshold_deg) && message.threshold_deg > 0 && message.threshold_deg <= 180, 'INVALID_EVENT', 'Invalid event threshold');
+        for (const field of ['vibrated_at_mono_us','triggered_at_mono_us']) if (message[field] !== undefined) {
+          integer(message[field],field,message.started_at_mono_us);
+          assert(message[field] <= message.t_mono_us,'INVALID_EVENT','Motor event time is in the future');
+        }
+        if (message.origin !== undefined) assert(['automatic','manual','test'].includes(message.origin),'INVALID_EVENT','Invalid motor origin');
       }
     }
   }

@@ -22,6 +22,7 @@ $dashboardPackages = @(
 $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
 $powerShell = (Get-Command powershell.exe -ErrorAction Stop).Source
 $logDirectory = Join-Path $root '.runtime\services'
+$manifest = Join-Path $logDirectory 'processes.json'
 $serviceProcesses = [System.Collections.Generic.List[object]]::new()
 
 function Invoke-Npm {
@@ -62,11 +63,15 @@ function Test-LocalPort {
 function Wait-LocalPort {
   param(
     [Parameter(Mandatory = $true)][int]$Port,
-    [Parameter(Mandatory = $true)][string]$Service
+    [Parameter(Mandatory = $true)][string]$Service,
+    [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process
   )
 
   $deadline = (Get-Date).AddSeconds(60)
   while ((Get-Date) -lt $deadline) {
+    if ($Process.HasExited) {
+      throw "$Service stopped before opening port $Port. Check logs in $logDirectory."
+    }
     if (Test-LocalPort -Port $Port) {
       $address = if ($Port -eq 1883) { $MqttHost } else { '127.0.0.1' }
       Write-Host "$Service is ready on ${address}:$Port"
@@ -85,7 +90,13 @@ function Start-LocalService {
     [Parameter(Mandatory = $true)][string]$Title
   )
 
-  $childCommand = "`$Host.UI.RawUI.WindowTitle = '$Title'; & npm.cmd run $Task"
+  $childCommand = @"
+`$env:MQTT_LISTEN_HOST = '$MqttHost'
+`$env:MQTT_LISTEN_PORT = '1883'
+`$env:MQTT_URL = 'mqtt://${MqttHost}:1883'
+& npm.cmd run $Task
+exit `$LASTEXITCODE
+"@
   $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCommand))
   $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
   $logPath = Join-Path $logDirectory "$Task-$stamp"
@@ -96,7 +107,8 @@ function Start-LocalService {
   Write-Host "$Title started (PID $($process.Id)); logs: $logPath.*.log"
   $details = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
   $serviceProcesses.Add(@{ pid = $process.Id; started = $details.CreationDate.ToUniversalTime().Ticks.ToString(); task = $Task })
-  ConvertTo-Json -InputObject @($serviceProcesses.ToArray()) | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $logDirectory 'processes.json')
+  ConvertTo-Json -InputObject @($serviceProcesses.ToArray()) | Set-Content -Encoding UTF8 -LiteralPath $manifest
+  return $process
 }
 
 try {
@@ -135,8 +147,12 @@ try {
 
   foreach ($port in @(1883, 1880, 1881)) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
-      throw "Port $port is already in use. Stop the existing service and run this script again."
+      throw "Port $port is already in use. Run .\stop-web.ps1 to stop project services, or close the other app using that port."
     }
+  }
+
+  if (Test-Path -LiteralPath $manifest) {
+    throw 'A previous project run is still registered. Run .\stop-web.ps1 first.'
   }
 
   if (@($backendPackages | Where-Object { -not (Test-Path (Join-Path $backend $_)) }).Count -gt 0) {
@@ -150,36 +166,44 @@ try {
 
   Invoke-Npm -Directory $backend -Arguments @('run', 'configure')
   New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
-  # Child processes inherit these values; Node's .env does not override them.
-  $env:MQTT_LISTEN_HOST = $MqttHost
-  $env:MQTT_LISTEN_PORT = '1883'
-  $env:MQTT_URL = "mqtt://${MqttHost}:1883"
 
-  Start-LocalService -Directory $backend -Task 'broker' -Title 'SPT MQTT Broker'
-  Wait-LocalPort -Port 1883 -Service 'MQTT broker'
+  $broker = Start-LocalService -Directory $backend -Task 'broker' -Title 'SPT MQTT Broker'
+  Wait-LocalPort -Port 1883 -Service 'MQTT broker' -Process $broker
 
-  Start-LocalService -Directory $backend -Task 'start' -Title 'SPT Backend API'
-  Wait-LocalPort -Port 1880 -Service 'Backend API'
+  $api = Start-LocalService -Directory $backend -Task 'start' -Title 'SPT Backend API'
+  Wait-LocalPort -Port 1880 -Service 'Backend API' -Process $api
 
   if ($Simulator) {
-    Start-LocalService -Directory $backend -Task 'simulator' -Title 'SPT Simulator'
+    $simulatorProcess = Start-LocalService -Directory $backend -Task 'simulator' -Title 'SPT Simulator'
     Start-Sleep -Seconds 2
+    if ($simulatorProcess.HasExited) { throw "Simulator stopped during startup. Check logs in $logDirectory." }
   }
 
-  Start-LocalService -Directory $dashboard -Task 'connected' -Title 'SPT Dashboard'
-  Wait-LocalPort -Port 1881 -Service 'Dashboard'
+  $web = Start-LocalService -Directory $dashboard -Task 'connected' -Title 'SPT Dashboard'
+  Wait-LocalPort -Port 1881 -Service 'Dashboard' -Process $web
   & node (Join-Path $backend 'scripts\device-status.js')
   if ($LASTEXITCODE -ne 0) { throw 'Backend health check failed. Check .runtime/services logs.' }
 
   Write-Host ''
   Write-Host 'Web server is running: http://127.0.0.1:1881/spt/dashboard'
+  if ($env:SPT_WATCH -ne '0') {
+    Write-Host 'Frontend auto-update is enabled: save source files to rebuild and reload the browser.'
+  }
   if ($Simulator) {
     Write-Host 'SIMULATOR mode: sensor data is simulated.'
   }
   else {
     Write-Host "ESP32 mode: MQTT broker ${MqttHost}:1883"
-    if (-not (Test-Path (Join-Path $root 'hardware\firmware\include\device_config.local.h'))) {
+    $deviceConfig = Join-Path $root 'hardware\firmware\include\device_config.local.h'
+    if (-not (Test-Path -LiteralPath $deviceConfig)) {
       Write-Warning 'ESP32 firmware is not configured here. Run .\setup-device.ps1 in Administrator PowerShell.'
+    }
+    else {
+      $hostPattern = '^\s*#\s*define\s+SPT_MQTT_HOST\s+"([^"]+)"'
+      $configuredHost = Select-String -LiteralPath $deviceConfig -Pattern $hostPattern | Select-Object -First 1
+      if ($configuredHost -and $configuredHost.Matches[0].Groups[1].Value -ne $MqttHost) {
+        Write-Warning "Firmware config points to $($configuredHost.Matches[0].Groups[1].Value), but MQTT is listening on $MqttHost. Run .\setup-device.ps1 if the board still uses the previous address."
+      }
     }
   }
   Write-Host "Service logs: $logDirectory"
@@ -187,5 +211,9 @@ try {
 }
 catch {
   Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+  if ($serviceProcesses.Count -gt 0) {
+    try { & (Join-Path $root 'stop-web.ps1') }
+    catch { Write-Warning "Could not stop all services after the failed start. Run .\stop-web.ps1. $($_.Exception.Message)" }
+  }
   exit 1
 }

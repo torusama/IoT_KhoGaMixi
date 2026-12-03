@@ -39,6 +39,15 @@ async function route(service, req, res, clients) {
     return { meta: session.meta, config_snapshot: session.config_snapshot, summary: session.final || session.latest_summary || null, final: session.final || null };
   }
   if (method === 'GET' && path === '/api/v1/reports/daily') return service.reports(query);
+  const historyRead = promise => promise.catch(error => {
+    if(error.status)throw error;
+    const denied=/permission.?denied|unauthorized/i.test(String(error.code||'')+' '+String(error.message||''));
+    throw new AppError(denied?'HISTORY_FORBIDDEN':'HISTORY_UNAVAILABLE',denied?'Không có quyền đọc kho lịch sử. Kiểm tra credential và quyền truy cập phía backend.':'Không đọc được kho lịch sử. Kiểm tra kết nối và dịch vụ lưu trữ phía backend.',denied?403:503);
+  });
+  if (method === 'GET' && path === '/api/v1/reports/trends') return historyRead(service.analytics.report(query));
+  if (method === 'POST' && path === '/api/v1/reports/trends/insights') return require('../analytics/ai-request').analyzeRequest(service.analytics,body);
+  match = /^\/api\/v1\/reports\/trends\/sessions\/([^/]+)$/.exec(path);
+  if (method === 'GET' && match) return historyRead(service.analytics.detail(match[1],query));
   throw new AppError('NOT_FOUND', 'Unknown API route', 404);
 }
 module.exports = { route, openStream };

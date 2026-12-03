@@ -113,6 +113,13 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   await stopChild(); await boot();
   assert.equal((await request('/sessions')).items.length, 1);
   assert.equal((await request(`/sessions/${start.payload.session_id}/events`)).items.filter(item => item.event_id === event.event_id).length, 1);
+  const trends=await api.trends({device_id:'esp32_01',preset:'all',source:'simulated',grouping:'session'});
+  assert.equal(trends.storage,'file');assert.equal(trends.current.totals.sessionCount,1);
+  const historical=await api.session(start.payload.session_id);
+  assert.equal(trends.current.totals.validMs,historical.summary.valid_measurement_ms);
+  const realTrends=await api.trends({device_id:'esp32_01',preset:'all',source:'real'});
+  assert.equal(realTrends.current.totals.sessionCount,0);
+  assert.equal((await api.trendSession(start.payload.session_id,{device_id:'esp32_01'})).id,start.payload.session_id);
   assert.equal((await request('/devices/esp32_01')).connection, 'offline');
   simulator = await startSimulator({ url, password: devicePassword, referenceFile });
   const reconnected = await until(() => request('/devices/esp32_01'), value => value.connection === 'online');
