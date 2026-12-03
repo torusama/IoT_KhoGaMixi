@@ -56,8 +56,38 @@ bool MeasurementTime::record(const SensorFrame &frame, bool &gapBefore) {
     const bool complete = hasCompleteMeasurement(frame);
     gapBefore = previousSeq && (frame.sampleSeq != previousSeq + 1 || frame.timeUs - previousUs > MaxSampleGapUs);
     if (previousSeq && previousComplete && complete && !gapBefore) validMs += elapsedMs(frame.timeUs) - elapsedMs(previousUs);
+    if (previousSeq && previousMetricValid && complete && !gapBefore) {
+        const uint64_t interval = elapsedMs(frame.timeUs) - elapsedMs(previousUs);
+        validMetricMs += interval;
+        const uint8_t bin = previousDeviation < 5 ? 0 : previousDeviation < 10 ? 1 :
+            previousDeviation < 15 ? 2 : previousDeviation < 20 ? 3 : previousDeviation < 25 ? 4 : 5;
+        histogramMs[bin] += interval;
+    }
     previousUs = frame.timeUs;
     previousSeq = frame.sampleSeq;
     previousComplete = complete;
+    previousMetricValid = false;
+    return true;
+}
+
+bool MeasurementTime::record(const SensorCluster &cluster, bool &gapBefore) {
+    if (cluster.timeUs < startedUs || (previousSeq && (cluster.sampleSeq <= previousSeq || cluster.timeUs <= previousUs))) return false;
+    const bool complete = hasCompleteMeasurement(cluster);
+    gapBefore = cluster.gapBefore || (previousSeq &&
+        (cluster.firstSampleSeq != previousSeq + 1 || cluster.timeUs - previousUs > MaxSampleGapUs));
+    if (previousSeq && previousComplete && complete && !gapBefore)
+        validMs += elapsedMs(cluster.timeUs) - elapsedMs(previousUs);
+    if (previousSeq && previousMetricValid && complete && cluster.metricValid && !gapBefore) {
+        const uint64_t interval = elapsedMs(cluster.timeUs) - elapsedMs(previousUs);
+        validMetricMs += interval;
+        const uint8_t bin = previousDeviation < 5 ? 0 : previousDeviation < 10 ? 1 :
+            previousDeviation < 15 ? 2 : previousDeviation < 20 ? 3 : previousDeviation < 25 ? 4 : 5;
+        histogramMs[bin] += interval;
+    }
+    previousUs = cluster.timeUs;
+    previousSeq = cluster.sampleSeq;
+    previousComplete = complete;
+    previousMetricValid = cluster.metricValid && complete;
+    previousDeviation = cluster.deviation;
     return true;
 }

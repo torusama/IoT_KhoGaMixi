@@ -132,11 +132,30 @@ function validateMessage(topic, raw) {
       if (message.sample_gap_before !== undefined) assert(typeof message.sample_gap_before === 'boolean', 'INVALID_MESSAGE', 'Invalid sample gap flag');
       assert(!message.curve_valid || complete, 'INVALID_MESSAGE', 'Curve requires four valid sensors');
       assert(!message.metric_valid || (complete && message.reference_rev !== null), 'INVALID_MESSAGE', 'Metric requires complete frame and reference');
+      if (message.message_id !== undefined) {
+        id(message.message_id, 'message_id');
+        integer(message.sample_seq_first, 'sample_seq_first');
+        integer(message.cluster_start_mono_us, 'cluster_start_mono_us');
+        integer(message.cluster_end_mono_us, 'cluster_end_mono_us');
+        integer(message.sample_count, 'sample_count', 1);
+        array(message.sensor_valid_count, 4, n => Number.isInteger(n) && n >= 0 && n <= message.sample_count, 'sensor_valid_count');
+        assert(message.sample_count === 5 && message.sample_seq === message.sample_seq_first + message.sample_count - 1 &&
+          message.cluster_start_mono_us <= message.cluster_end_mono_us && message.cluster_end_mono_us === message.t_mono_us,
+          'INVALID_MESSAGE', 'Invalid cluster sequence or window');
+        for (let i = 0; i < 4; i++) {
+          assert((message.sensor_valid_count[i] === message.sample_count) === (message.sensor_quality[i] === 'OK'),
+            'INVALID_MESSAGE', 'Cluster quality disagrees with valid sample count');
+        }
+        assert(typeof message.sample_gap_before === 'boolean', 'INVALID_MESSAGE', 'Cluster requires gap status');
+        assert(message.cluster_start_mono_us <= message.cluster_end_mono_us, 'INVALID_MESSAGE', 'Invalid cluster window');
+      }
       if (message.deviation !== undefined) {
         const value = message.deviation;
         assert(message.metric_valid ? value?.metric === METRIC && finite(value.value_deg) && value.value_deg >= 0 && value.value_deg <= 180 : value === null,
           'INVALID_MESSAGE', 'Invalid deviation');
       }
+      if (message.message_id !== undefined) assert(message.metric_valid ? message.deviation != null : message.deviation === null,
+        'INVALID_MESSAGE', 'Cluster deviation must match metric validity');
       if (message.curve_valid) {
         assert(message.curve && same(message.curve.order, ['P4', 'P3', 'P2', 'P1']), 'INVALID_MESSAGE', 'Invalid curve order');
         array(message.curve.nodes_mm, 4, p => Array.isArray(p) && p.length === 2 && p.every(finite), 'curve nodes');

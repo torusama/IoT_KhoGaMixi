@@ -8,7 +8,7 @@ const { FileStore } = require('../../backend/integrations/firebase/store');
 const { validateMessage } = require('../../backend/integrations/mqtt/protocol');
 const { localDay } = require('../../backend/logic/service');
 const { encode, decode } = require('../../backend/integrations/firebase/store');
-const { fixture, running, state, snapshot, ack, summary, event, data, removeTestDir } = require('./helpers');
+const { fixture, running, state, snapshot, ack, summary, event, data, clusterData, removeTestDir } = require('./helpers');
 const rejects = (operation, code) => assert.rejects(operation, error => error.code === code);
 
 test('retained state cannot authorize commands; heartbeat sequence controls freshness', async () => {
@@ -169,6 +169,35 @@ test('frame validity, relative sign and frozen revision are enforced; missing da
   await f.ingest(partial);
   assert.equal(f.service.device('esp32_01').telemetry.curve, null);
   await rejects(f.ingest({ ...partial, curve_valid: true }), 'INVALID_MESSAGE');
+});
+
+test('cluster telemetry is persisted before receipt and deduplicated by immutable message ID', async () => {
+  const f = await running();
+  const cluster = clusterData(f.command);
+  await f.ingest(cluster);
+  const records = (await f.store.get(`sessions/${cluster.session_id}/keyframes`)) || {};
+  assert.equal(Object.keys(records).length, 1);
+  assert.equal((await f.store.get(`sessions/${cluster.session_id}/data_messages/${cluster.message_id}`)).length, 64);
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 1);
+
+  await f.ingest(cluster);
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 2);
+  await rejects(f.ingest({ ...cluster, telemetry_seq: 2 }), 'MESSAGE_CONFLICT');
+  await rejects(f.ingest(clusterData(f.command, { message_id: 'cluster_bad', sensor_valid_count: [4, 5, 5, 5] })), 'INVALID_MESSAGE');
+});
+
+test('cluster storage failure issues no receipt and retry stores the same message', async () => {
+  const f = await running();
+  const cluster = clusterData(f.command);
+  const original = f.store.update.bind(f.store);
+  f.store.update = async () => { throw new Error('disk full'); };
+  await rejects(f.ingest(cluster), 'STORAGE_UNAVAILABLE');
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 0);
+
+  f.store.update = original;
+  await f.ingest(cluster);
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 1);
+  assert.equal(Object.keys(await f.store.get(`sessions/${cluster.session_id}/keyframes`)).length, 1);
 });
 
 test('reboot interrupts running and pending sessions, old data does not become live', async () => {

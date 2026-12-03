@@ -329,8 +329,34 @@ class PostureService extends EventEmitter {
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');
     if (message.deviation) assert(Math.abs(message.deviation.value_deg - values.deviation.value_deg) < 0.05, 'METRIC_MISMATCH', 'Deviation differs from the frozen reference');
     const record = this.devices.get(message.device_id);
-    if (!record || record.state.boot_id !== message.boot_id || ['rejected', 'pending'].includes(session.meta.status)) return;
-    if (session.final) return;
+    if ((record && record.state.boot_id !== message.boot_id) || ['rejected', 'pending'].includes(session.meta.status)) return;
+    const clustered = message.message_id !== undefined;
+    if (clustered) {
+      const digest = hash(message);
+      const known = await this.store.get(`sessions/${message.session_id}/data_messages/${message.message_id}`);
+      if (known) {
+        assert(known === digest, 'MESSAGE_CONFLICT', 'Telemetry message ID reused with different content');
+        await this.receipt(message); return;
+      }
+      if (session.final) assert(message.sample_seq <= session.final.last_sample_seq, 'SESSION_CLOSED', 'Cluster exceeds final cutoff');
+      const time = this.now();
+      const frame = { ...message, received_at_ms: time, measurement_valid: values.measurement_valid,
+        deviation: message.metric_valid ? values.deviation : null, payload_hash: digest };
+      const frameKey = `${message.boot_id}_${String(message.sample_seq).padStart(12, '0')}`;
+      await this.persist({
+        [`sessions/${message.session_id}/keyframes/${frameKey}`]: frame,
+        [`sessions/${message.session_id}/data_messages/${message.message_id}`]: digest
+      });
+      await this.receipt(message);
+      if (!session.final && record?.state.session_id === message.session_id && record.state.state === 'RUNNING' &&
+        (!record.telemetry || message.telemetry_seq > record.telemetry.telemetry_seq)) {
+        record.telemetry = frame;
+        this.emitLive('telemetry', message.device_id, frame);
+        await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
+      }
+      return;
+    }
+    if (!record || ['rejected', 'pending'].includes(session.meta.status) || session.final) return;
     if (record.telemetry?.session_id === message.session_id && message.telemetry_seq <= record.telemetry.telemetry_seq) return;
     // Late frames may belong to an old session, but must never replace the current live view.
     if (record.state.session_id !== message.session_id || record.state.state !== 'RUNNING') return;

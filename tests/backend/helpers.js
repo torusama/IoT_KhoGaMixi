@@ -45,6 +45,11 @@ function data(command, overrides = {}) {
     pitch_deg: pitch, relative_deg: [10, 10, 7], sensor_quality: ['OK', 'OK', 'OK', 'OK'], curve_valid: true, metric_valid: false,
     curve: demoCurve(pitch, cfg.distances_mm), ...overrides };
 }
+function clusterData(command, overrides = {}) {
+  return data(command, { message_id: 'cluster_1', sample_seq: 14, sample_seq_first: 10, telemetry_seq: 1,
+    cluster_start_mono_us: 2900000, cluster_end_mono_us: 3000000, sample_count: 5,
+    sensor_valid_count: [5, 5, 5, 5], measurement_valid: true, sample_gap_before: false, deviation: null, ...overrides });
+}
 async function fixture(options = {}) {
   let time = 1794405600000;
   const transport = { connected: true, sent: [], async publish(topic, payload) { this.sent.push({ topic, payload: structuredClone(payload) }); }, async close() {} };
@@ -58,4 +63,4 @@ async function running(f = null) {
   const command = await f.service.command('esp32_01', { command: 'START', command_id: 'start_1' });
   await f.ingest(ack(command)); return { ...f, command };
 }
-module.exports = { config, snapshot, state, ack, summary, event, data, fixture, running, removeTestDir };
+module.exports = { config, snapshot, state, ack, summary, event, data, clusterData, fixture, running, removeTestDir };

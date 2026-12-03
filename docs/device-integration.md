@@ -16,7 +16,7 @@ Giữ `SPT_MOUNTING_CONFIRMED=false` để thử mạch. Với TCA ở `0x70`, b
 .\firmware.ps1 -Task Monitor -Port COM10
 ```
 
-Serial hiển thị nguồn dữ liệu `TCA9548A` hoặc `direct MPU diagnostic`, kết quả khởi tạo từng MPU, trạng thái Wi-Fi và `MQTT connected (v2)`.
+Serial hiển thị nguồn dữ liệu `TCA9548A` hoặc `direct MPU diagnostic`, kết quả khởi tạo từng MPU, trạng thái Wi-Fi và `MQTT connected (v2)`. SensorTask giữ chu kỳ 20 ms và chỉ gửi vào bounded queue timeout 0; ProcessingTask gom 5 mẫu/cluster. Mất mẫu, cụm dở dang hoặc tràn cache được báo bằng cờ gap và counter trong state.
 
 ## Khởi động trên LAN
 
@@ -66,4 +66,6 @@ Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` tron
 
 Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng Dashboard connected. Khi chỉ có một MPU, thời gian hợp lệ của phép đo bốn điểm bằng 0 và phần còn lại nằm trong `invalid_ms`. Firmware vẫn ghi nhận được góc và lưu kết quả phiên chẩn đoán. Outbox RAM thử gửi lại bản tổng kết và sự kiện khoảng thiếu dữ liệu trong cùng boot đến khi backend nhận lưu. Mất nguồn sẽ mất phần còn trong hàng đợi.
 
-Với đủ bốn MPU hợp lệ và cấu hình lắp đã xác nhận, firmware hỗ trợ hình học cung cho `measurement_only`. Kiểm tra LAN dùng broker có xác thực, FileStore và mạch một MPU. Capture mốc cá nhân, độ lệch theo mốc, motor rung và gửi email cần triển khai thêm. Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
+Với đủ bốn MPU hợp lệ và cấu hình lắp đã xác nhận, firmware hỗ trợ capture reference, mode `reference`, độ lệch P1 và hình học cung. Reference cần cửa sổ ổn định liên tục 5 giây (spread tối đa 2°), được lưu trong ESP32 NVS. Data cluster được giữ trong cache RAM dung lượng 256 mục cho đến khi backend xác nhận receipt; mất điện sẽ làm mất các cluster chưa được xác nhận. Motor rung vẫn chưa hỗ trợ trên firmware này. Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
+
+Kiểm thử thay đổi: từ `hardware/firmware`, chạy `pio run -e esp32dev`; từ `backend`, chạy `npm test`. `node tests/firmware/run-tests.js` kiểm tra circular mean, xử lý gap và cửa sổ reference bằng native C++.

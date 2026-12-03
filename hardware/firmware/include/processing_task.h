@@ -1,0 +1,51 @@
+#pragma once
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+
+#include "data_types.h"
+#include "reference_capture.h"
+
+enum class ProcessingControlType : uint8_t { StartReferenceCapture, CancelReferenceCapture, FlushSession };
+enum class ProcessingResultType : uint8_t { ReferenceCapture, SessionFlushed };
+
+struct ProcessingControl {
+    ProcessingControlType type;
+    uint64_t barrierSequence;
+    char commandId[65];
+    char referenceRev[65];
+    char posture[16];
+    uint64_t startedAtUs;
+};
+
+struct ProcessingResult {
+    ProcessingResultType type;
+    uint64_t barrierSequence;
+    char commandId[65];
+    char referenceRev[65];
+    char posture[16];
+    ReferenceCaptureStatus status;
+    uint32_t stableMs;
+    uint64_t startUs;
+    uint64_t endUs;
+    float pitch[4];
+};
+
+struct ProcessingQueues {
+    QueueHandle_t samples;
+    QueueHandle_t controls;
+    QueueHandle_t results;
+};
+
+void processingTask(void *argument);
+bool peekProcessedCluster(SensorCluster &cluster);
+void acknowledgeProcessedCluster();
+bool processedClustersEmpty();
+void noteSensorQueueDrop();
+void noteSensorFrameProduced(uint64_t sampleSeq);
+uint32_t sensorQueueDropCount();
+uint64_t latestSensorSequence();
+uint64_t processedSensorSequence();
+uint32_t clusterOverflowCount();
+uint32_t clusterGapCount();
+uint32_t partialClusterDropCount();

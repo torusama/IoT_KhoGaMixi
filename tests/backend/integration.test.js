@@ -106,7 +106,8 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.ok(saved.final.deviation_stats.above_threshold_ms > 0);
   assert.equal(saved.final.angle_stats.relative.length, 3);
   assert.equal(saved.final.histogram_ms.reduce((a, b) => a + b, 0), saved.final.valid_metric_ms);
-  assert.ok((await request(`/sessions/${start.payload.session_id}/keyframes`)).items.length > 0);
+  const keyframes = (await request(`/sessions/${start.payload.session_id}/keyframes`)).items;
+  assert.ok(keyframes.some(frame => frame.sample_count === 5 && typeof frame.message_id === 'string'));
   await simulator.close(); simulator = null;
   await until(() => request('/devices/esp32_01'), value => value.connection === 'offline');
   // Restart the real runtime: history survives, while retained state alone stays offline.

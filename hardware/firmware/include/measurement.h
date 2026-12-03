@@ -20,8 +20,13 @@ struct MeasurementTime {
     uint64_t previousUs = 0;
     uint64_t previousSeq = 0;
     uint64_t validMs = 0;
+    uint64_t validMetricMs = 0;
+    uint64_t histogramMs[6] = {};
+    double previousDeviation = 0;
+    bool previousMetricValid = false;
     bool previousComplete = false;
 
     uint64_t elapsedMs(uint64_t atUs) const;
     bool record(const SensorFrame &frame, bool &gapBefore);
+    bool record(const SensorCluster &cluster, bool &gapBefore);
 };

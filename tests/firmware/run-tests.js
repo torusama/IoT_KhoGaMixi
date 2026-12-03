@@ -18,6 +18,8 @@ try {
     path.join(__dirname, 'angle_calculator.test.cpp'),
     path.join(repositoryRoot, 'hardware/firmware/src/angle_calculator.cpp'),
     path.join(repositoryRoot, 'hardware/firmware/src/measurement.cpp'),
+    path.join(repositoryRoot, 'hardware/firmware/src/cluster_processor.cpp'),
+    path.join(repositoryRoot, 'hardware/firmware/src/reference_capture.cpp'),
     '-o', executable
   ], { encoding: 'utf8', windowsHide: true });
   if (compilation.error) throw compilation.error;

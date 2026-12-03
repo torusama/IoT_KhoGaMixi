@@ -8,7 +8,7 @@ Gốc `posture/{device_id}/`; ID chỉ gồm chữ/số/`_`/`-`, dài 1–64, b�
 
 | Topic | Bên phát → nhận | QoS | Retained |
 |---|---|---|---|
-| `data` | ESP32 → backend | 0 | false |
+| `data` | ESP32 → backend | 0 + receipt/retry ứng dụng | false |
 | `state` | ESP32 → backend | 0, kể cả LWT | true |
 | `ack` | ESP32 → backend | 0 | false |
 | `summary` | ESP32 → backend | 0 + receipt/retry ứng dụng | false |
@@ -46,6 +46,8 @@ Khoảng cách >0, ≤1000 mm là giới hạn kiểm tra cấu hình bản đ�
 
 Snapshot có thể khai báo `diagnostic_only:true` với `mounting_confirmed:false`, `distances_mm:null`, `reference_rev:null` và `reference:null`. Backend cho START `measurement_only` dạng này, còn firmware yêu cầu ít nhất một kênh có mẫu mới hợp lệ qua preflight. `pitch_deg` và `sensor_quality` vẫn có bốn phần tử theo vị trí P1→P4. Các kênh thiếu ghi `null` và `MISSING`. Cấu hình có thể đặt `reference_supported:false` hoặc `vibration_supported:false` để công bố tính năng chưa hỗ trợ. Khi vắng các cờ này, thiết bị v2 hiện có tiếp tục theo hợp đồng cũ.
 
+Firmware ESP32 lưu reference hiện hành trong Preferences/NVS. Chỉ nạp lại reference khi revision hiệu chuẩn và hình học vẫn khớp cấu hình đang chạy. Trong lúc chụp, state IDLE có thể kèm `reference_capture:{command_id,status,stable_ms,required_ms}`; trạng thái phản ánh cửa sổ liên tục 5 giây, đủ bốn MPU, không gap và spread từng góc không quá 2°. `SET_REFERENCE` chỉ ACK applied sau khi blob reference mới được ghi và đọc xác nhận từ NVS; ACK applied và state kế tiếp cùng chứa config/reference mới.
+
 State RUNNING nên kèm `started_at_mono_us`, `started_at_unix_ms` nếu biết; kèm `last_command_id`, `last_closed_session_id` để phục hồi mất ACK. LWT tối thiểu `schema_version/device_id/boot_id/online:false`. LWT sai boot bị bỏ qua. Retained state không chứng minh online; state trùng/lùi sequence không làm mới heartbeat. Mặc định 6 giây stale, 15 giây offline, cấu hình được.
 
 ## Commands
@@ -69,6 +71,7 @@ Có envelope thiết bị, `command_id`, `session_id` của START/STOP, `status:
 
 - accepted/PREFLIGHT: đã nhận, chưa xác nhận phiên chạy.
 - applied/RUNNING cho START: đã bắt đầu thật; cung cấp thời điểm bắt đầu thực tế.
+- accepted/STOPPING cho STOP: ngừng nhận mẫu mới và đang chờ cluster cache được receipt; applied/IDLE chỉ phát sau khi hàng đợi xử lý hoàn tất.
 - applied/IDLE cho STOP: đã dừng cục bộ, chưa đồng nghĩa final đã lưu.
 - SET_REFERENCE applied **phải** kèm config đầy đủ và reference revision backend yêu cầu; chỉ lúc này backend lưu mốc đã xác nhận.
 - rejected có `reason` dạng ID như `SENSOR_MISSING`, `REFERENCE_REQUIRED`, `COMMAND_EXPIRED`; có thể thêm `failed_checks`.
@@ -79,9 +82,11 @@ Timeout backend là `unknown`, không tự mở phiên khác. Retry nguyên enve
 
 Ngoài envelope/phiên: `sample_seq`, `telemetry_seq`, năm trường revision/version khớp snapshot; `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `curve_valid`, `metric_valid`, `curve`.
 
-Góc chuẩn hóa [-180,180). Relative là `[wrap(θ1−θ2),wrap(θ2−θ3),wrap(θ3−θ4)]`; validator cho dung sai số học 0,05°. Đây là dung sai kiểm tra payload, không là sai số phần cứng đã chứng minh. Quality thuộc OK/MISSING/READ_ERROR/MOTION/STALE/WARMING_UP. Pitch null khi quality không OK; relative null khi một đầu không hợp lệ.
+Firmware ESP32 gửi một cluster cố định 5 mẫu (xấp xỉ 10 cluster/giây ở nhịp SensorTask 20 ms). `pitch_deg` là circular mean trong cluster; góc được chuẩn hóa [-180,180). Relative là `[wrap(θ1−θ2),wrap(θ2−θ3),wrap(θ3−θ4)]`; validator cho dung sai số học 0,05°. Đây là dung sai kiểm tra payload, không là sai số phần cứng đã chứng minh. Quality thuộc OK/MISSING/READ_ERROR/MOTION/STALE/WARMING_UP. Pitch null khi không đủ 5/5 mẫu tốt cho sensor đó; relative null khi một đầu không hợp lệ.
 
-Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor và reference; mode measurement_only không tính histogram theo mốc. Backend không tự dựng curve thay dữ liệu lỗi.
+Telemetry cluster có `message_id` bất biến, `sample_seq_first`, `sample_seq` (mẫu cuối), `telemetry_seq`, `cluster_start_mono_us`, `cluster_end_mono_us`, `sample_count:5`, `sensor_valid_count[4]` và `sample_gap_before`. Khoảng sequence phải đúng 5 mẫu liên tiếp. Gap hoặc thiếu mẫu không được trộn qua ranh giới cluster; cluster dở dang bị bỏ, cluster kế tiếp đánh dấu gap. Backend lưu từng cluster bền vững theo khóa xác định trước khi gửi receipt. Cùng message ID/nội dung được receipt lại; cùng ID khác nội dung bị từ chối.
+
+Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor, mode reference và reference/calibration/geometry khớp snapshot phiên. Firmware tính `deviation.value_deg = abs(wrap(P1-reference.P1))`; mode measurement_only luôn có `metric_valid:false`. Summary tính thời lượng/histogram metric từ các khoảng giữa cluster liên tiếp còn hợp lệ. Backend không tự dựng curve thay dữ liệu lỗi.
 
 ## Summary/final
 
@@ -95,6 +100,6 @@ Summary khoảng 5 giây là **cộng dồn từ đầu phiên**. Sequence mới
 
 Event có `message_id`, `event_id`, `event_seq`, `type:posture/reminder/prolonged/data_gap`, `metric`, `started_at_mono_us`, `ended_at_mono_us:null/integer`, `duration_ms`, `peak_deg` (0–180), `vibrated`, `notification_requested`. Mỗi revision mới có message ID mới; retry revision giữ ID/nội dung. Revision cũ được receipt sau lưu dấu vết nhưng không thay bản mới. Event đã đóng không được mở lại; onset bất biến, duration/peak không giảm. Gap đóng event; khi hồi phục tạo event mới.
 
-Receipt gồm `schema_version/device_id/boot_id/session_id/message_id`, `status:stored`, `stored_at_ms`. Backend gửi sau ghi bền thành công bằng khóa xác định; lỗi storage không receipt. Mất receipt thì thiết bị retry. Outbox firmware phải riêng với queue telemetry; giới hạn RAM và mất dữ liệu qua reboot cần công bố.
+Receipt gồm `schema_version/device_id/boot_id/session_id/message_id`, `status:stored`, `stored_at_ms`. Backend gửi sau ghi bền thành công bằng khóa xác định; lỗi storage không receipt. Mất receipt thì thiết bị retry cùng cluster bất biến. Firmware giữ tối đa 256 cluster trong RAM (255 đang chờ cộng một cluster đang chờ receipt); không ghi đè mục chưa receipt. Tràn cache/drop mẫu được đếm và đánh dấu gap. Cache RAM không sống qua reboot.
 
 Tài liệu chính thức đối chiếu: [MQTT.js](https://github.com/mqttjs/MQTT.js), [Mosquitto auth/ACL](https://mosquitto.org/man/mosquitto-conf-5.html). Phần ID, session, ACK và receipt là giao thức ứng dụng của dự án.

@@ -1,13 +1,13 @@
 'use strict';
 const mqtt = require('mqtt');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { canonical } = require('../logic/service');
 const { FileStore } = require('../integrations/firebase/store');
 const { id, configSnapshot } = require('../integrations/mqtt/protocol');
 const { reconstructSpine2D } = require('../../shared/geometry/spine2d');
 const { toTelemetryCurve } = require('../../shared/geometry/f01-adapter');
-const { ReferenceCapture, relativeAngles, completeFrame, MAX_SAMPLE_GAP_US } = require('../logic/reference');
+const { ReferenceCapture, relativeAngles, completeFrame, evaluateFrame, angleMean, MAX_SAMPLE_GAP_US } = require('../logic/reference');
 const { SessionStats } = require('../logic/session-stats');
 
 function demoCurve(pitchDegrees, distancesMillimeters) {
@@ -63,8 +63,9 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
   const mono = () => Number((process.hrtime.bigint() - baseTime) / 1000n);
   let state = 'IDLE', sessionId = null, stateSeq = 0, sampleSeq = 0, telemetrySeq = 0, summarySeq = 0;
   let startUs = 0, lastCommandId = null, lastClosed = null, lastData = 0, lastSummary = 0;
-  let stats, capture, savingReference, idleSample, lastValidity, lastSampleUs, interval = 100;
-  let reminder = false, stopping = false;
+  let stats, capture, savingReference, idleSample, lastSampleUs, interval = 100;
+  let clusterSamples = [], clusterQueue = [], clusterGap = false, dataInFlight = null;
+  let reminder = false, stopping = false, stopPending = null;
   let snapshot = { config_rev: 'cfg_1', geometry_rev: 'g_1', calibration_rev: 'c_1', reference_rev: null,
     algorithm_version: 'arc2d_v1', distances_mm: [70, 70, 70], sensor_map: [0, 1, 2, 3], mounting_confirmed: true, reference: null };
   const referenceStore = await new FileStore(referenceFile).init();
@@ -130,7 +131,10 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
   client.on('message', (topic, bytes) => {
     let command; try { command = JSON.parse(bytes); } catch { return; }
     if (topic.endsWith('/receipt')) {
-      if (command.boot_id === bootId && command.status === 'stored') outbox.delete(command.message_id);
+      if (command.boot_id === bootId && command.status === 'stored') {
+        outbox.delete(command.message_id);
+        if (dataInFlight === command.message_id) dataInFlight = null;
+      }
       return;
     }
     if (command.schema_version !== 2 || command.device_id !== deviceId || typeof command.command_id !== 'string') return;
@@ -150,10 +154,11 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
         const failure = now > command.not_after_mono_us ? 'COMMAND_EXPIRED' : !completeFrame(sample(now)) ? 'SENSOR_INVALID' : null;
         if (failure) { state = 'IDLE'; finish(command, 'rejected', failure); sessionId = null; announce(); return; }
         state = 'RUNNING'; startUs = now; lastSampleUs = now; lastData = now; lastSummary = now;
-        summarySeq = 0; telemetrySeq = 0; sampleSeq = 0; lastValidity = null;
+        summarySeq = 0; telemetrySeq = 0; sampleSeq = 0;
+        clusterSamples = []; clusterQueue = []; clusterGap = false; dataInFlight = null;
         stats = new SessionStats({ startUs, mode: command.mode, snapshot });
         const initial = sample(now);
-        if (initial) { stats.record(initial); sampleSeq++; }
+        if (initial) { stats.record(initial); sampleSeq++; clusterSamples.push({ frame: initial, seq: sampleSeq }); }
         lastCommandId = command.command_id;
         finish(command, 'applied'); announce();
       }, preflightMs).unref();
@@ -161,9 +166,7 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
     }
     if (command.command === 'STOP') {
       if (state !== 'RUNNING' || command.session_id !== sessionId) return finish(command, 'rejected', 'SESSION_MISMATCH');
-      stats.finish(mono()); publishEvents(); summary(true);
-      lastClosed = sessionId; state = 'IDLE'; lastCommandId = command.command_id;
-      finish(command, 'applied'); sessionId = null; announce(); return;
+      state = 'STOPPING'; stopPending = command; finish(command, 'accepted'); announce(); return;
     }
     if (command.command === 'SET_REFERENCE') {
       if (state !== 'IDLE') return finish(command, 'rejected', 'SESSION_LOCKED');
@@ -184,26 +187,65 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
       captureTick(frame, now);
       return;
     }
-    if (state !== 'RUNNING' || !frame) return;
-    const values = stats.record(frame);
+    if (state !== 'RUNNING') return;
+    if (!frame) { clusterSamples = []; clusterGap = true; return; }
+    stats.record(frame);
     sampleSeq++;
     const resumed = now - lastSampleUs > MAX_SAMPLE_GAP_US;
     lastSampleUs = now;
+    if (resumed) { clusterSamples = []; clusterGap = true; }
+    clusterSamples.push({ frame, seq: sampleSeq });
     publishEvents();
-    if (now - lastData >= interval * 1000 || values.measurement_valid !== lastValidity || resumed) {
-      lastData = now; lastValidity = values.measurement_valid;
-      const curve = values.measurement_valid ? demoCurve(frame.pitch_deg, snapshot.distances_mm) : null;
-      publish('data', { ...envelope(), ...frame, ...values, session_id: sessionId, sample_seq: sampleSeq, telemetry_seq: ++telemetrySeq,
-        config_rev: snapshot.config_rev, geometry_rev: snapshot.geometry_rev, calibration_rev: snapshot.calibration_rev,
-        reference_rev: snapshot.reference_rev, algorithm_version: snapshot.algorithm_version, sample_gap_before: resumed,
-        curve_valid: curve !== null, curve });
+    if (clusterSamples.length === 5) {
+      const pitch = [0, 1, 2, 3].map(index => {
+        const angles = clusterSamples.map(item => item.frame.pitch_deg[index]).filter(Number.isFinite);
+        return angles.length === 5 ? angleMean(angles.reduce((sum, value) => sum + Math.sin(value * Math.PI / 180), 0),
+          angles.reduce((sum, value) => sum + Math.cos(value * Math.PI / 180), 0), angles.length) : null;
+      });
+      const sensorQuality = pitch.map((value, index) => value !== null ? 'OK' :
+        clusterSamples.find(item => item.frame.sensor_quality[index] !== 'OK')?.frame.sensor_quality[index] || 'MISSING');
+      const endUs = clusterSamples[4].frame.t_mono_us;
+      const clusterFrame = { t_mono_us: endUs, pitch_deg: pitch, sensor_quality: sensorQuality, relative_deg: relativeAngles(pitch) };
+      const evaluated = evaluateFrame(clusterFrame, snapshot, stats.mode);
+      const curve = evaluated.measurement_valid ? demoCurve(pitch, snapshot.distances_mm) : null;
+      const sessionHash = createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
+      const messageId = `cl_${bootId.slice(-8)}_${sessionHash}_${clusterSamples[4].seq}`;
+      const cluster = { ...envelope(), ...clusterFrame, ...evaluated, session_id: sessionId,
+        message_id: messageId, sample_seq: clusterSamples[4].seq, sample_seq_first: clusterSamples[0].seq,
+        telemetry_seq: ++telemetrySeq, cluster_start_mono_us: clusterSamples[0].frame.t_mono_us,
+        cluster_end_mono_us: endUs, sample_count: 5,
+        sensor_valid_count: [0, 1, 2, 3].map(index => clusterSamples.filter(item => item.frame.sensor_quality[index] === 'OK').length),
+        sample_gap_before: clusterGap, config_rev: snapshot.config_rev, geometry_rev: snapshot.geometry_rev,
+        calibration_rev: snapshot.calibration_rev, reference_rev: snapshot.reference_rev,
+        algorithm_version: snapshot.algorithm_version, curve_valid: curve !== null, curve };
+      if (clusterQueue.length < 255) {
+        clusterQueue.push(cluster);
+        clusterGap = false;
+      } else clusterGap = true;
+      clusterSamples = [];
     }
     if (now - lastSummary >= 5000000) { lastSummary = now; summary(false); }
   }, 20);
+  const telemetrySender = setInterval(() => {
+    if (dataInFlight || !client.connected) return;
+    if (clusterQueue.length && mono() - lastData >= interval * 1000) {
+      const message = clusterQueue.shift();
+      dataInFlight = message.message_id;
+      lastData = mono();
+      durable('data', message);
+      return;
+    }
+    if (state === 'STOPPING' && stopPending && !clusterQueue.length) {
+      stats.finish(mono()); publishEvents(); summary(true);
+      lastClosed = sessionId; state = 'IDLE'; lastCommandId = stopPending.command_id;
+      const command = stopPending; stopPending = null;
+      finish(command, 'applied'); sessionId = null; announce();
+    }
+  }, 10);
   const heartbeat = setInterval(announce, 1000);
   const retry = setInterval(() => { for (const item of outbox.values()) publish(item.type, item.value); }, 2000);
   return { client, bootId, announce, getState: () => ({ state, sessionId, snapshot }),
-    async close() { stopping = true; clearInterval(timer); clearInterval(heartbeat); clearInterval(retry);
+    async close() { stopping = true; clearInterval(timer); clearInterval(telemetrySender); clearInterval(heartbeat); clearInterval(retry);
       await savingReference;
       await referenceStore.close();
       if (client.connected) await client.publishAsync(`posture/${deviceId}/state`, JSON.stringify({ schema_version: 2, device_id: deviceId, boot_id: bootId, online: false }), { retain: true });
