@@ -5,8 +5,15 @@
 
 #include "data_types.h"
 #include "reference_capture.h"
+#include "vibration_actuator.h"
 
-enum class ProcessingControlType : uint8_t { StartReferenceCapture, CancelReferenceCapture, FlushSession };
+enum class ProcessingControlType : uint8_t {
+    StartReferenceCapture,
+    CancelReferenceCapture,
+    FlushSession,
+    SetSessionMetric,
+    StopSessionMetric
+};
 enum class ProcessingResultType : uint8_t { ReferenceCapture, SessionFlushed };
 
 struct ProcessingControl {
@@ -16,6 +23,9 @@ struct ProcessingControl {
     char referenceRev[65];
     char posture[16];
     uint64_t startedAtUs;
+    uint32_t sessionGeneration;
+    bool metricEnabled;
+    float referencePitch[4];
 };
 
 struct ProcessingResult {
@@ -35,6 +45,7 @@ struct ProcessingQueues {
     QueueHandle_t samples;
     QueueHandle_t controls;
     QueueHandle_t results;
+    VibrationQueues vibration;
 };
 
 void processingTask(void *argument);

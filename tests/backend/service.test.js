@@ -102,6 +102,25 @@ test('reference requires guidance and confirmed applied config; no-reference sup
   await rejects(f.service.command('esp32_01', { command: 'SET_REFERENCE', guided_confirmation: true }), 'SESSION_LOCKED');
 });
 
+test('reminder configuration is validated, applied from ACK and idempotent by command ID', async () => {
+  const f = await fixture();
+  await f.ingest(state({ config: snapshot(true) }));
+  const request = { command: 'SET_REMINDER', command_id: 'reminder_config_1', enabled: true,
+    trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 };
+  const command = await f.service.command('esp32_01', request);
+  assert.deepEqual({
+    enabled: command.payload.enabled, trigger_deg: command.payload.trigger_deg, release_deg: command.payload.release_deg,
+    hold_ms: command.payload.hold_ms, cooldown_ms: command.payload.cooldown_ms, pulse_ms: command.payload.pulse_ms
+  }, { enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 });
+  assert.equal((await f.service.command('esp32_01', request)).command_id, command.command_id);
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/cmd')).length, 1);
+  const appliedConfig = { enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 };
+  await f.ingest(ack(command, { reminder_config: appliedConfig }));
+  assert.deepEqual(f.service.device('esp32_01').state.reminder_config, appliedConfig);
+  await rejects(f.service.command('esp32_01', { command: 'SET_REMINDER', enabled: true,
+    trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
+});
+
 test('STOP targets exact session; final saved differs from STOP applied', async () => {
   const f = await running();
   await rejects(f.service.command('esp32_01', { command: 'STOP', session_id: 'old_session' }), 'SESSION_MISMATCH');
@@ -159,6 +178,27 @@ test('event deduplication and out-of-order updates cannot overwrite newer revisi
   await rejects(f.ingest({ ...two, peak_deg: 40 }), 'MESSAGE_CONFLICT');
 });
 
+test('automatic reminder event stores confirmed motor timing before receipt', async () => {
+  const f = await fixture();
+  await f.ingest(state({ config: snapshot(true) }));
+  const command = await f.service.command('esp32_01', { command: 'START', command_id: 'start_reference', mode: 'reference' });
+  await f.ingest(ack(command));
+  const reminder = event(command, {
+    type: 'reminder', event_id: 'reminder_1', message_id: 'reminder_message_1',
+    ended_at_mono_us: 2700000, duration_ms: 200, peak_deg: 22, vibrated: true,
+    origin: 'automatic', vibrated_at_mono_us: 2500000, reference_rev: 'r_1', threshold_deg: 15
+  });
+  const originalUpdate = f.store.update.bind(f.store);
+  const receiptCount = f.transport.sent.length;
+  f.store.update = async () => { throw new Error('disk full'); };
+  await rejects(f.ingest(reminder), 'STORAGE_UNAVAILABLE');
+  assert.equal(f.transport.sent.length, receiptCount);
+  f.store.update = originalUpdate;
+  await f.ingest(reminder);
+  assert.equal((await f.service.getSession(command.payload.session_id)).events.reminder_1.origin, 'automatic');
+  assert.equal(f.transport.sent.at(-1).topic, 'posture/esp32_01/receipt');
+});
+
 test('frame validity, relative sign and frozen revision are enforced; missing data stays null', async () => {
   const f = await running();
   await f.ingest(data(f.command));
@@ -198,6 +238,18 @@ test('cluster storage failure issues no receipt and retry stores the same messag
   await f.ingest(cluster);
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 1);
   assert.equal(Object.keys(await f.store.get(`sessions/${cluster.session_id}/keyframes`)).length, 1);
+});
+
+test('cluster backpressure issues no receipt and the same immutable message can be retried', async () => {
+  const f = await running();
+  const cluster = clusterData(f.command);
+  f.service.queueDepth.set(cluster.device_id, 4);
+  assert.equal((await f.ingest(cluster)).ignored, 'TELEMETRY_BACKPRESSURE');
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 0);
+  f.service.queueDepth.delete(cluster.device_id);
+  await f.ingest(cluster);
+  assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 1);
+  assert.ok(await f.store.get(`sessions/${cluster.session_id}/data_messages/${cluster.message_id}`));
 });
 
 test('reboot interrupts running and pending sessions, old data does not become live', async () => {

@@ -83,7 +83,7 @@ Không đấu cả bốn MPU cùng 0x68 trực tiếp vào một nhánh SDA/SCL.
 2. Giữ toàn bộ đường I2C nối với ESP32 ở mức logic 3.3 V; không kéo SDA/SCL của ESP32 lên 5 V. Nguồn USB 5 V vào đầu USB của dev board khác với mức logic GPIO. [Đặc tính điện ESP32](https://documentation.espressif.com/esp32_datasheet_en.html).
 3. Nhiều breakout có sẵn pull-up/ổn áp nhưng thiết kế khác nhau. Kiểm tra upstream và từng nhánh downstream có pull-up phù hợp, về đúng nguồn logic; không cộng điện trở pull-up một cách máy móc khi module đã có. [Hướng dẫn chân breakout TCA của Adafruit](https://learn.adafruit.com/adafruit-tca9548a-1-to-8-i2c-multiplexer-breakout/pinouts).
 4. Giữ dây I2C ngắn, GND chắc; nếu chuyển sang dây dài trên đai cần kiểm chứng độ ổn định thực tế.
-5. Chưa có driver motor/chân rung được chốt trong firmware này. Không nối motor trực tiếp vào GPIO hoặc giả định có đầu ra rung chỉ vì dashboard có nút mô phỏng.
+5. Firmware rung mặc định dùng GPIO25 active HIGH cho module 3 chân có tầng driver. IN phải nhận logic 3.3 V, GND phải chung với ESP32 và VCC theo thông số module; không cấp dòng motor từ GPIO. Có thể đổi chân/polarity hoặc disable qua macro `SPT_VIBRATION_PIN`, `SPT_VIBRATION_ACTIVE_HIGH`, `SPT_VIBRATION_ENABLED` trong `device_config.local.h`.
 
 ## 3. Gắn cảm biến và đo khoảng cách
 

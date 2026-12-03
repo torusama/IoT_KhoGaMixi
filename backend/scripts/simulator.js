@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { canonical } = require('../logic/service');
 const { FileStore } = require('../integrations/firebase/store');
-const { id, configSnapshot } = require('../integrations/mqtt/protocol');
+const { id, configSnapshot, DEFAULT_REMINDER_CONFIG, validateReminderConfig } = require('../integrations/mqtt/protocol');
 const { reconstructSpine2D } = require('../../shared/geometry/spine2d');
 const { toTelemetryCurve } = require('../../shared/geometry/f01-adapter');
 const { ReferenceCapture, relativeAngles, completeFrame, evaluateFrame, angleMean, MAX_SAMPLE_GAP_US } = require('../logic/reference');
@@ -65,9 +65,11 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
   let startUs = 0, lastCommandId = null, lastClosed = null, lastData = 0, lastSummary = 0;
   let stats, capture, savingReference, idleSample, lastSampleUs, interval = 100;
   let clusterSamples = [], clusterQueue = [], clusterGap = false, dataInFlight = null;
-  let reminder = false, stopping = false, stopPending = null;
+  let reminderConfig = { ...DEFAULT_REMINDER_CONFIG }, badSinceUs = 0, lastReminderPulseUs = 0;
+  let automaticPulseUntilUs = 0, testPulseUntilUs = 0, vibrationPulses = 0, stopping = false, stopPending = null;
   let snapshot = { config_rev: 'cfg_1', geometry_rev: 'g_1', calibration_rev: 'c_1', reference_rev: null,
-    algorithm_version: 'arc2d_v1', distances_mm: [70, 70, 70], sensor_map: [0, 1, 2, 3], mounting_confirmed: true, reference: null };
+    algorithm_version: 'arc2d_v1', distances_mm: [70, 70, 70], sensor_map: [0, 1, 2, 3], mounting_confirmed: true,
+    vibration_supported: true, reference: null };
   const referenceStore = await new FileStore(referenceFile).init();
   const storedSnapshot = await referenceStore.get('snapshot');
   if (storedSnapshot) snapshot = configSnapshot(storedSnapshot);
@@ -78,11 +80,13 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
     will: { topic: `posture/${deviceId}/state`, payload: JSON.stringify({ schema_version: 2, device_id: deviceId, boot_id: bootId, online: false }), qos: 0, retain: true } });
   const publish = (type, message, retain = false) => { if (client.connected) client.publish(`posture/${deviceId}/${type}`, JSON.stringify(message), { qos: 0, retain }); };
   const announce = () => publish('state', { ...envelope(), online: true, state, state_seq: ++stateSeq, session_id: sessionId,
-    started_at_mono_us: startUs, last_command_id: lastCommandId, last_closed_session_id: lastClosed, config: snapshot, reminder_enabled: reminder,
+    started_at_mono_us: startUs, last_command_id: lastCommandId, last_closed_session_id: lastClosed, config: snapshot,
+    reminder_enabled: reminderConfig.enabled, reminder_config: reminderConfig,
     idle_sample: state === 'IDLE' ? idleSample ?? null : null,
     reference_capture: capture ? { command_id: capture.command.command_id, ...capture.window.progress } : null }, true);
   const ack = (command, status, reason) => ({ ...envelope(), command_id: command.command_id, session_id: command.session_id || null, status, state,
-    ...(reason ? { reason } : {}), ...(command.command === 'SET_REFERENCE' && status === 'applied' ? { config: snapshot } : {}), started_at_mono_us: startUs });
+    ...(reason ? { reason } : {}), ...(command.command === 'SET_REFERENCE' && status === 'applied' ? { config: snapshot } : {}),
+    ...(command.command === 'SET_REMINDER' && status === 'applied' ? { reminder_config: reminderConfig } : {}), started_at_mono_us: startUs });
   const finish = (command, status, reason) => { const value = ack(command, status, reason); results.set(command.command_id, { request: canonical(command), value }); publish('ack', value); };
   function durable(type, value) {
     outbox.set(value.message_id, { type, value });
@@ -98,6 +102,21 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
       const eventId = `evt_${String(number).padStart(8, '0')}`;
       durable('event', { ...envelope(), ...event, session_id: sessionId, event_id: eventId,
         message_id: `${sessionId}_${eventId}_${event.event_seq}` });
+    }
+  }
+  function updateReminder(evaluated, gap, nowUs) {
+    if (!reminderConfig.enabled || !evaluated.metric_valid || gap || !evaluated.deviation) {
+      badSinceUs = 0; automaticPulseUntilUs = 0; return;
+    }
+    const deviation = evaluated.deviation.value_deg;
+    if (deviation <= reminderConfig.release_deg) { badSinceUs = 0; automaticPulseUntilUs = 0; return; }
+    if (!badSinceUs && deviation >= reminderConfig.trigger_deg) badSinceUs = nowUs || 1;
+    if (!badSinceUs || nowUs - badSinceUs < reminderConfig.hold_ms * 1000) return;
+    if ((!lastReminderPulseUs || nowUs - lastReminderPulseUs >= reminderConfig.cooldown_ms * 1000) &&
+      nowUs >= automaticPulseUntilUs) {
+      automaticPulseUntilUs = nowUs + reminderConfig.pulse_ms * 1000;
+      lastReminderPulseUs = nowUs;
+      vibrationPulses++;
     }
   }
   function sample(now) {
@@ -172,9 +191,24 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
       if (state !== 'IDLE') return finish(command, 'rejected', 'SESSION_LOCKED');
       capture = { command, window: new ReferenceCapture(captureOptions), deadline: Math.min(command.not_after_mono_us, mono() + 8000000) };
       finish(command, 'accepted'); announce(); return;
-    } else if (command.command === 'SET_REMINDER') reminder = command.enabled;
-    else if (command.command === 'CONFIG') interval = command.publish_interval_ms;
-    else if (command.command !== 'TEST_VIBRATION') return finish(command, 'rejected', 'UNKNOWN_COMMAND');
+    } else if (command.command === 'SET_REMINDER') {
+      const current = reminderConfig;
+      const next = {
+        enabled: command.enabled, trigger_deg: command.trigger_deg ?? current.trigger_deg,
+        release_deg: command.release_deg ?? current.release_deg, hold_ms: command.hold_ms ?? current.hold_ms,
+        cooldown_ms: command.cooldown_ms ?? current.cooldown_ms, pulse_ms: command.pulse_ms ?? current.pulse_ms
+      };
+      try { validateReminderConfig(next, 'INVALID_COMMAND'); }
+      catch { return finish(command, 'rejected', 'INVALID_CONFIG'); }
+      reminderConfig = next; badSinceUs = 0; automaticPulseUntilUs = 0;
+    } else if (command.command === 'CONFIG') interval = command.publish_interval_ms;
+    else if (command.command === 'TEST_VIBRATION') {
+      if (!Number.isSafeInteger(command.duration_ms) || command.duration_ms < 20 || command.duration_ms > 1000)
+        return finish(command, 'rejected', 'INVALID_COMMAND');
+      if (mono() < testPulseUntilUs || mono() < automaticPulseUntilUs) return finish(command, 'rejected', 'MOTOR_BUSY');
+      testPulseUntilUs = mono() + command.duration_ms * 1000;
+      vibrationPulses++;
+    } else return finish(command, 'rejected', 'UNKNOWN_COMMAND');
     lastCommandId = command.command_id; finish(command, 'applied'); announce();
   });
   const subscribe = async () => { await client.subscribeAsync([`posture/${deviceId}/cmd`, `posture/${deviceId}/receipt`], { qos: 1 }); announce(); };
@@ -207,6 +241,7 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
       const endUs = clusterSamples[4].frame.t_mono_us;
       const clusterFrame = { t_mono_us: endUs, pitch_deg: pitch, sensor_quality: sensorQuality, relative_deg: relativeAngles(pitch) };
       const evaluated = evaluateFrame(clusterFrame, snapshot, stats.mode);
+      updateReminder(evaluated, clusterGap, endUs);
       const curve = evaluated.measurement_valid ? demoCurve(pitch, snapshot.distances_mm) : null;
       const sessionHash = createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
       const messageId = `cl_${bootId.slice(-8)}_${sessionHash}_${clusterSamples[4].seq}`;
@@ -244,7 +279,8 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
   }, 10);
   const heartbeat = setInterval(announce, 1000);
   const retry = setInterval(() => { for (const item of outbox.values()) publish(item.type, item.value); }, 2000);
-  return { client, bootId, announce, getState: () => ({ state, sessionId, snapshot }),
+  return { client, bootId, announce, getState: () => ({ state, sessionId, snapshot, reminderConfig,
+      vibrationPulses, motorOn: mono() < automaticPulseUntilUs || mono() < testPulseUntilUs }),
     async close() { stopping = true; clearInterval(timer); clearInterval(telemetrySender); clearInterval(heartbeat); clearInterval(retry);
       await savingReference;
       await referenceStore.close();

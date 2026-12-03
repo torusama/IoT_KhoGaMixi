@@ -8,6 +8,8 @@
 #include "measurement.h"
 #include "reference_capture.h"
 
+void runVibrationControllerTests();
+
 static uint32_t testClockMicroseconds = 1000000;
 uint32_t micros() { return testClockMicroseconds; }
 
@@ -241,4 +243,5 @@ int main() {
     SensorCluster second = {};
     assert(ring.peek(second) && second.sampleSeq == 2);
     std::puts("PASS: 256-entry cluster ring retains its head until receipt acknowledgment");
+    runVibrationControllerTests();
 }

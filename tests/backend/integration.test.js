@@ -82,13 +82,26 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.equal(storedReference.relative_deg.length, 3);
   assert.equal(storedReference.calibration.profile, 'simulator_identity');
   const vibration = await api.vibrate('esp32_01', 100, 'integration_vibration'); await applied(vibration);
+  assert.equal(simulator.getState().vibrationPulses, 1);
+  await applied(await api.vibrate('esp32_01', 100, 'integration_vibration'));
+  assert.equal(simulator.getState().vibrationPulses, 1, 'retrying the same test command must not pulse twice');
+  const reminder = await request('/devices/esp32_01/commands', {
+    command: 'SET_REMINDER', enabled: true, trigger_deg: 15, release_deg: 10,
+    hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200, command_id: 'integration_reminder_on'
+  });
+  await applied(reminder);
+  assert.deepEqual(simulator.getState().reminderConfig, {
+    enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200
+  });
   const startBody = { command: 'START', mode: 'reference', command_id: 'integration_start' };
   const start = await request('/devices/esp32_01/commands', startBody); await applied(start);
   assert.equal((await request('/devices/esp32_01/commands', startBody)).payload.session_id, start.payload.session_id);
   const live = await until(() => request('/devices/esp32_01'), value => value.telemetry?.session_id === start.payload.session_id);
   assert.equal(live.telemetry.curve.nodes_mm.length, 4); assert.equal(live.telemetry.simulated, true);
   assert.ok(live.telemetry.measurement_valid && live.telemetry.deviation.value_deg < 1);
-  const reminder = await api.setReminder('esp32_01', false, 'integration_reminder'); await applied(reminder);
+  await until(() => simulator.getState(), value => value.vibrationPulses > 1, 15000);
+  const reminderOff = await api.setReminder('esp32_01', false, 'integration_reminder_off'); await applied(reminderOff);
+  assert.equal(simulator.getState().reminderConfig.enabled, false);
   const next = await stream.next(); assert.ok(next.value.type); await stream.return();
   const event = { schema_version: 2, device_id: 'esp32_01', boot_id: live.state.boot_id, session_id: start.payload.session_id,
     t_mono_us: live.telemetry.t_mono_us, message_id: 'integration_event_message', event_id: 'integration_event', event_seq: 1,

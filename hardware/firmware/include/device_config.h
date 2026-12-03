@@ -25,11 +25,21 @@
 #ifndef SPT_DIRECT_SENSOR_INDEX
 #define SPT_DIRECT_SENSOR_INDEX 3
 #endif
+#ifndef SPT_VIBRATION_ENABLED
+#define SPT_VIBRATION_ENABLED 1
+#endif
+#ifndef SPT_VIBRATION_PIN
+#define SPT_VIBRATION_PIN 25
+#endif
+#ifndef SPT_VIBRATION_ACTIVE_HIGH
+#define SPT_VIBRATION_ACTIVE_HIGH 1
+#endif
 
 constexpr uint8_t SensorChannels[4] = SPT_TCA_CHANNELS;
 constexpr float DistancesMm[3] = SPT_DISTANCES_MM;
 constexpr uint8_t DirectSensorIndex = SPT_DIRECT_SENSOR_INDEX;
 static_assert(DirectSensorIndex < 4, "Direct MPU slot must be 0–3");
+static_assert(!SPT_VIBRATION_ENABLED || (SPT_VIBRATION_PIN < 34), "Vibration output must use an output-capable ESP32 GPIO");
 static_assert(SensorChannels[0] < 8 && SensorChannels[1] < 8 && SensorChannels[2] < 8 && SensorChannels[3] < 8 &&
     SensorChannels[0] != SensorChannels[1] && SensorChannels[0] != SensorChannels[2] && SensorChannels[0] != SensorChannels[3] &&
     SensorChannels[1] != SensorChannels[2] && SensorChannels[1] != SensorChannels[3] && SensorChannels[2] != SensorChannels[3],

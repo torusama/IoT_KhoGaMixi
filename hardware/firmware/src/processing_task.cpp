@@ -3,10 +3,12 @@
 #include <Arduino.h>
 #include <esp_timer.h>
 #include <atomic>
+#include <math.h>
 #include <string.h>
 
 #include "cluster_processor.h"
 #include "cluster_ring.h"
+#include "measurement.h"
 
 namespace {
 std::atomic<uint32_t> sensorDrops{0};
@@ -37,7 +39,6 @@ void resetCapture(CaptureCommand &capture) {
 }
 
 void processControl(const ProcessingControl &control, CaptureCommand &capture) {
-    if (control.type == ProcessingControlType::FlushSession) return;
     if (control.type == ProcessingControlType::CancelReferenceCapture) {
         if (capture.active && sameText(capture.control.commandId, control.commandId)) resetCapture(capture);
         return;
@@ -80,6 +81,9 @@ void processingTask(void *argument) {
     ProcessingQueues queues = *static_cast<ProcessingQueues *>(argument);
     ClusterProcessor aggregator;
     CaptureCommand capture;
+    uint32_t metricGeneration = 0;
+    bool metricEnabled = false;
+    float referencePitch[4] = {};
     SensorFrame frame;
     bool gapAfterOverflow = false;
     while (true) {
@@ -87,12 +91,25 @@ void processingTask(void *argument) {
         while (xQueueReceive(queues.controls, &control, 0) == pdTRUE) {
             if (control.type == ProcessingControlType::FlushSession) {
                 aggregator.discardPartial();
+                metricGeneration = 0;
+                metricEnabled = false;
+                requestVibrationStop(queues.vibration);
                 droppedPartials.store(aggregator.partialDrops());
                 clusterGaps.store(aggregator.gaps());
                 ProcessingResult result = {};
                 result.type = ProcessingResultType::SessionFlushed;
                 result.barrierSequence = control.barrierSequence;
                 xQueueSend(queues.results, &result, pdMS_TO_TICKS(50));
+            } else if (control.type == ProcessingControlType::SetSessionMetric) {
+                requestVibrationStop(queues.vibration);
+                metricGeneration = control.sessionGeneration;
+                metricEnabled = control.metricEnabled;
+                memcpy(referencePitch, control.referencePitch, sizeof(referencePitch));
+                if (metricEnabled) beginVibrationSession();
+            } else if (control.type == ProcessingControlType::StopSessionMetric) {
+                metricGeneration = 0;
+                metricEnabled = false;
+                requestVibrationStop(queues.vibration);
             } else processControl(control, capture);
         }
 
@@ -100,6 +117,22 @@ void processingTask(void *argument) {
 
         SensorCluster cluster;
         if (aggregator.add(frame, cluster)) {
+            if (metricEnabled && cluster.sessionGeneration == metricGeneration) {
+                cluster.metricValid = hasCompleteMeasurement(cluster);
+                if (cluster.metricValid) {
+                    double delta = static_cast<double>(cluster.pitch[0]) - referencePitch[0];
+                    while (delta >= 180) delta -= 360;
+                    while (delta < -180) delta += 360;
+                    cluster.deviation = static_cast<float>(fabs(delta));
+                }
+                ReminderMetric metric = {};
+                metric.timeUs = cluster.timeUs;
+                metric.deviationDeg = cluster.deviation;
+                metric.sessionActive = true;
+                metric.metricValid = cluster.metricValid;
+                metric.gap = cluster.gapBefore;
+                submitReminderMetric(queues.vibration, metric);
+            }
             droppedPartials.store(aggregator.partialDrops());
             clusterGaps.store(aggregator.gaps());
             if (gapAfterOverflow) cluster.gapBefore = true;

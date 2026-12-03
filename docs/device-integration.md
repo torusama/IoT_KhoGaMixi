@@ -66,6 +66,14 @@ Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` tron
 
 Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng Dashboard connected. Khi chỉ có một MPU, thời gian hợp lệ của phép đo bốn điểm bằng 0 và phần còn lại nằm trong `invalid_ms`. Firmware vẫn ghi nhận được góc và lưu kết quả phiên chẩn đoán. Outbox RAM thử gửi lại bản tổng kết và sự kiện khoảng thiếu dữ liệu trong cùng boot đến khi backend nhận lưu. Mất nguồn sẽ mất phần còn trong hàng đợi.
 
-Với đủ bốn MPU hợp lệ và cấu hình lắp đã xác nhận, firmware hỗ trợ capture reference, mode `reference`, độ lệch P1 và hình học cung. Reference cần cửa sổ ổn định liên tục 5 giây (spread tối đa 2°), được lưu trong ESP32 NVS. Data cluster được giữ trong cache RAM dung lượng 256 mục cho đến khi backend xác nhận receipt; mất điện sẽ làm mất các cluster chưa được xác nhận. Motor rung vẫn chưa hỗ trợ trên firmware này. Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
+Với đủ bốn MPU hợp lệ và cấu hình lắp đã xác nhận, firmware hỗ trợ capture reference, mode `reference`, độ lệch P1 và hình học cung. Reference cần cửa sổ ổn định liên tục 5 giây (spread tối đa 2°), được lưu trong ESP32 NVS. Data cluster được giữ trong cache RAM dung lượng 256 mục cho đến khi backend xác nhận receipt; mất điện sẽ làm mất các cluster chưa được xác nhận.
+
+### Motor rung 3 chân
+
+Firmware mặc định dùng GPIO25, active HIGH: `SPT_VIBRATION_PIN` và `SPT_VIBRATION_ACTIVE_HIGH` có thể override trong `device_config.local.h`; đặt `SPT_VIBRATION_ENABLED=0` để công bố không hỗ trợ. Nối GND chung, chân IN vào GPIO25, và VCC theo thông số module 3–5.3 V. Xác nhận IN nhận mức logic 3.3 V của ESP32. Không cấp dòng motor từ GPIO; module phải có tầng driver phù hợp hoặc dùng driver/nguồn ngoài theo tài liệu phần cứng.
+
+`SET_REMINDER` mặc định trigger 15°, release 10°, hold 30000 ms, cooldown 1000 ms, pulse 200 ms; cấu hình mới được ghi/đọc xác nhận từ NVS trước ACK applied. Chỉ bật reminder khi có reference hợp lệ. `TEST_VIBRATION` phát một xung hữu hạn 20–1000 ms; retry cùng command ID không tạo xung thứ hai. Auto reminder xử lý ở luồng cluster, không đợi MQTT receipt; invalid metric, gap hoặc STOP reset bộ đếm và dừng rung. Sau mỗi xung tự động, firmware xếp event reminder đã xác nhận rung vào outbox và retry cùng message ID đến receipt `stored`; STOP đợi event được xếp vào outbox trước khi ACK applied.
+
+Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
 
 Kiểm thử thay đổi: từ `hardware/firmware`, chạy `pio run -e esp32dev`; từ `backend`, chạy `npm test`. `node tests/firmware/run-tests.js` kiểm tra circular mean, xử lý gap và cửa sổ reference bằng native C++.

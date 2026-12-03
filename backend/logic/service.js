@@ -2,7 +2,7 @@
 const { EventEmitter } = require('node:events');
 const { randomUUID, createHash } = require('node:crypto');
 const { assert, AppError } = require('./errors');
-const { id, angle, integer, configSnapshot, validateMessage } = require('../integrations/mqtt/protocol');
+const { id, angle, integer, configSnapshot, validateReminderConfig, DEFAULT_REMINDER_CONFIG, validateMessage } = require('../integrations/mqtt/protocol');
 const { POSTURES, relativeAngles, referenceMatches, evaluateFrame } = require('./reference');
 const { AnalyticsRecorder } = require('../analytics/recorder');
 const { HistoryDataService } = require('../analytics/history-service');
@@ -233,7 +233,17 @@ class PostureService extends EventEmitter {
         assert(typeof request.enabled === 'boolean', 'INVALID_COMMAND', 'enabled must be boolean');
         assert(!request.enabled || snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         assert(!request.enabled || snapshot.reference_rev !== null, 'REFERENCE_REQUIRED', 'Reminder requires a reference', 409);
-        payload.enabled = request.enabled;
+        const current = record.state.reminder_config || DEFAULT_REMINDER_CONFIG;
+        const reminder = {
+          enabled: request.enabled,
+          trigger_deg: request.trigger_deg ?? current.trigger_deg ?? DEFAULT_REMINDER_CONFIG.trigger_deg,
+          release_deg: request.release_deg ?? current.release_deg ?? DEFAULT_REMINDER_CONFIG.release_deg,
+          hold_ms: request.hold_ms ?? current.hold_ms ?? DEFAULT_REMINDER_CONFIG.hold_ms,
+          cooldown_ms: request.cooldown_ms ?? current.cooldown_ms ?? DEFAULT_REMINDER_CONFIG.cooldown_ms,
+          pulse_ms: request.pulse_ms ?? current.pulse_ms ?? DEFAULT_REMINDER_CONFIG.pulse_ms
+        };
+        validateReminderConfig(reminder, 'INVALID_COMMAND');
+        Object.assign(payload, reminder);
       } else if (request.command === 'TEST_VIBRATION') {
         assert(snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         integer(request.duration_ms, 'duration_ms', 20);
@@ -307,11 +317,21 @@ class PostureService extends EventEmitter {
       assert((message.config.reference.posture == null || message.config.reference.posture === payload.posture) &&
         referenceMatches(message.config), 'ACK_MISMATCH', 'Reference does not match the requested posture or current calibration');
       Object.assign(updates, await this.referenceUpdates(message.device_id, message.config, time, message.simulated ?? record.state.simulated));
+    } else if (payload.command === 'SET_REMINDER') {
+      const expected = {
+        enabled: payload.enabled, trigger_deg: payload.trigger_deg, release_deg: payload.release_deg,
+        hold_ms: payload.hold_ms, cooldown_ms: payload.cooldown_ms, pulse_ms: payload.pulse_ms
+      };
+      validateReminderConfig(message.reminder_config);
+      assert(canonical(message.reminder_config) === canonical(expected), 'ACK_MISMATCH', 'SET_REMINDER applied config differs from the requested config');
     }
     const nextState = { ...record.state, last_command_id: command.command_id };
     if (payload.command === 'START') Object.assign(nextState, { state: 'RUNNING', session_id: payload.session_id });
     if (payload.command === 'STOP') Object.assign(nextState, { state: 'IDLE', session_id: null, last_closed_session_id: payload.session_id });
     if (payload.command === 'SET_REFERENCE') Object.assign(nextState, { config: clone(message.config), reference_capture: null });
+    if (payload.command === 'SET_REMINDER') Object.assign(nextState, {
+      reminder_config: clone(message.reminder_config), reminder_enabled: message.reminder_config.enabled
+    });
     updates[`devices/${message.device_id}/state`] = nextState;
     await this.finishCommand(record, command, 'applied', message, updates);
     record.state = nextState;
