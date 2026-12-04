@@ -15,7 +15,7 @@ function configString(header, key) {
   catch { return undefined; }
 }
 
-function configureDevice({ root = ROOT, host, ssid, password }) {
+function configureDevice({ root = ROOT, host, ssid, password, reuseWifi = false }) {
   if (!net.isIPv4(host) || host.startsWith('127.') || host === '0.0.0.0') throw new Error('Use the computer LAN IPv4 for the broker.');
   if (typeof ssid !== 'string' || !ssid || Buffer.byteLength(ssid) > 32) throw new Error('Enter a valid Wi-Fi SSID.');
   if (password !== undefined && (typeof password !== 'string' || password.includes('\0'))) throw new Error('Enter the Wi-Fi password.');
@@ -31,11 +31,13 @@ function configureDevice({ root = ROOT, host, ssid, password }) {
   const headerFile = path.join(include, 'device_config.local.h');
   let header = fs.readFileSync(fs.existsSync(headerFile) ? headerFile : path.join(include, 'device_config.example.h'), 'utf8');
   if (/^\s*#define\s+SPT_MQTT_CA_CERT\b/m.test(header)) throw new Error('Existing firmware uses TLS. Review that configuration before switching to the local broker.');
-  if (password === undefined) {
-    if (configString(header, 'SPT_WIFI_SSID') === ssid) password = configString(header, 'SPT_WIFI_PASSWORD');
-    if (typeof password !== 'string' || password.includes('\0')) {
+  if (reuseWifi || password === undefined) {
+    const savedPassword = configString(header, 'SPT_WIFI_SSID') === ssid ? configString(header, 'SPT_WIFI_PASSWORD') : undefined;
+    if (typeof savedPassword !== 'string' || savedPassword.includes('\0')) {
+      if (reuseWifi) throw new Error('No saved credentials for this Wi-Fi. Run setup without -ReuseWifi.');
       throw Object.assign(new Error('A password entry is needed for this Wi-Fi.'), { code: WIFI_PASSWORD_REQUIRED });
     }
+    password = savedPassword;
   }
   for (const [key, value] of Object.entries({ SPT_WIFI_SSID: ssid, SPT_WIFI_PASSWORD: password, SPT_MQTT_HOST: host,
     SPT_MQTT_PORT: 1883, SPT_DEVICE_ID: env.DEVICE_ID, SPT_DEVICE_MQTT_PASSWORD: env.DEVICE_MQTT_PASSWORD })) {

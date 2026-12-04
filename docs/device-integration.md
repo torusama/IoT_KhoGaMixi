@@ -16,7 +16,7 @@ Giữ `SPT_MOUNTING_CONFIRMED=false` để thử mạch. Với TCA ở `0x70`, b
 .\firmware.ps1 -Task Monitor -Port COM10
 ```
 
-Serial hiển thị nguồn dữ liệu `TCA9548A` hoặc `direct MPU diagnostic`, kết quả khởi tạo từng MPU, trạng thái Wi-Fi và `MQTT connected (v2)`.
+Serial hiển thị nguồn dữ liệu `TCA9548A` hoặc `direct MPU diagnostic`, kết quả khởi tạo từng MPU, trạng thái Wi-Fi và `MQTT connected (v2)`. SensorTask giữ chu kỳ 20 ms và chỉ gửi vào bounded queue timeout 0; ProcessingTask gom 5 mẫu/cluster. Mất mẫu, cụm dở dang hoặc tràn cache được báo bằng cờ gap và counter trong state.
 
 ## Khởi động trên LAN
 
@@ -72,6 +72,16 @@ Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng 
 
 1. Gắn và xác nhận đúng bốn kênh P1–P4. Dùng số đo thật d12/d23/d34, bật `SPT_MOUNTING_CONFIRMED` rồi nạp firmware đã build cho `esp32dev`.
 2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
-3. Bấm **Bắt đầu kiểm tra**. Firmware gửi hình học cung và độ lệch Pitch P1, cùng phân bố thời gian theo độ lệch ở bản tổng kết. Backend chỉ chấp nhận dữ liệu khớp mốc và cấu hình đã chốt lúc bắt đầu phiên. Mốc đang dùng được lưu trong RAM của ESP32. Hãy lấy lại mốc sau khi khởi động lại thiết bị.
+3. Bấm **Bắt đầu kiểm tra**. Firmware gửi hình học cung, độ lệch Pitch P1 so với tư thế đã lưu và phân bố thời gian theo độ lệch. Backend kiểm tra dữ liệu theo mốc và cấu hình đã chốt lúc bắt đầu phiên. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
 
-Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ. Triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
+ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend xác nhận đã nhận. Khi mất nguồn, các cụm chưa được xác nhận sẽ mất.
+
+### Motor rung 3 chân
+
+Firmware mặc định dùng GPIO25, active HIGH: `SPT_VIBRATION_PIN` và `SPT_VIBRATION_ACTIVE_HIGH` có thể override trong `device_config.local.h`; đặt `SPT_VIBRATION_ENABLED=0` để công bố không hỗ trợ. Nối GND chung, chân IN vào GPIO25, và VCC theo thông số module 3–5.3 V. Xác nhận IN nhận mức logic 3.3 V của ESP32. Không cấp dòng motor từ GPIO; module phải có tầng driver phù hợp hoặc dùng driver/nguồn ngoài theo tài liệu phần cứng.
+
+`SET_REMINDER` mặc định trigger 15°, release 10°, hold 30000 ms, cooldown 1000 ms, pulse 200 ms; cấu hình mới được ghi/đọc xác nhận từ NVS trước ACK applied. Chỉ bật reminder khi có reference hợp lệ. `TEST_VIBRATION` phát một xung hữu hạn 20–1000 ms; retry cùng command ID không tạo xung thứ hai. Auto reminder xử lý ở luồng cluster, không đợi MQTT receipt; invalid metric, gap hoặc STOP reset bộ đếm và dừng rung. Sau mỗi xung tự động, firmware xếp event reminder đã xác nhận rung vào outbox và retry cùng message ID đến receipt `stored`; STOP đợi event được xếp vào outbox trước khi ACK applied.
+
+Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
+
+Kiểm thử thay đổi: từ `hardware/firmware`, chạy `pio run -e esp32dev`; từ `backend`, chạy `npm test`. `node tests/firmware/run-tests.js` kiểm tra circular mean, xử lý gap và cửa sổ reference bằng native C++.

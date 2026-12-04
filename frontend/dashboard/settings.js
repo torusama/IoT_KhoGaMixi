@@ -3,8 +3,14 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { parseEnv } = require('node:util');
 const { createBackendDashboard } = require('./backend-adapter');
+// Keep the authenticated History compatibility gateway beside the dashboard.
+const trendsGateway = require('./trends-gateway').createTrendsGateway();
+// AI runs NVIDIA jobs with compact persistent memory, scoped retrieval and bounded retries.
+const insightsGateway = require('./trends-gateway').createInsightsGateway();
 
 const functionGlobalContext = {};
+const devReload = process.env.SPT_DEV_RELOAD === '1';
+const devVersionFile = path.join(__dirname, '.runtime', `dev-reload-${process.env.SPT_PORT || 1881}.json`);
 if ((process.env.SPT_MODE || '').toLowerCase() === 'connected') {
   const envPath = path.resolve(__dirname, '../../backend/.env');
   const local = fs.existsSync(envPath) ? parseEnv(fs.readFileSync(envPath, 'utf8')) : {};
@@ -28,7 +34,25 @@ const manifest = {
 };
 
 function dashboardMiddleware(req, res, next) {
+  if (req.method === 'POST' && req.originalUrl.split('?')[0] === '/spt/analytics/insights') return insightsGateway(req,res);
+  // Demo analyzes completed local sessions independently of device History.
+  if (req.method === 'POST' && req.originalUrl.split('?')[0] === '/spt/analytics/preview') return require('./trends-gateway').preview(req,res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (devReload) res.set('Cache-Control', 'no-store');
+  if (/^\/spt\/analytics\/(?:report|sessions\/[A-Za-z0-9_-]+)$/.test(req.path)) return trendsGateway(req,res);
+  if (req.path === '/spt/dev/live-reload.js') {
+    res.set('Cache-Control', 'no-store');
+    if (!devReload) return res.status(204).end();
+    return res.sendFile(path.join(__dirname, 'live-reload.js'));
+  }
+  if (req.path === '/spt/dev/version') {
+    res.set('Cache-Control', 'no-store');
+    if (!devReload) return res.sendStatus(404);
+    try { return res.json(JSON.parse(fs.readFileSync(devVersionFile, 'utf8'))); }
+    catch (_) { return res.status(503).json({ revision: null }); }
+  }
+  if (/^\/spt\/tracking\/?$/.test(req.path)) return res.redirect(307, '/spt/dashboard#tracking-chart');
+  if (/^\/spt\/trends\/?$/.test(req.path)) return res.redirect(307, '/spt/dashboard#posture-analysis');
   if (req.path === '/spt/vendor/three.min.js') return res.sendFile(path.join(__dirname, 'node_modules/three/build/three.min.js'));
   if (req.path === '/spt/vendor/posture-3d.js') return res.sendFile(path.join(__dirname, 'posture-3d.js'));
 
@@ -38,7 +62,7 @@ function dashboardMiddleware(req, res, next) {
   }
 
   // Cached pages with a trailing slash can resolve these URLs relative to the page.
-  const resource = /^\/spt\/(?:dashboard|history|progress|settings)\/((?:assets\/[^/?]+|manifest\.webmanifest)(?:\?.*)?)$/.exec(req.originalUrl);
+  const resource = /^\/spt\/(?:dashboard|tracking|history|progress|trends|settings|demo)\/((?:assets\/[^/?]+|manifest\.webmanifest)(?:\?.*)?)$/.exec(req.originalUrl);
   if (resource) {
     return res.redirect(307, `/spt/${resource[1]}`);
   }

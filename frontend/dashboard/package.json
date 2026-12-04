@@ -4,9 +4,10 @@
   "description": "Smart Posture Tracker Node-RED Dashboard 2.0",
   "scripts": {
     "build": "node build-flow.js",
-    "start": "node node_modules/node-red/red.js --userDir .runtime --settings settings.js",
-    "test": "node --test model.test.js view-math.test.js",
+    "start": "node run-dashboard.js production",
+    "test": "node --test model.test.js view-math.test.js posture-3d.test.js trends-gateway.test.js",
     "test:browser": "node ../../tests/frontend/dashboard-browser.js",
+    "test:reload": "node --test live-reload.test.js ../../tests/frontend/live-reload.integration.test.js",
     "demo": "node run-dashboard.js demo",
     "connected": "node run-dashboard.js connected"
   },

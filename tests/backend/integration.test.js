@@ -82,13 +82,26 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.equal(storedReference.relative_deg.length, 3);
   assert.equal(storedReference.calibration.profile, 'simulator_identity');
   const vibration = await api.vibrate('esp32_01', 100, 'integration_vibration'); await applied(vibration);
+  assert.equal(simulator.getState().vibrationPulses, 1);
+  await applied(await api.vibrate('esp32_01', 100, 'integration_vibration'));
+  assert.equal(simulator.getState().vibrationPulses, 1, 'retrying the same test command must not pulse twice');
+  const reminder = await request('/devices/esp32_01/commands', {
+    command: 'SET_REMINDER', enabled: true, trigger_deg: 15, release_deg: 10,
+    hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200, command_id: 'integration_reminder_on'
+  });
+  await applied(reminder);
+  assert.deepEqual(simulator.getState().reminderConfig, {
+    enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200
+  });
   const startBody = { command: 'START', mode: 'reference', command_id: 'integration_start' };
   const start = await request('/devices/esp32_01/commands', startBody); await applied(start);
   assert.equal((await request('/devices/esp32_01/commands', startBody)).payload.session_id, start.payload.session_id);
   const live = await until(() => request('/devices/esp32_01'), value => value.telemetry?.session_id === start.payload.session_id);
   assert.equal(live.telemetry.curve.nodes_mm.length, 4); assert.equal(live.telemetry.simulated, true);
   assert.ok(live.telemetry.measurement_valid && live.telemetry.deviation.value_deg < 1);
-  const reminder = await api.setReminder('esp32_01', false, 'integration_reminder'); await applied(reminder);
+  await until(() => simulator.getState(), value => value.vibrationPulses > 1, 15000);
+  const reminderOff = await api.setReminder('esp32_01', false, 'integration_reminder_off'); await applied(reminderOff);
+  assert.equal(simulator.getState().reminderConfig.enabled, false);
   const next = await stream.next(); assert.ok(next.value.type); await stream.return();
   const event = { schema_version: 2, device_id: 'esp32_01', boot_id: live.state.boot_id, session_id: start.payload.session_id,
     t_mono_us: live.telemetry.t_mono_us, message_id: 'integration_event_message', event_id: 'integration_event', event_seq: 1,
@@ -106,13 +119,21 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.ok(saved.final.deviation_stats.above_threshold_ms > 0);
   assert.equal(saved.final.angle_stats.relative.length, 3);
   assert.equal(saved.final.histogram_ms.reduce((a, b) => a + b, 0), saved.final.valid_metric_ms);
-  assert.ok((await request(`/sessions/${start.payload.session_id}/keyframes`)).items.length > 0);
+  const keyframes = (await request(`/sessions/${start.payload.session_id}/keyframes`)).items;
+  assert.ok(keyframes.some(frame => frame.sample_count === 5 && typeof frame.message_id === 'string'));
   await simulator.close(); simulator = null;
   await until(() => request('/devices/esp32_01'), value => value.connection === 'offline');
   // Restart the real runtime: history survives, while retained state alone stays offline.
   await stopChild(); await boot();
   assert.equal((await request('/sessions')).items.length, 1);
   assert.equal((await request(`/sessions/${start.payload.session_id}/events`)).items.filter(item => item.event_id === event.event_id).length, 1);
+  const trends=await api.trends({device_id:'esp32_01',preset:'all',source:'simulated',grouping:'session'});
+  assert.equal(trends.storage,'file');assert.equal(trends.current.totals.sessionCount,1);
+  const historical=await api.session(start.payload.session_id);
+  assert.equal(trends.current.totals.validMs,historical.summary.valid_measurement_ms);
+  const realTrends=await api.trends({device_id:'esp32_01',preset:'all',source:'real'});
+  assert.equal(realTrends.current.totals.sessionCount,0);
+  assert.equal((await api.trendSession(start.payload.session_id,{device_id:'esp32_01'})).id,start.payload.session_id);
   assert.equal((await request('/devices/esp32_01')).connection, 'offline');
   simulator = await startSimulator({ url, password: devicePassword, referenceFile });
   const reconnected = await until(() => request('/devices/esp32_01'), value => value.connection === 'online');

@@ -4,7 +4,12 @@
 #include <cstring>
 #include <limits>
 #include "angle_calculator.h"
+#include "cluster_processor.h"
+#include "cluster_ring.h"
 #include "measurement.h"
+#include "reference_capture.h"
+
+void runVibrationControllerTests();
 
 static uint32_t testClockMicroseconds = 1000000;
 uint32_t micros() { return testClockMicroseconds; }
@@ -139,35 +144,123 @@ int main() {
     assert(!coverage.record(frame, gap) && coverage.elapsedMs(frame.timeUs) == 63);
     std::puts("PASS: v2 counts complete sample intervals and preserves gaps");
 
-    ReferenceCapture capture;
-    SensorFrame sample{100000, 1, {179.5f, 20, 10, 0},
-        {SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok}};
-    float reference[4] = {};
-    const auto advance = [&]() { sample.timeUs += 100000; ++sample.sampleSeq; };
-    assert(!capture.add(sample, reference));
-    advance();
-    assert(!capture.add(sample, reference) && capture.stableUs == 100000);
-    advance();
-    sample.pitch[3] = 3;
-    assert(!capture.add(sample, reference) && std::strcmp(capture.status, "unstable") == 0 && capture.stableUs == 0);
-    advance();
-    sample.quality[2] = SensorQuality::Missing;
-    assert(!capture.add(sample, reference) && std::strcmp(capture.status, "invalid") == 0);
-    advance();
-    sample.quality[2] = SensorQuality::Ok;
-    assert(!capture.add(sample, reference));
-    advance();
-    assert(!capture.add(sample, reference) && capture.stableUs == 100000);
-    advance();
-    ++sample.sampleSeq;
-    assert(!capture.add(sample, reference) && capture.stableUs == 0);
-    for (int i = 1; i <= 50; ++i) {
-        advance();
-        sample.pitch[0] = i % 2 ? -179.5f : 179.5f;
-        assert(capture.add(sample, reference) == (i == 50));
+    ClusterProcessor clusters;
+    SensorCluster cluster;
+    bool ready = false;
+    for (uint64_t seq = 1; seq <= 5; ++seq) {
+        SensorFrame sample = {};
+        sample.timeUs = 20000000 + seq * 20000;
+        sample.sampleSeq = seq;
+        sample.quality[0] = sample.quality[1] = sample.quality[2] = sample.quality[3] = SensorQuality::Ok;
+        sample.pitch[0] = seq % 2 ? 179 : -179;
+        sample.pitch[1] = 20;
+        sample.pitch[2] = 10;
+        sample.pitch[3] = 0;
+        ready = clusters.add(sample, cluster);
     }
-    assert(std::strcmp(capture.status, "ready") == 0 && capture.stableUs == ReferenceCapture::WindowUs);
-    assert(reference[0] > 179.9f && reference[0] < 180);
-    expectNear(reference[3], 3);
-    std::puts("PASS: reference holds five continuous seconds, resets on motion or gaps and averages through angle wrap");
+    assert(ready && cluster.sampleCount == 5 && cluster.firstSampleSeq == 1 && cluster.sampleSeq == 5);
+    assert(cluster.validCount[0] == 5 && cluster.quality[0] == SensorQuality::Ok);
+    assert(std::abs(std::abs(cluster.pitch[0]) - 180) < 0.3);
+    std::puts("PASS: cluster aggregation uses circular mean across the wrap boundary");
+
+    MeasurementTime metricCoverage;
+    SensorCluster metricCluster = {};
+    for (auto &quality : metricCluster.quality) quality = SensorQuality::Ok;
+    metricCluster.startUs = metricCluster.timeUs = 25000000;
+    metricCluster.firstSampleSeq = 1;
+    metricCluster.sampleSeq = 5;
+    metricCluster.metricValid = true;
+    metricCluster.deviation = 12;
+    metricCoverage.startedUs = metricCluster.timeUs;
+    assert(metricCoverage.record(metricCluster, gap) && !gap);
+    metricCluster.startUs += 100000;
+    metricCluster.timeUs += 100000;
+    metricCluster.firstSampleSeq = 6;
+    metricCluster.sampleSeq = 10;
+    metricCluster.deviation = 18;
+    assert(metricCoverage.record(metricCluster, gap) && !gap);
+    assert(metricCoverage.validMetricMs == 100 && metricCoverage.histogramMs[2] == 100);
+    std::puts("PASS: valid metric duration and deviation histogram accumulate by cluster interval");
+
+    clusters = ClusterProcessor();
+    ready = false;
+    for (uint64_t seq = 1; seq <= 8; ++seq) {
+        if (seq == 3) continue;
+        SensorFrame sample = {};
+        sample.timeUs = 30000000 + seq * 20000;
+        sample.sampleSeq = seq;
+        for (auto &quality : sample.quality) quality = SensorQuality::Ok;
+        for (float &pitch : sample.pitch) pitch = 10;
+        ready = clusters.add(sample, cluster);
+    }
+    assert(ready && cluster.gapBefore && cluster.firstSampleSeq == 4 && cluster.sampleCount == 5);
+    assert(clusters.gaps() == 1 && clusters.partialDrops() == 1);
+    std::puts("PASS: sequence gaps discard partial clusters and mark the next committed cluster");
+
+    ReferenceCapture reference;
+    ReferenceCaptureProgress progress;
+    float captured[4] = {};
+    for (uint64_t seq = 0; seq <= 250; ++seq) {
+        SensorFrame sample = {};
+        sample.timeUs = 40000000 + seq * 20000;
+        sample.sampleSeq = seq + 1;
+        for (auto &quality : sample.quality) quality = SensorQuality::Ok;
+        sample.pitch[0] = seq % 2 ? 179 : -179;
+        sample.pitch[1] = 20;
+        sample.pitch[2] = 10;
+        sample.pitch[3] = 0;
+        progress = reference.add(sample, 40000000, captured);
+    }
+    assert(progress.status == ReferenceCaptureStatus::Ready && progress.stableMs >= 5000);
+    assert(std::abs(std::abs(captured[0]) - 180) < 0.3);
+    std::puts("PASS: reference capture requires a stable five-second circular-mean window");
+
+    reference.reset();
+    SensorFrame valid = {};
+    valid.timeUs = 50000000;
+    valid.sampleSeq = 1;
+    for (auto &quality : valid.quality) quality = SensorQuality::Ok;
+    valid.pitch[0] = valid.pitch[1] = valid.pitch[2] = valid.pitch[3] = 0;
+    progress = reference.add(valid, valid.timeUs, captured);
+    valid.timeUs += 20000; valid.sampleSeq++;
+    valid.quality[2] = SensorQuality::Missing;
+    progress = reference.add(valid, valid.timeUs, captured);
+    assert(progress.status == ReferenceCaptureStatus::Invalid && progress.stableMs == 0);
+    std::puts("PASS: missing sensor resets reference stability");
+
+    valid.quality[2] = SensorQuality::Ok;
+    const uint64_t captureStarted = valid.timeUs;
+    reference.add(valid, captureStarted, captured);
+    valid.timeUs += 20000;
+    ++valid.sampleSeq;
+    valid.pitch[3] = 3;
+    progress = reference.add(valid, captureStarted, captured);
+    assert(progress.status == ReferenceCaptureStatus::Unstable && progress.stableMs == 0);
+    valid.timeUs += 20000;
+    ++valid.sampleSeq;
+    progress = reference.add(valid, captureStarted, captured);
+    assert(progress.status == ReferenceCaptureStatus::Stabilizing && progress.stableMs == 20);
+    valid.timeUs += 20000;
+    valid.sampleSeq += 2;
+    progress = reference.add(valid, captureStarted, captured);
+    assert(progress.status == ReferenceCaptureStatus::Unstable && progress.stableMs == 0);
+    std::puts("PASS: motion and skipped frames restart reference stability");
+
+    ClusterRing ring;
+    for (uint32_t index = 0; index < ClusterRingCapacity; ++index) {
+        SensorCluster item = {};
+        item.sampleSeq = index + 1;
+        assert(ring.push(item));
+    }
+    SensorCluster overflow = {};
+    assert(!ring.push(overflow));
+    SensorCluster first = {};
+    SensorCluster repeated = {};
+    assert(ring.peek(first) && ring.peek(repeated));
+    assert(first.sampleSeq == 1 && repeated.sampleSeq == 1);
+    assert(ring.acknowledge());
+    SensorCluster second = {};
+    assert(ring.peek(second) && second.sampleSeq == 2);
+    std::puts("PASS: 256-entry cluster ring retains its head until receipt acknowledgment");
+    runVibrationControllerTests();
 }

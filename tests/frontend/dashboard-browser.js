@@ -87,6 +87,620 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+    if(process.env.SPT_DASHBOARD_MODE==='demo-sampling') {
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
+        void send('Fetch.fulfillRequest',{requestId:message.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify({status:'not_configured'})).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/analytics/insights',requestStage:'Request'}]});
+      const count=()=>evaluate("Number.parseInt(document.querySelector('.monitor-samples').textContent,10)");
+      const settle=()=>evaluate("new Promise(resolve=>setTimeout(resolve,1200))");
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.monitor-samples')!==null");
+      assert.equal(await count(),0);await settle();assert.equal(await count(),0,'Idle Demo must not invent samples');
+      await evaluate("document.querySelector('.reference-button').click();document.querySelector('.session-action').click()");
+      await waitFor("document.querySelector('.stop-session')!==null");await settle();assert.ok(await count()>=8);
+      await evaluate("document.querySelector('.demo-playback button').click()");
+      const paused=await count();const pausedPitch=await evaluate("document.querySelector('.live-reading strong').textContent");
+      await settle();assert.equal(await count(),paused);assert.equal(await evaluate("document.querySelector('.live-reading strong').textContent"),pausedPitch);
+      await evaluate("(()=>{const slider=document.querySelector('.demo-slider input');slider.value='35';slider.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      assert.equal(await count(),paused+1);assert.ok(await evaluate("document.querySelector('.live-reading strong').textContent.includes('35.0')"));
+      await settle();assert.equal(await count(),paused+1,'A manual edit records once instead of restarting the sample timer');
+      await evaluate("document.querySelectorAll('.posture-view-tabs button')[1].click()");
+      await waitFor("document.querySelector('.modal-playback')!==null");await evaluate("document.querySelector('.modal-playback').click()");
+      await settle();assert.ok(await count()>paused+1);assert.equal(await evaluate("document.querySelector('.demo-playback button').getAttribute('aria-pressed')"),'true');
+      assert.ok(await evaluate("(document.querySelector('#tracking-chart .timeline path').getAttribute('d').match(/M/g)||[]).length>1"),'Resuming leaves a gap instead of joining across unmeasured time');
+      await evaluate("document.querySelector('.stop-session').click()");
+      await waitFor("document.querySelector('.stop-session')===null");const stopped=await count();await settle();assert.equal(await count(),stopped,'Ending freezes the count as well as the MPU simulation');
+      const stored=await evaluate("JSON.parse(localStorage.getItem('spt.demo.sessions.v1'))[0]");
+      assert.ok(stored.final.valid_measurement_ms>500);assert.ok(stored.final.elapsed_ms-stored.final.valid_measurement_ms>=1800,'Pause time is not classified as observed posture');
+      await evaluate("document.querySelector('.modal-close').click();document.querySelector('.session-action').click()");
+      await waitFor("document.querySelector('.stop-session')!==null");assert.ok(await count()<stopped,'A new session starts its own sample buffer');
+      await evaluate("document.querySelector('.stop-session').click()");
+      assert.deepEqual(errors,[]);console.log('Demo sampling passed: idle/pause/end stay fixed, explicit manual edits add one point, popup playback resumes with gaps, paused time is excluded, and a new session resets the count.');return;
+    }
+    if(process.env.SPT_DASHBOARD_MODE==='chart-layout') {
+      const {history,record}=require('../backend/analytics-fixtures');
+      const {api}=await history(Array.from({length:17},(_,i)=>record('layout_'+i,{start:Date.UTC(2026,10,10+i,8)})));
+      const overviewReport=await api.report({device_id:'esp32_01',preset:'all',grouping:'session',completed_only:'1'});
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
+        const body=message.params.request.url.includes('/report')?overviewReport:{status:'not_configured'};
+        void send('Fetch.fulfillRequest',{requestId:message.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/analytics/insights',requestStage:'Request'},{urlPattern:'*/spt/analytics/report*',requestStage:'Request'}]});
+      const geometry=()=>evaluate("[...document.querySelectorAll('[data-trend-plot]')].map(plot=>{const svg=plot.querySelector('svg'),grid=svg.querySelector('line'),matrix=svg.getScreenCTM(),bounds=svg.getBoundingClientRect(),end=new DOMPoint(Number(grid.getAttribute('x2')),0).matrixTransform(matrix);return {plot:plot.dataset.trendPlot,width:plot.clientWidth,viewWidth:svg.viewBox.baseVal.width,scale:matrix.a,fill:(end.x-bounds.left)/bounds.width};})");
+      const check=async label=>{
+        await evaluate("new Promise(resolve=>setTimeout(resolve,500))");const plots=await geometry();console.log(JSON.stringify({label,plots}));
+        assert.equal(plots.length,3);for(const plot of plots){assert.ok(Math.abs(plot.width-plot.viewWidth)<=1,label+': '+plot.plot+' viewBox must follow the visible plot width');assert.ok(plot.fill>.9,label+': '+plot.plot+' grid must fill the plot');}
+      };
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.trend-generate')!==null");await evaluate("document.querySelector('.trend-generate').click()");
+      await waitFor("document.querySelector('#trend-angles svg')!==null");await check('generated daily report');
+      await evaluate("[...document.querySelectorAll('.trend-presets button')].find(button=>button.textContent==='Tất cả').click()");
+      await waitFor("document.querySelector('#trend-angles svg')!==null && document.querySelector('.trend-refresh').disabled===false");
+      await evaluate("(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='session';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('#trend-angles svg')!==null && document.querySelector('.trend-refresh').disabled===false");await check('saved sessions');
+      assert.equal(await evaluate("document.querySelector('#trend-angles .trend-count').textContent"),'14 phiên');
+      await evaluate("document.querySelector('#trend-angles').scrollIntoView({block:'center'})");await evaluate("new Promise(resolve=>setTimeout(resolve,900))");await screenshot('chart-layout-desktop.png');
+      await evaluate("document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('#trend-angles svg')!==null && document.querySelector('.trend-refresh').disabled===false");await check('refreshed saved sessions');
+      for(const width of [1100,768,390,1440]){
+        await send('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});await check('viewport '+width);
+        assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+        if(width===390){await evaluate("document.querySelector('#trend-angles').scrollIntoView({block:'center'})");await screenshot('chart-layout-mobile.png');}
+      }
+      await send('Page.reload');await waitFor("document.querySelector('#trend-angles svg')!==null");await check('reload with saved assessment/filter state');
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});await waitFor("document.querySelector('#posture-analysis #trend-angles svg')!==null");await check('Overview with 17 saved sessions');
+      assert.equal(await evaluate("document.querySelector('#trend-angles .trend-count').textContent"),'17 phiên');
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:1000,deviceScaleFactor:1,mobile:false});await check('Overview after resize');
+      assert.deepEqual(errors,[]);console.log('Chart layout fills each panel on initial load, saved-session filter changes, refresh, navigation reload and desktop/mobile resize.');return;
+    }
+    if(process.env.SPT_DASHBOARD_MODE==='ai-cache-live') {
+      const input=JSON.parse(await fs.readFile(path.join(screenshotDirectory,'groq-random-request.json'),'utf8'));
+      const scope='codex_navigation_cache_review_v4';let requests=0;
+      await send('Network.enable');socket.addEventListener('message',event=>{const message=JSON.parse(event.data);if(message.method==='Network.requestWillBeSent'&&message.params.request.url.endsWith('/spt/analytics/insights'))requests++;});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.demo-f04-preview .trends-panel')!==null");
+      await evaluate('localStorage.setItem("spt.demo.sessions.v1",'+JSON.stringify(JSON.stringify(input.preview.sessions))+');localStorage.setItem("spt.ai.memory.scope",'+JSON.stringify(scope)+');sessionStorage.setItem("spt.analysis.filters.v1",'+JSON.stringify(JSON.stringify({['demo:'+scope]:input.preview.filters}))+');');
+      await send('Page.reload');await waitFor("document.querySelectorAll('.trend-ai-attention section').length===6");
+      await evaluate("document.querySelector('#trend-insights').scrollIntoView()");await screenshot('nvidia-saved-assessment.png');
+      const before=requests;
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/history'});await waitFor("location.pathname==='/spt/history'&&document.querySelector('.v-navigation-drawer')!==null");
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});await waitFor("document.querySelectorAll('.trend-ai-attention section').length===6");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1000))");assert.equal(requests,before);
+      await send('Page.reload');await waitFor("document.querySelectorAll('.trend-ai-attention section').length===6");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1000))");assert.equal(requests,before);
+      assert.deepEqual(errors,[]);console.log('Real NVIDIA saved assessment renders all six chart reviews and survives navigation/full reload without another insights request.');return;
+    }
+    if(['ai-live','ai-large-live','ai-random-live'].includes(process.env.SPT_DASHBOARD_MODE)) {
+      const random=process.env.SPT_DASHBOARD_MODE==='ai-random-live';
+      let input=random?null:JSON.parse(await fs.readFile(path.join(screenshotDirectory,process.env.SPT_DASHBOARD_MODE==='ai-large-live'?'groq-large-request.json':'groq-live-request.json'),'utf8'));
+      if(random){
+        await send('Network.enable',{maxPostDataSize:8388608});
+        socket.addEventListener('message',event=>{const message=JSON.parse(event.data);if(message.method==='Network.requestWillBeSent'&&message.params.request.url.endsWith('/spt/analytics/insights')&&message.params.request.postData)input=JSON.parse(message.params.request.postData);});
+      }
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.demo-f04-preview .trends-panel') !== null");
+      if(random)await evaluate("document.querySelector('.trend-generate').click()");
+      else{
+        await evaluate('localStorage.setItem("spt.demo.sessions.v1",'+JSON.stringify(JSON.stringify(input.preview.sessions))+')');
+        await send('Page.reload');
+      }
+      try{await waitFor("document.querySelector('.trend-ai-overview') !== null");}
+      catch(error){await screenshot('groq-live-error.png');console.error(await evaluate("document.querySelector('#trend-insights')?.textContent"),errors);throw error;}
+      assert.equal(await evaluate("document.querySelector('#trend-insights').nextElementSibling.id"),'trend-details');
+      assert.equal(await evaluate("document.querySelector('#trend-insights h3').textContent"),'Đánh giá từ AI');
+      assert.equal(await evaluate("document.querySelector('#trend-insights .trend-ai-label, #trend-insights .trend-ai-refresh, #trend-insights .trend-stat-notes') === null"),true);
+      assert.equal(await evaluate("/giả lập|Groq|GPT|Demo/i.test(document.querySelector('#trend-insights').textContent)"),false);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-ai-chart-link').length===document.querySelectorAll('.trend-ai-attention section').length"),true);
+      if(random)assert.equal(await evaluate("document.querySelectorAll('.trend-ai-attention section').length>=4"),true,'A complete report should discuss several distinct chart views');
+      assert.equal(await evaluate("document.querySelectorAll('.trend-ai-reminders li').length>0"),true);
+      if(process.env.SPT_DASHBOARD_MODE==='ai-large-live'||random)assert.ok(Buffer.byteLength(JSON.stringify(input))>32768);
+      if(random){assert.equal(input.preview.sessions.length,14);await fs.writeFile(path.join(screenshotDirectory,'groq-random-request.json'),JSON.stringify(input));}
+      assert.equal(await evaluate("[...document.querySelectorAll('.trend-ai-reminders li')].every(item=>!/[0-9]/.test(item.textContent))"),true);
+      await evaluate("document.querySelector('#trend-insights').scrollIntoView()");await screenshot('groq-live-desktop.png');
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});await evaluate("new Promise(resolve=>setTimeout(resolve,400))");
+      await evaluate("document.querySelector('#trend-insights').scrollIntoView()");await screenshot('groq-live-mobile.png');
+      await evaluate("document.querySelector('#trend-events .trend-line-plot').style.width='40px'");
+      await waitFor("document.querySelector('#trend-events svg').viewBox.baseVal.width < 68");
+      assert.equal(await evaluate("[...document.querySelectorAll('#trend-events rect')].every(rect=>Number(rect.getAttribute('width'))>=0)"),true);
+      await evaluate("document.querySelector('#trend-events .trend-line-plot').style.removeProperty('width')");
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);assert.deepEqual(errors,[]);
+      console.log(random?'Real Groq feedback passed for 14 generated sessions over 32 KiB, with nonnegative chart bars at narrow widths.':'Real Groq feedback renders for a synthetic saved session: personalized reminders, explicit Demo label, panel order and mobile passed.');return;
+    }
+    if(process.env.SPT_DASHBOARD_MODE==='overview-trends') {
+      const {history,record}=require('../backend/analytics-fixtures');
+      const {api}=await history([record('overview_saved_1'),record('overview_saved_2',{start:Date.UTC(2026,11,2,8)})]);
+      const report=await api.report({device_id:'esp32_01',preset:'all',grouping:'session',completed_only:'1'});
+      let historyReads=0,insightsCalls=0;
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
+        const {requestId,request}=message.params,isInsights=request.url.includes('/insights');
+        let body;
+        if(isInsights){insightsCalls++;const input=JSON.parse(request.postData);assert.equal(input.preview,undefined,'Overview must use device History');body={status:'not_configured'};}
+        else{historyReads++;body=report;}
+        void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/analytics/report*',requestStage:'Request'},{urlPattern:'*/spt/analytics/insights',requestStage:'Request'}]});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor("document.querySelectorAll('#posture-analysis .trend-kpi').length===4");
+      assert.equal(await evaluate("document.querySelectorAll('.overview-f04-preview .trends-panel').length"),1);
+      assert.equal(await evaluate("document.querySelector('#posture-analysis').getBoundingClientRect().top>document.querySelector('#tracking-chart').getBoundingClientRect().bottom"),true);
+      assert.equal(await evaluate("document.querySelector('.trend-source').textContent.includes('LỊCH SỬ THIẾT BỊ')"),true);
+      assert.equal(await evaluate("document.querySelector('.trend-generate')===null"),true);
+      assert.equal(await evaluate("document.querySelector('#trend-insights').nextElementSibling.id"),'trend-details');
+      const menu=await evaluate("[...document.querySelectorAll('.v-navigation-drawer a')].map(a=>a.getAttribute('href'))");
+      assert.deepEqual(menu,['/spt/dashboard','/spt/history','/spt/progress','/spt/settings','/spt/demo']);
+      await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,650))");await screenshot('overview-saved-analysis-desktop.png');
+      const beforeTicks=historyReads;await evaluate("new Promise(resolve=>setTimeout(resolve,2200))");assert.equal(historyReads,beforeTicks,'Live state ticks must not remount the historical analysis');
+      assert.ok(insightsCalls<=1);
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+      await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,450))");await screenshot('overview-saved-analysis-mobile.png');
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/trends'});
+      await waitFor("location.pathname==='/spt/dashboard'&&location.hash==='#posture-analysis'&&document.querySelector('#posture-analysis .trends-panel')!==null");
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
+      await waitFor("document.querySelector('.trends-panel.compact .trend-link')!==null");
+      assert.equal(await evaluate("document.querySelector('.trend-link').getAttribute('href')"),'./dashboard#posture-analysis');
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.demo-f04-preview .trends-panel')!==null");
+      assert.equal(await evaluate("document.querySelector('.overview-f04-preview')===null"),true);assert.deepEqual(errors,[]);
+      console.log('Overview embeds full saved-session analysis below live charts; navigation, legacy redirect, Progress link, stable mounting, source separation and mobile passed.');return;
+    }
+    if(process.env.SPT_DASHBOARD_MODE==='trend-tooltips') {
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
+        void send('Fetch.fulfillRequest',{requestId:message.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify({status:'not_configured'})).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/analytics/insights',requestStage:'Request'}]});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.trend-generate') !== null");
+      await evaluate("document.querySelector('.trend-generate').click()");
+      await waitFor("document.querySelector('#trend-duration rect[data-trend-tip]') !== null");
+      const hover=async(selector,fraction=.5)=>{
+        await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+        await evaluate('new Promise(resolve=>setTimeout(resolve,900))');
+        const point=await evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:b.left+b.width*${fraction},y:b.top+b.height/2};})()`);
+        await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+        await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]') !== null");
+        return evaluate("document.querySelector('.trend-chart-tooltip[role=tooltip]').textContent");
+      };
+      let text=await hover('#trend-duration rect[data-trend-tip]');
+      assert.match(text,/Toàn phiên/);assert.match(text,/Thời lượng từng phiên/);
+      await screenshot('trend-tooltip-duration-desktop.png');
+      text=await hover('#trend-distribution rect[data-trend-tip]');assert.match(text,/%/);
+      text=await hover('#trend-regions [data-trend-tip]');assert.match(text,/Mức lệch trung bình/);assert.match(text,/°/);
+      await evaluate("document.querySelector('#trend-composition').scrollIntoView({block:'center'})");
+      await evaluate('new Promise(resolve=>setTimeout(resolve,900))');
+      const ring=await evaluate("(()=>{const svg=document.querySelector('.trend-donut'),circle=svg.querySelector('circle[data-trend-tip]'),b=svg.getBoundingClientRect(),length=Number(circle.getAttribute('stroke-dasharray').split(' ')[0]),angle=-Math.PI/2+Math.min(length/144,Math.PI/4);return {x:b.left+b.width/2+72*Math.cos(angle)*b.width/200,y:b.top+b.height/2+72*Math.sin(angle)*b.height/200};})()");
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',...ring});await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]')?.textContent.includes('Thời gian trong các phiên')");
+      assert.match(await evaluate("document.querySelector('.trend-chart-tooltip[role=tooltip]').textContent"),/%/);
+      text=await hover('#trend-exceedance [data-trend-plot]');assert.match(text,/Kỳ đang chọn/);assert.match(text,/Kỳ trước/);
+      assert.match(await evaluate("document.querySelector('.trend-chart-tooltip>strong').textContent"),/\d{2}\/\d{2}\/\d{4}/);
+      assert.equal(await evaluate("document.querySelectorAll('#trend-exceedance .trend-hover-guide').length"),1);
+      await screenshot('trend-tooltip-rate-desktop.png');
+      text=await hover('#trend-angles [data-trend-plot]');assert.match(text,/P1–P2/);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-chart-tooltip[role=tooltip] .trend-tooltip-row').length"),3);
+      await evaluate("document.querySelector('#trend-angles .trend-series button.active').click()");
+      await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]') === null");
+      await hover('#trend-angles [data-trend-plot]');
+      assert.equal(await evaluate("document.querySelectorAll('.trend-chart-tooltip[role=tooltip] .trend-tooltip-row').length"),2);
+      text=await hover('#trend-events [data-trend-plot]');assert.match(text,/lần\/giờ/);
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:80});
+      await evaluate("document.querySelector('#trend-distribution rect[data-trend-tip]').focus()");
+      await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]')?.textContent.includes('Thời gian ở từng mức lệch mốc')");
+      assert.equal(await evaluate("document.activeElement.getAttribute('aria-describedby') === document.querySelector('.trend-chart-tooltip[role=tooltip]').id"),true);
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+      await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]') === null");
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+      await evaluate("document.activeElement.blur();new Promise(resolve=>setTimeout(resolve,500))");
+      await evaluate("[...document.querySelectorAll('#trend-distribution rect[data-trend-tip]')].at(-1).scrollIntoView({block:'center'})");
+      await evaluate('new Promise(resolve=>setTimeout(resolve,900))');
+      const tap=await evaluate("(()=>{const b=[...document.querySelectorAll('#trend-distribution rect[data-trend-tip]')].at(-1).getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2};})()");
+      assert.ok(tap.x>0&&tap.x<390&&tap.y>0&&tap.y<844,'Tap uses a visible bar after responsive layout settles');
+      await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...tap,radiusX:4,radiusY:4}]});
+      await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      try{await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]') !== null");}catch(error){await screenshot('trend-tooltip-touch-error.png');throw error;}
+      await evaluate('new Promise(resolve=>setTimeout(resolve,200))');
+      assert.equal(await evaluate("(()=>{const b=document.querySelector('.trend-chart-tooltip[role=tooltip]').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight;})()"),true,'Mobile tooltip stays inside the viewport');
+      await screenshot('trend-tooltip-mobile.png');
+      await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:5,y:120,radiusX:4,radiusY:4}]});
+      await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await waitFor("document.querySelector('.trend-chart-tooltip[role=tooltip]') === null");
+      await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+      await send('Page.reload');await waitFor("document.querySelector('#trend-duration rect[data-trend-tip]') !== null");
+      assert.equal(await evaluate("document.querySelectorAll('.trend-reveal-pending').length"),0);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('#trend-duration')).animationName"),'none');
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);assert.deepEqual(errors,[]);
+      console.log('Chart tooltips passed: bars, donut, regions, shared line-series values, comparison, keyboard/Escape, mobile tap/clamping/dismissal and reduced-motion reveals.');return;
+    }
+    if(process.env.SPT_DASHBOARD_MODE==='ai-insights') {
+      let fixtureMode='ready',aiCalls=0,lastInput,waitingResponses=0,processingResponses=0;
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
+        const {requestId,request}=message.params;lastInput=JSON.parse(request.postData);aiCalls++;
+        const failed=fixtureMode==='error';
+        const waiting=waitingResponses>0;if(waiting)waitingResponses--;
+        const body=waiting?{status:'waiting',retryAfter:1}:failed?{error:{code:'AI_INVALID_RESPONSE',message:'Đánh giá chưa hoàn tất. Bạn thử lại sau nhé.'}}:{status:'ready',provider:fixtureMode==='nvidia'?'NVIDIA':'Groq',...(fixtureMode==='nvidia'?{model:'mistralai/mistral-large-4-1t-a52b',fallback:true}:{}),source:'simulated',generatedAt:Date.now(),feedback:{
+          overview:fixtureMode==='escape'?'<img src=x onerror="globalThis.aiInjected=true">':'Trong các phiên đang chọn, có những đợt bạn ngồi lệch khỏi tư thế chuẩn đã lưu trong một khoảng khá lâu. Khi thấy mỏi, bạn có thể đổi tư thế cho thoải mái hơn.',
+          attention:[{title:'Những đợt ngồi lệch tư thế kéo dài',text:'Có những đợt bạn ngồi lệch khỏi tư thế chuẩn trong một khoảng khá lâu. Khi thấy mỏi, bạn có thể đổi tư thế hoặc đứng dậy vận động nhẹ.',chart:{id:'events',label:'Những đợt ngồi lệch tư thế kéo dài'},evidence:[{id:'sessions',label:'Số phiên đã lưu',value:7,unit:'phiên'}]},{title:'Quan sát vùng lưng trên',text:'Lưng trên lệch khỏi tư thế chuẩn đã lưu nhiều hơn các vùng còn lại. Bạn có thể xem lại màn hình và tài liệu có đặt ở vị trí dễ nhìn không.',chart:{id:'regions',label:'So sánh các vùng lưng'},evidence:[]}],
+          reminders:['Khi nhận ra mình đang ngồi khom quá mức, hãy thả lỏng vai và điều chỉnh lại tư thế cho thoải mái.','Đổi tư thế hoặc đứng dậy vận động nhẹ khi cảm thấy mỏi.']}};
+        if(body.feedback){
+          body.feedback.attention[0].evidence=[{id:'eventRate',label:'Số lần kéo dài, tính trung bình mỗi giờ theo dõi',value:5.4,unit:'lần/giờ'},{id:'eventCount',label:'Số đợt ngồi lệch tư thế kéo dài',value:38,unit:'lần'},{id:'longestBoutMs',label:'Đợt ngồi lệch tư thế lâu nhất',value:768000,unit:'ms'}];
+          body.feedback.attention[1].evidence=['Lưng trên','Giữa lưng phía trên','Giữa lưng phía dưới','Lưng dưới'].map((region,index)=>({id:'referenceDeviation'+index,label:region+' · mức lệch trung bình so với tư thế chuẩn đã lưu',value:[13.4,8.8,4.2,1.3][index],unit:'°'}));
+        }
+        if(processingResponses>0){processingResponses--;delete body.feedback;body.status='processing';body.jobId='fixture-analysis-job';body.pollAfter=1;}
+        if(fixtureMode==='previous'){body.status='failed';body.error={code:'AI_TIMEOUT',message:'Chưa nhận được đánh giá mới.'};body.previous={feedback:body.feedback,generatedAt:Date.now()-86400000,range:{from:Date.UTC(2026,10,5),to:Date.UTC(2026,10,11)}};delete body.feedback;}
+        void send('Fetch.fulfillRequest',{requestId,responseCode:failed&&!waiting?502:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/analytics/insights',requestStage:'Request'}]});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.demo-f04-preview .trend-empty') !== null");
+      await evaluate("document.querySelector('.trend-generate').click()");
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");
+      assert.equal(await evaluate("document.querySelector('#trend-insights').nextElementSibling.id"),'trend-details');
+      assert.equal(await evaluate("document.querySelectorAll('.trend-ai-attention section').length"),2);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-ai-reminders li').length"),2);
+      assert.equal(await evaluate("document.querySelector('#trend-insights').textContent.includes('Dữ liệu còn thiếu')"),false);
+      assert.equal(await evaluate("document.querySelector('#trend-insights h3').textContent"),'Đánh giá từ AI');
+      assert.equal(await evaluate("document.querySelector('.trend-ai-refresh, .trend-ai-label, .trend-stat-notes') === null"),true);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-ai-chart-link').length"),2);
+      assert.equal(lastInput.preview.filters.grouping,'day');assert.equal(lastInput.preview.sessions.length,14);
+      const beforeNavigation=aiCalls;
+      const leaveAndReturn=async()=>{
+        await send('Page.navigate',{url:dashboardOrigin+'/spt/history'});
+        await waitFor("location.pathname==='/spt/history' && document.querySelector('.v-navigation-drawer')!==null");
+        await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+        await waitFor("document.querySelector('.demo-f04-preview .trend-kpi')!==null");
+      };
+      await leaveAndReturn();
+      await waitFor("document.querySelector('.trend-ai-overview')!==null");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1100))");
+      assert.equal(aiCalls,beforeNavigation,'Returning to the same saved report must not request another completion');
+      assert.equal(await evaluate("document.querySelector('.trend-filter-fields select').value"),'day','Returning preserves the report grouping');
+      assert.equal(await evaluate("JSON.parse(sessionStorage.getItem('spt.analysis.filters.v1'))[Object.keys(JSON.parse(sessionStorage.getItem('spt.analysis.filters.v1')))[0]].preset"),'lastweek');
+      await send('Page.reload');
+      await waitFor("document.querySelector('.trend-ai-overview')!==null");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1100))");
+      assert.equal(aiCalls,beforeNavigation,'A full page reload restores the saved assessment without calling AI');
+      await evaluate("document.querySelector('#trend-insights').scrollIntoView()");await screenshot('groq-feedback-desktop.png');
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});await evaluate("new Promise(resolve=>setTimeout(resolve,400))");
+      await evaluate("document.querySelector('#trend-insights').scrollIntoView()");await screenshot('groq-feedback-mobile.png');
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+      fixtureMode='error';await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('#trend-insights [role=alert]') !== null");
+      assert.equal(await evaluate("document.querySelectorAll('.trend-kpi').length"),4);
+      assert.equal(await evaluate("document.querySelector('.trend-ai-status button').disabled"),true);
+      await waitFor("document.querySelector('.trend-ai-status button')?.disabled === false");
+      fixtureMode='escape';await evaluate("document.querySelector('.trend-ai-status button').click()");
+      await waitFor("document.querySelector('.trend-ai-overview')?.textContent.includes('<img')");
+      assert.equal(await evaluate("document.querySelector('.trend-ai-overview img') === null && globalThis.aiInjected === undefined"),true);
+      fixtureMode='ready';await evaluate("sessionStorage.removeItem('spt.ai.views.v1');(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='session';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('.trend-ai-overview')?.textContent.startsWith('Trong các phiên')");
+      assert.equal(lastInput.preview.filters.grouping,'session');assert.ok(aiCalls>=4);
+      const beforeWait=aiCalls;waitingResponses=1;await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('.trend-ai-status')?.textContent.includes('tự thử lại một lần')");
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");
+      assert.equal(aiCalls,beforeWait+2,'A temporary rate limit schedules one retry');
+      const beforeLimited=aiCalls;waitingResponses=10;await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('.trend-ai-status button') !== null");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1500))");
+      assert.equal(aiCalls,beforeLimited+2,'A continued rate limit must stop after one automatic retry');
+      waitingResponses=0;fixtureMode='ready';await evaluate("document.querySelector('.trend-ai-status button').click()");
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");
+      waitingResponses=10;await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('.trend-ai-status')?.textContent.includes('tự thử lại một lần')");
+      const beforeFilter=aiCalls;waitingResponses=0;
+      await evaluate("sessionStorage.removeItem('spt.ai.views.v1');(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='day';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1500))");
+      assert.equal(lastInput.preview.filters.grouping,'day');
+      assert.equal(aiCalls,beforeFilter+1,'Changing the report cancels its old retry timer');
+      fixtureMode='nvidia';await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");
+      assert.equal(await evaluate("document.querySelector('#trend-insights h3').textContent"),'Đánh giá từ AI');
+      assert.equal(await evaluate("/NVIDIA|Mistral|Groq/i.test(document.querySelector('#trend-insights').textContent)"),false);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-ai-chart-link').length"),2);
+      const beforeJob=aiCalls;processingResponses=2;await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('.trend-ai-status')?.textContent.includes('AI đang phân tích')");
+      await leaveAndReturn();
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");
+      assert.equal(aiCalls,beforeJob+3);assert.equal(lastInput.jobId,'fixture-analysis-job');
+      assert.equal(lastInput.preview.sessions,undefined,'Polling never resends the session history');
+      assert.ok(lastInput.preview.memory_scope.length>=12);
+      processingResponses=2;await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('.trend-ai-status')?.textContent.includes('AI đang phân tích')");
+      const beforeCancel=aiCalls;processingResponses=0;
+      await evaluate("sessionStorage.removeItem('spt.ai.views.v1');(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='session';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('.trend-ai-overview') !== null");await evaluate("new Promise(resolve=>setTimeout(resolve,1500))");
+      assert.equal(aiCalls,beforeCancel+1,'Changing filters cancels polling for the older report');
+      fixtureMode='previous';await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
+      await waitFor("document.querySelector('#trend-insights [role=alert]') !== null && document.querySelector('.trend-ai-overview') !== null");
+      assert.equal(await evaluate("document.querySelector('#trend-insights').textContent.includes('Đánh giá đã lưu')"),true);
+      const beforeFailedNavigation=aiCalls;
+      await leaveAndReturn();
+      await waitFor("document.querySelector('#trend-insights [role=alert]')!==null && document.querySelector('.trend-ai-overview')!==null");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1100))");
+      assert.equal(aiCalls,beforeFailedNavigation,'A failed assessment must not restart when changing pages');
+      await waitFor("document.querySelector('.trend-ai-status button')?.disabled===false");
+      fixtureMode='ready';await evaluate("document.querySelector('.trend-ai-status button').click()");
+      await waitFor("document.querySelector('.trend-ai-overview')!==null && document.querySelector('#trend-insights [role=alert]')===null");
+      assert.equal(aiCalls,beforeFailedNavigation+1);assert.equal(lastInput.retry,true,'Only an explicit retry starts a failed job again');
+      assert.deepEqual(errors,[]);
+      console.log('AI feedback UI passed: saved result and filter restoration on navigation/reload, pending-job resume, failure retention and explicit retry, polling/cancellation, retained earlier assessment, mobile, escaped text and bounded retries.');return;
+    }
+    if(process.env.SPT_DASHBOARD_MODE==='demo-trends') {
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.demo-f04-preview .trend-empty') !== null");
+      assert.equal(await evaluate("document.querySelector('.trend-limitations') === null"),true);
+      assert.equal(await evaluate("document.querySelector('.demo-f04-preview').getBoundingClientRect().top > document.querySelector('#tracking-chart').getBoundingClientRect().bottom"),true);
+      await evaluate("document.querySelector('.reference-button').click();document.querySelector('.session-action').click()");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1200))");
+      assert.equal(await evaluate("document.querySelectorAll('.demo-f04-preview .trend-kpi').length"),0,'An active session must not enter historical trends');
+      await evaluate("document.querySelector('.stop-session').click()");
+      await waitFor("document.querySelectorAll('.demo-f04-preview .trend-kpi').length === 4");
+      assert.equal(await evaluate("document.querySelector('#trend-insights').nextElementSibling.id"),'trend-details');
+      assert.equal(await evaluate("document.querySelectorAll('#trend-angles circle').length"),3,'One average point per saved session and selected angle');
+      assert.equal(await evaluate("document.querySelectorAll('#trend-distribution svg rect').length"),6);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-region-bars > div').length"),4);
+      assert.equal(await evaluate("document.querySelectorAll('.trend-donut circle').length > 1"),true);
+      const before=await evaluate("document.querySelector('#trend-angles path').getAttribute('d')");
+      await evaluate("document.querySelector('.session-action').click();new Promise(resolve=>setTimeout(resolve,1200))");
+      assert.equal(await evaluate("document.querySelector('#trend-angles path').getAttribute('d')"),before,'A running second session must leave the history chart unchanged');
+      await evaluate("document.querySelector('.stop-session').click()");
+      await waitFor("document.querySelectorAll('#trend-angles circle').length === 6");
+      assert.equal(await evaluate("document.querySelector('#trend-angles path').getAttribute('d').split('L').length"),2);
+      assert.equal(await evaluate("JSON.parse(localStorage.getItem('spt.demo.sessions.v1')).length"),2);
+      assert.equal(await evaluate("document.querySelector('.demo-f04-preview .trend-source').textContent.includes('GIẢ LẬP')"),true);
+      await send('Page.reload');
+      await waitFor("document.querySelectorAll('#trend-angles circle').length === 6");
+      await evaluate("document.querySelector('#trend-angles').scrollIntoView()");
+      await screenshot('demo-trends-sessions.png');
+      await evaluate("document.querySelector('.demo-controls-toggle').click()");
+      await waitFor("document.querySelector('.demo-controls-toggle').getAttribute('aria-expanded')==='true'");
+      await screenshot('demo-random-controls.png');
+      await evaluate("document.querySelector('.demo-history-generate').click()");
+      await waitFor("document.querySelector('.trend-generate:not(:disabled)') !== null");
+      await waitFor("document.querySelectorAll('#trend-exceedance circle').length === 14");
+      assert.equal(await evaluate("document.querySelector('.demo-controls-toggle').getAttribute('aria-expanded')"),'false');
+      assert.equal(await evaluate("document.querySelector('.demo-f04-preview .trend-filter-fields select').value"),'day');
+      assert.equal(await evaluate("document.querySelectorAll('#trend-exceedance path').length"),2);
+      await waitFor("document.querySelectorAll('#trend-events svg rect').length === 7");
+      assert.equal(await evaluate("[...document.querySelectorAll('#trend-events svg rect')].every(bar=>Number(bar.getAttribute('height'))>0)"),true);
+      assert.equal(await evaluate("(()=>{const boxes=[...document.querySelectorAll('.trend-overview-grid>.trend-chart-card')].map(card=>card.getBoundingClientRect());return boxes.length===4&&Math.max(...boxes.map(b=>b.width))-Math.min(...boxes.map(b=>b.width))<2&&Math.max(...boxes.map(b=>b.height))-Math.min(...boxes.map(b=>b.height))<2;})()"),true,'The four overview panels must have equal width and height');
+      assert.equal(await evaluate("Math.abs(document.querySelector('#trend-angles svg').getBoundingClientRect().height-document.querySelector('#trend-exceedance svg').getBoundingClientRect().height)<2"),true);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('#trend-angles path')).strokeWidth === getComputedStyle(document.querySelector('#trend-exceedance path')).strokeWidth"),true);
+      const firstRandomHistory=await evaluate("localStorage.getItem('spt.demo.sessions.v1')");
+      await evaluate("document.querySelector('.trend-generate').click()");
+      await waitFor("document.querySelector('.trend-generate:not(:disabled)') !== null");
+      await waitFor("document.querySelectorAll('#trend-exceedance circle').length === 14");
+      assert.equal(await evaluate("JSON.parse(localStorage.getItem('spt.demo.sessions.v1')).length"),16,'Regenerating sample history must not duplicate sessions');
+      assert.notEqual(await evaluate("localStorage.getItem('spt.demo.sessions.v1')"),firstRandomHistory,'Each click should generate different session data');
+      await evaluate("document.querySelector('#trend-exceedance').scrollIntoView()");
+      await screenshot('demo-trends-weeks.png');
+      await evaluate("document.querySelector('#trend-angles').scrollIntoView()");
+      await screenshot('demo-angle-style.png');
+      await evaluate("document.querySelector('#trend-composition').scrollIntoView()");
+      await screenshot('demo-habits-overview.png');
+      await evaluate("document.querySelectorAll('.trend-view-switch button')[1].click()");
+      await waitFor("document.querySelectorAll('#trend-duration svg rect').length === 7");
+      assert.equal(await evaluate("[...document.querySelectorAll('.trends-panel svg path')].some(path=>/NaN|Infinity/.test(path.getAttribute('d')||''))"),false);
+      await screenshot('demo-habits-bouts.png');
+      await evaluate("document.querySelector('#trend-distribution').scrollIntoView()");
+      await screenshot('demo-habits-distribution.png');
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+      await evaluate("new Promise(resolve=>setTimeout(resolve,400))");
+      await evaluate("document.querySelector('#trend-composition').scrollIntoView()");
+      await screenshot('demo-trends-history-mobile.png');
+      await evaluate("document.querySelector('#trend-angles').scrollIntoView()");
+      await screenshot('demo-angle-mobile.png');
+      await evaluate("document.querySelector('#trend-events .trend-line-plot').style.width='40px';new Promise(resolve=>setTimeout(resolve,250))");
+      assert.equal(await evaluate("[...document.querySelectorAll('#trend-events rect')].every(rect=>Number(rect.getAttribute('width'))>=0)"),true,'Temporary narrow layouts must never produce negative SVG widths');
+      await evaluate("document.querySelector('#trend-events .trend-line-plot').style.removeProperty('width')");
+      assert.equal(await evaluate("(()=>{const svg=document.querySelector('#trend-angles svg');return Math.abs(svg.viewBox.baseVal.width-svg.getBoundingClientRect().width)<2&&svg.getBoundingClientRect().height===220})()"),true,'Angle chart should resize without scaling its labels or lines');
+      if(await evaluate("document.documentElement.scrollWidth>innerWidth"))console.log(await evaluate("[...document.querySelectorAll('.spt *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1&&!el.closest('.trend-table-scroll')).slice(0,12).map(el=>({tag:el.tagName,class:el.className,width:el.getBoundingClientRect().width,right:el.getBoundingClientRect().right}))"));
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+      assert.deepEqual(errors,[]);
+      console.log('Historical Demo trends: finished sessions only, stable during playback, local persistence, per-session averages, two-week comparison and mobile layout passed.');
+      return;
+    }
+    if (process.env.SPT_DASHBOARD_MODE === 'trends-live') {
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/trends' });
+      await waitFor("document.querySelectorAll('.trend-kpi').length === 4");
+      assert.equal(await evaluate("document.querySelector('.trend-error') === null"), true);
+      assert.equal(await evaluate("document.querySelector('#trend-composition .trend-donut') !== null"),true);
+      assert.equal(await evaluate("document.querySelector('#trend-duration') !== null"),true);
+      assert.equal(await evaluate("document.querySelector('#trend-distribution') !== null"),true);
+      assert.equal(await evaluate("document.body.textContent.includes('Unknown API route')"), false);
+      assert.equal(await evaluate("document.querySelector('.trend-source').textContent.includes('LỊCH SỬ THIẾT BỊ')"), true);
+      assert.equal(await evaluate("document.querySelector('.trends-panel .trend-section-head') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.trends-panel').textContent.includes('F04 · PHÂN TÍCH DỮ LIỆU')"), false);
+      await screenshot('f04-trends-live-fixed.png');
+      await evaluate("(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='simulated';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('.trend-loading') === null && document.querySelectorAll('.trend-kpi').length === 4");
+      await send('Page.navigate', {url:dashboardOrigin+'/spt/progress'});
+      await waitFor("document.querySelectorAll('.trends-panel.compact .trend-kpi').length === 4");
+      assert.deepEqual(errors, []);
+      console.log('Live web: Trends and Progress load local History through the old backend without API route errors.');
+      return;
+    }
+    if (process.env.SPT_DASHBOARD_MODE === 'trends') {
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/trends'});
+      try { await waitFor("document.querySelector('.trends-panel .trend-empty') !== null"); }
+      catch(error){await screenshot('f04-ui-error.png');console.error(await evaluate('document.body.innerText'),errors);throw error;}
+      const menu=await evaluate("[...document.querySelectorAll('.v-navigation-drawer a')].map(a=>a.getAttribute('href'))");
+      assert.deepEqual(menu,['/spt/dashboard','/spt/history','/spt/progress','/spt/settings','/spt/demo']);
+      await evaluate("(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='simulated';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelectorAll('.trend-kpi').length===4");
+      assert.equal(await evaluate("document.querySelectorAll('.angle-stats tbody tr').length"),3);
+      assert.equal(await evaluate("document.querySelector('.trend-source').textContent.includes('GIẢ LẬP')"),true);
+      assert.equal(await evaluate("document.querySelectorAll('#trend-exceedance circle desc').length>0"),true);
+      await screenshot('f04-trends-desktop.png');
+      await evaluate("(()=>{const select=document.querySelectorAll('.trend-filter-fields select')[1];select.value='week';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('.trend-loading') === null");
+      assert.equal(await evaluate("document.querySelectorAll('.trend-table:not(.angle-stats) tbody tr').length>0"),true);
+      await evaluate("document.querySelector('.trend-series button').click()");
+      assert.equal(await evaluate("document.querySelectorAll('.angle-stats tbody tr').length"),4);
+      await evaluate("(()=>{const select=document.querySelector('.trend-event-select select');select.value=[...select.options].find(o=>o.value.endsWith('|auto')).value;select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelector('#trend-vibration svg path') !== null");
+      assert.equal(await evaluate("document.querySelector('#trend-vibration').textContent.includes('Đã xác nhận rung')"),true);
+      await screenshot('f04-vibration.png');
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+      await send('Page.reload');
+      await waitFor("document.querySelector('.trend-empty') !== null");
+      if(process.env.F04_FIXTURE_ORIGIN) {
+        await fetch(process.env.F04_FIXTURE_ORIGIN+'/fixture/fail');
+        await evaluate("document.querySelector('.trend-refresh').click()");
+        await waitFor("document.querySelector('.trend-error') !== null");
+        assert.equal(await evaluate("document.querySelector('.trend-error').textContent.includes('Fixture storage unavailable')"),true);
+        await fetch(process.env.F04_FIXTURE_ORIGIN+'/fixture/recover');
+        await evaluate("document.querySelector('.trend-error button').click()");
+        await waitFor("document.querySelector('.trend-empty') !== null");
+      }
+      await evaluate("(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='simulated';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelectorAll('.trend-kpi').length===4");
+      await screenshot('f04-trends-mobile.png');
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+      await send('Page.reload');
+      await waitFor("document.querySelector('.trend-empty') !== null");
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
+      await waitFor("document.querySelector('.trends-panel.compact .trend-empty') !== null");
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
+      await waitFor("document.querySelector('.demo-f04-preview .trends-panel') !== null");
+      await evaluate("document.querySelector('.session-action').click()");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,700))");
+      await evaluate("document.querySelector('.stop-session').click()");
+      await waitFor("document.querySelector('.demo-f04-preview .trend-source')?.textContent.includes('GIẢ LẬP')");
+      assert.equal(await evaluate("document.querySelectorAll('.demo-f04-preview .trend-kpi').length"),4);
+      assert.deepEqual(errors,[]);
+      console.log('F04 UI: sidebar order, local source separation, filters, weighted metrics, tooltips, event details, Progress, Demo and mobile passed.');
+      return;
+    }
+    if (process.env.SPT_DASHBOARD_MODE === 'auto-reload') {
+      const fixture=path.resolve(process.env.SPT_RELOAD_FIXTURE||'');
+      assert.ok(fixture.startsWith(path.join(repositoryRoot,'.runtime','watch-test-')));
+      await send('Page.navigate', {url:dashboardOrigin+'/spt/demo'});
+      await waitFor("!!globalThis.sptLiveReload?.revision");
+      const previousOrigin=await evaluate('performance.timeOrigin');
+      await fs.appendFile(path.join(fixture,'frontend/dashboard/posture-3d.js'),'\n// isolated browser reload probe\n');
+      const deadline=Date.now()+15000;
+      let reloaded=false;
+      while(Date.now()<deadline) {
+        try { reloaded=await evaluate(`performance.timeOrigin !== ${previousOrigin} && !!globalThis.sptLiveReload?.revision`); }
+        catch(error) { if(!/navigated|closed|context/i.test(error.message)) throw error; }
+        if(reloaded) break;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      assert.equal(reloaded,true,'Page should reload automatically after a source edit');
+      assert.equal(await evaluate('location.pathname'),'/spt/demo');
+      assert.deepEqual(errors,[]);
+      console.log('Browser automatically reloaded after saving 3D source.');
+      return;
+    }
+    if (process.env.SPT_DASHBOARD_MODE === 'overview-popup') {
+      await send('Page.navigate', {url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor("document.querySelector('.livepath') !== null");
+      await waitFor("document.querySelector('#tracking-chart .timeline path')?.getAttribute('d')?.includes('L')");
+      assert.equal(await evaluate("document.querySelectorAll('.monitor-reading').length"),4);
+      await evaluate("document.querySelector('#tracking-chart').scrollIntoView()");
+      await screenshot('overview-tracking.png');
+      await evaluate("document.querySelectorAll('.posture-view-tabs button')[1].click()");
+      await waitFor("document.querySelector('.posture-modal-stage canvas') !== null");
+      assert.equal(await evaluate("document.querySelectorAll('.sensor-mini-chart').length"),4);
+      await screenshot('overview-3d-popup.png');
+      await evaluate("document.querySelector('.modal-close').click()");
+      await waitFor("document.querySelector('.posture-modal') === null");
+      assert.notEqual(await evaluate("document.body.style.overflow"),'hidden');
+      assert.deepEqual(errors,[]);
+      console.log('Overview with valid telemetry: integrated chart and sensors, 3D popup and 2D thumbnail passed.');
+      return;
+    }
+    await send('Page.navigate', { url: dashboardOrigin + '/spt/demo' });
+    await waitFor("document.querySelector('.demo-3d-controls input[type=range]') !== null");
+    await waitFor("document.querySelector('.livepath') !== null");
+    assert.equal(await evaluate("document.querySelectorAll('.live-reading').length"), 4);
+    await evaluate("document.querySelector('.session-action').click()");
+    await waitFor("document.querySelector('.stop-session') !== null");
+    await waitFor("document.querySelector('.demo-playback button').getAttribute('aria-pressed') === 'true'");
+    const initialDemoPitch = await evaluate("[...document.querySelectorAll('.live-reading strong')].map(el=>el.textContent)");
+    await evaluate("new Promise(resolve=>setTimeout(resolve,700))");
+    const runningDemoPitch = await evaluate("[...document.querySelectorAll('.live-reading strong')].map(el=>el.textContent)");
+    assert.ok(runningDemoPitch.every((value,index)=>value !== initialDemoPitch[index]),'Start should run all four simulated MPU angles');
+    await evaluate("document.querySelectorAll('.posture-view-tabs button')[1].click()");
+    await waitFor("document.querySelector('.modal-playback')?.getAttribute('aria-pressed') === 'true'");
+    await evaluate("document.querySelector('.stop-session').click()");
+    await waitFor("document.querySelector('.stop-session') === null");
+    await waitFor("document.querySelector('.modal-playback').getAttribute('aria-pressed') === 'false' && document.querySelector('.demo-playback button').getAttribute('aria-pressed') === 'false'");
+    const stoppedDemoPitch = await evaluate("[...document.querySelectorAll('.live-reading strong')].map(el=>el.textContent)");
+    await evaluate("new Promise(resolve=>setTimeout(resolve,500))");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.live-reading strong')].map(el=>el.textContent)"),stoppedDemoPitch,'End should stop the MPU simulation, including the 3D playback');
+    await evaluate("document.querySelector('.modal-close').click()");
+    await waitFor("document.querySelector('.posture-modal') === null");
+    await evaluate("document.querySelectorAll('.posture-view-tabs button')[1].click()");
+    await waitFor("document.querySelector('.posture-3d-canvas canvas') !== null || document.querySelector('.posture-3d-error') !== null");
+    assert.equal(await evaluate("document.querySelector('.posture-3d-error')?.textContent || ''"), '');
+    await evaluate("(()=>{const input=document.querySelector('.demo-slider input');input.value='35';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await waitFor("document.querySelector('.demo-slider strong')?.textContent.includes('35°')");
+    await waitFor("document.querySelector('.live-reading strong')?.textContent.includes('35.0')");
+    await evaluate("document.querySelector('.reference-button').click()");
+    await evaluate("document.querySelector('.demo-3d-controls .actions button').click()");
+    await waitFor("document.querySelector('.live-insight').textContent.includes('35.0')");
+    await evaluate("(()=>{const select=document.querySelector('.demo-device-controls select');select.value='missing';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await waitFor("document.querySelector('.curve-empty') !== null");
+    assert.equal(await evaluate("document.querySelector('.sensor-count').textContent"), '3 / 4');
+    await evaluate("(()=>{const select=document.querySelector('.demo-device-controls select');select.value='ok';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await waitFor("document.querySelector('.posture-3d-canvas canvas') !== null");
+    await evaluate("(()=>{const input=document.querySelectorAll('.demo-slider input')[4];input.value='150';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await waitFor("document.querySelector('.view-bottom').textContent.includes('150 / 100 / 100')");
+    await evaluate("document.querySelector('.demo-device-controls input[type=checkbox]').click()");
+    await waitFor("document.querySelector('.sensor-count').textContent.includes('Mất kết nối')");
+    assert.equal(await evaluate("document.querySelector('.session-action').disabled"), true);
+    await evaluate("document.querySelector('.demo-device-controls input[type=checkbox]').click()");
+    await waitFor("document.querySelector('.posture-3d-canvas canvas') !== null");
+    await evaluate("document.querySelector('.demo-3d-controls .actions button').click()");
+    await waitFor("document.querySelector('.demo-slider strong')?.textContent.includes('0°')");
+    assert.equal(await evaluate("[...document.querySelectorAll('a')].some(a => a.getAttribute('href') === '/spt/demo' && a.textContent.includes('Demo'))"), true);
+    if (process.env.SPT_DASHBOARD_MODE === 'demo-tab') {
+      assert.equal(await evaluate("document.querySelector('#tracking-chart .timeline') !== null && document.querySelector('.monitor-sensors') !== null"), true);
+      assert.equal(await evaluate("[...document.querySelectorAll('a')].some(a=>a.getAttribute('href') === '/spt/tracking')"), false);
+      assert.equal(await evaluate("document.querySelectorAll('.sensor-mini-chart').length"), 4);
+      assert.equal(await evaluate("document.querySelector('.posture-thumbnail svg').getAttribute('viewBox').split(' ').length"), 4);
+      assert.equal(await evaluate("document.body.style.overflow"), 'hidden');
+      assert.equal(await evaluate("document.querySelectorAll('.posture-modal-header .actions button').length"),2);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.posture-modal')).backgroundColor"),'rgb(255, 255, 255)');
+      await evaluate("document.querySelector('.modal-playback').click()");
+      await waitFor("document.querySelector('.modal-playback').getAttribute('aria-pressed') === 'true'");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,1200))");
+      const changingPitch = await evaluate("document.querySelector('.live-reading strong').textContent");
+      await evaluate("new Promise(resolve=>setTimeout(resolve,500))");
+      assert.notEqual(await evaluate("document.querySelector('.live-reading strong').textContent"),changingPitch);
+      assert.equal(await evaluate("[...document.querySelectorAll('.sensor-mini-chart path')].every(path => path.getAttribute('d').includes('L'))"),true);
+      assert.deepEqual(errors, []);
+      await screenshot('demo-dashboard.png');
+      await evaluate("document.querySelector('.demo-controls-toggle').click()");
+      assert.equal(await evaluate("(()=>{const input=document.querySelector('.demo-slider input'),r=input.getBoundingClientRect();return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===input})()"),true);
+      await screenshot('demo-controls.png');
+      await evaluate("(()=>{const input=document.querySelector('.demo-slider input');input.value='45';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      await waitFor("document.querySelector('.modal-playback').getAttribute('aria-pressed') === 'false'");
+      await waitFor("document.querySelector('.sensor-mini-chart strong').textContent.includes('45.0')");
+      await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'});
+      await waitFor("document.querySelector('.demo-controls-toggle').getAttribute('aria-expanded') === 'false'");
+      await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+      await screenshot('demo-dashboard-mobile.png');
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
+      await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'});
+      await waitFor("document.querySelector('.posture-modal') === null");
+      assert.notEqual(await evaluate("document.body.style.overflow"),'hidden');
+      await send('Page.navigate', {url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor("document.querySelector('#tracking-chart .timeline') !== null");
+      await evaluate("document.querySelectorAll('.posture-view-tabs button')[1].click()");
+      await waitFor("document.querySelector('.posture-modal') !== null");
+      assert.equal(await evaluate("document.querySelectorAll('.sensor-mini-chart').length"),4);
+      console.log('Main and demo: merged tracking, 3D popup, 2D thumbnail, charts, playback, controls, faults and modal cleanup passed.');
+      return;
+    }
     if (process.env.SPT_DASHBOARD_MODE === 'diagnostic') {
       await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
       await waitFor("document.querySelector('.banner')?.textContent.includes('Chẩn đoán cảm biến ESP32')");

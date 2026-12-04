@@ -41,10 +41,11 @@ test('rerunning device setup preserves measured geometry and is idempotent', t =
   const file = path.join(options.root, 'hardware/firmware/include/device_config.local.h');
   const example = fs.readFileSync(path.join(options.root, 'hardware/firmware/include/device_config.example.h'), 'utf8');
   fs.writeFileSync(file, example.replace('#define SPT_DISTANCES_MM {0, 0, 0}', '#define SPT_DISTANCES_MM {71, 82, 93}'));
-  configureDevice(options);
+  configureDevice({ ...options, password: 'a"b\\c' });
   const first = fs.readFileSync(file, 'utf8');
   const envBefore = fs.readFileSync(path.join(options.root, 'backend/.env'), 'utf8');
-  configureDevice(options);
+  configureDevice({ ...options, password: undefined, reuseWifi: true });
+  assert.throws(() => configureDevice({ ...options, ssid: 'Different Wi-Fi', reuseWifi: true }), /No saved credentials/);
   assert.equal(fs.readFileSync(file, 'utf8'), first);
   assert.equal(fs.readFileSync(path.join(options.root, 'backend/.env'), 'utf8'), envBefore);
   assert.match(first, /#define SPT_DISTANCES_MM \{71, 82, 93\}/);

@@ -5,12 +5,25 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
 const TYPES = ['state', 'ack', 'data', 'summary', 'event'];
+const DEFAULT_REMINDER_CONFIG = Object.freeze({
+  enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200
+});
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 function id(value, label = 'id') { assert(typeof value === 'string' && ID.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value), 'INVALID_MESSAGE', `Invalid ${label}`); return value; }
 function integer(value, label, min = 0) { assert(Number.isSafeInteger(value) && value >= min, 'INVALID_MESSAGE', `Invalid ${label}`); }
 function array(value, count, check, label) { assert(Array.isArray(value) && value.length === count && value.every(check), 'INVALID_MESSAGE', `Invalid ${label}`); }
 function angle(value) { return finite(value) && value >= -180 && value < 180; }
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+function validateReminderConfig(value, code = 'INVALID_MESSAGE') {
+  assert(value && typeof value === 'object' && !Array.isArray(value) &&
+    typeof value.enabled === 'boolean' && finite(value.trigger_deg) && value.trigger_deg > 0 && value.trigger_deg <= 180 &&
+    finite(value.release_deg) && value.release_deg >= 0 && value.release_deg < value.trigger_deg &&
+    Number.isSafeInteger(value.hold_ms) && value.hold_ms >= 0 && value.hold_ms <= 3600000 &&
+    Number.isSafeInteger(value.pulse_ms) && value.pulse_ms >= 20 && value.pulse_ms <= 1000 &&
+    Number.isSafeInteger(value.cooldown_ms) && value.cooldown_ms >= value.pulse_ms && value.cooldown_ms <= 3600000,
+  code, 'Invalid reminder configuration');
+  return value;
+}
 function frameAngles(frame) {
   array(frame.pitch_deg, 4, n => n === null || angle(n), 'pitch_deg');
   array(frame.relative_deg, 3, n => n === null || angle(n), 'relative_deg');
@@ -96,6 +109,13 @@ function validateMessage(topic, raw) {
     integer(message.state_seq, 'state_seq');
     assert(STATES.includes(message.state), 'INVALID_MESSAGE', 'Invalid state');
     assert(typeof message.online === 'boolean', 'INVALID_MESSAGE', 'Missing online flag');
+    if (message.reminder_config !== undefined) {
+      validateReminderConfig(message.reminder_config);
+      if (message.reminder_enabled !== undefined)
+        assert(message.reminder_enabled === message.reminder_config.enabled, 'INVALID_MESSAGE', 'Reminder enabled flags disagree');
+    }
+    if (message.reminder_enabled !== undefined)
+      assert(typeof message.reminder_enabled === 'boolean', 'INVALID_MESSAGE', 'Invalid reminder_enabled');
     if (message.state === 'IDLE') assert(message.session_id === null, 'INVALID_MESSAGE', 'IDLE session must be null');
     else id(message.session_id, 'session_id');
     configSnapshot(message.config);
@@ -119,6 +139,7 @@ function validateMessage(topic, raw) {
     if (message.session_id != null) id(message.session_id, 'session_id');
     if (message.status === 'rejected') id(message.reason, 'reason');
     if (message.config) configSnapshot(message.config);
+    if (message.reminder_config !== undefined) validateReminderConfig(message.reminder_config);
   } else {
     id(message.session_id, 'session_id');
     if (type === 'data') {
@@ -132,11 +153,30 @@ function validateMessage(topic, raw) {
       if (message.sample_gap_before !== undefined) assert(typeof message.sample_gap_before === 'boolean', 'INVALID_MESSAGE', 'Invalid sample gap flag');
       assert(!message.curve_valid || complete, 'INVALID_MESSAGE', 'Curve requires four valid sensors');
       assert(!message.metric_valid || (complete && message.reference_rev !== null), 'INVALID_MESSAGE', 'Metric requires complete frame and reference');
+      if (message.message_id !== undefined) {
+        id(message.message_id, 'message_id');
+        integer(message.sample_seq_first, 'sample_seq_first');
+        integer(message.cluster_start_mono_us, 'cluster_start_mono_us');
+        integer(message.cluster_end_mono_us, 'cluster_end_mono_us');
+        integer(message.sample_count, 'sample_count', 1);
+        array(message.sensor_valid_count, 4, n => Number.isInteger(n) && n >= 0 && n <= message.sample_count, 'sensor_valid_count');
+        assert(message.sample_count === 5 && message.sample_seq === message.sample_seq_first + message.sample_count - 1 &&
+          message.cluster_start_mono_us <= message.cluster_end_mono_us && message.cluster_end_mono_us === message.t_mono_us,
+          'INVALID_MESSAGE', 'Invalid cluster sequence or window');
+        for (let i = 0; i < 4; i++) {
+          assert((message.sensor_valid_count[i] === message.sample_count) === (message.sensor_quality[i] === 'OK'),
+            'INVALID_MESSAGE', 'Cluster quality disagrees with valid sample count');
+        }
+        assert(typeof message.sample_gap_before === 'boolean', 'INVALID_MESSAGE', 'Cluster requires gap status');
+        assert(message.cluster_start_mono_us <= message.cluster_end_mono_us, 'INVALID_MESSAGE', 'Invalid cluster window');
+      }
       if (message.deviation !== undefined) {
         const value = message.deviation;
         assert(message.metric_valid ? value?.metric === METRIC && finite(value.value_deg) && value.value_deg >= 0 && value.value_deg <= 180 : value === null,
           'INVALID_MESSAGE', 'Invalid deviation');
       }
+      if (message.message_id !== undefined) assert(message.metric_valid ? message.deviation != null : message.deviation === null,
+        'INVALID_MESSAGE', 'Cluster deviation must match metric validity');
       if (message.curve_valid) {
         assert(message.curve && same(message.curve.order, ['P4', 'P3', 'P2', 'P1']), 'INVALID_MESSAGE', 'Invalid curve order');
         array(message.curve.nodes_mm, 4, p => Array.isArray(p) && p.length === 2 && p.every(finite), 'curve nodes');
@@ -180,9 +220,14 @@ function validateMessage(topic, raw) {
         }
         if (message.reference_rev !== undefined) id(message.reference_rev, 'reference_rev');
         if (message.threshold_deg !== undefined) assert(finite(message.threshold_deg) && message.threshold_deg > 0 && message.threshold_deg <= 180, 'INVALID_EVENT', 'Invalid event threshold');
+        for (const field of ['vibrated_at_mono_us','triggered_at_mono_us']) if (message[field] !== undefined) {
+          integer(message[field],field,message.started_at_mono_us);
+          assert(message[field] <= message.t_mono_us,'INVALID_EVENT','Motor event time is in the future');
+        }
+        if (message.origin !== undefined) assert(['automatic','manual','test'].includes(message.origin),'INVALID_EVENT','Invalid motor origin');
       }
     }
   }
   return { type, message };
 }
-module.exports = { ID, TYPES, STATES, id, integer, finite, angle, configSnapshot, validateMessage };
+module.exports = { ID, TYPES, STATES, DEFAULT_REMINDER_CONFIG, id, integer, finite, angle, configSnapshot, validateReminderConfig, validateMessage };

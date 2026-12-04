@@ -2,12 +2,14 @@ param(
   [string]$WifiSsid,
   [string]$MqttHost,
   [string]$Port,
+  [switch]$ReuseWifi,
   [ValidateRange(1, 65535)][ValidateScript({ $_ -notin @(1880, 1883) })][int]$DashboardPort = 1881,
   [switch]$SkipUpload,
   [switch]$PromptWifiPassword
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ReuseWifi -and $PromptWifiPassword) { throw 'Use either -ReuseWifi or -PromptWifiPassword.' }
 $root = $PSScriptRoot
 . (Join-Path $root 'backend/scripts/windows-network.ps1')
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -18,6 +20,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 function Assert-Exit([string]$Step) {
   if ($LASTEXITCODE -ne 0) { throw "$Step failed (exit $LASTEXITCODE)." }
+}
+
+function Get-ReadyCp210xPort {
+  Get-CimInstance Win32_SerialPort | Where-Object {
+    $_.PNPDeviceID -match 'VID_10C4&PID_EA60' -and $_.ConfigManagerErrorCode -eq 0 -and
+      (-not $Port -or $_.DeviceID -eq $Port)
+  }
 }
 
 Push-Location $root
@@ -42,7 +51,7 @@ try {
   & npm.cmd --prefix backend run configure
   Assert-Exit 'Backend configuration'
   Write-Host "ESP32 Wi-Fi: $WifiSsid | MQTT broker: ${MqttHost}:1883"
-  $deviceSettings = @{ host = $MqttHost; ssid = $WifiSsid }
+  $deviceSettings = @{ host = $MqttHost; ssid = $WifiSsid; reuseWifi = $ReuseWifi.IsPresent }
   $oldEncoding = $OutputEncoding
   try {
     $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -85,7 +94,11 @@ try {
     throw 'The CP210x driver catalog does not have the expected valid Microsoft signature.'
   }
   & pnputil.exe /add-driver $driverInf /install
-  if ($LASTEXITCODE -notin @(0, 3010)) { throw "CP210x driver installation failed (exit $LASTEXITCODE)." }
+  $driverExit = $LASTEXITCODE
+  if ($driverExit -eq 259 -and (Get-ReadyCp210xPort)) {
+    Write-Host 'CP210x driver already active on the connected board.'
+  }
+  elseif ($driverExit -notin @(0, 3010)) { throw "CP210x driver installation failed (exit $driverExit)." }
   & pnputil.exe /scan-devices | Out-Host
 
   $ruleName = 'SPT-MQTT-Local-1883'
@@ -100,7 +113,7 @@ try {
     if (-not $Port) {
       $deadline = (Get-Date).AddSeconds(15)
       do {
-        $ports = @(Get-CimInstance Win32_SerialPort | Where-Object PNPDeviceID -match 'VID_10C4&PID_EA60')
+        $ports = @(Get-ReadyCp210xPort)
         if ($ports.Count -eq 1) { $Port = $ports[0].DeviceID; break }
         if ($ports.Count -gt 1) { throw 'Multiple CP210x boards found; specify -Port COMx.' }
         Start-Sleep -Milliseconds 500

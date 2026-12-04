@@ -1,13 +1,14 @@
 <template>
 <div class="spt" v-if="s">
-  <div class="page-topline"><span class="brand-caption">SMART POSTURE TRACKER</span><span class="banner" :class="{prod:!s.simulated && s.mode!=='demo'}">{{s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
-  <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'TỔNG QUAN':'SMART POSTURE TRACKER'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Dashboard'?'Tư thế và số đo hiện tại.':page==='Tracking'?'Biểu đồ và trạng thái cảm biến theo thời gian thực.':page==='History'?'Các phiên đã lưu.':page==='Progress'?'Theo dõi thay đổi theo thời gian.':'Cấu hình thiết bị.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:s.connection!=='online'}"><i></i>{{s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
+  <div class="page-topline"><span class="brand-caption">SMART POSTURE TRACKER</span><span class="banner" :class="{prod:page!=='Demo' && !s.simulated && s.mode!=='demo'}">{{page==='Demo'?'Demo · dữ liệu giả lập':s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
+  <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'TỔNG QUAN':'SMART POSTURE TRACKER'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Demo'?'Chỉnh thông số MPU để thử mô hình, không cần mạch.':page==='Dashboard'?'Tư thế và số đo hiện tại.':page==='Tracking'?'Biểu đồ và trạng thái cảm biến theo thời gian thực.':page==='History'?'Các phiên đã lưu.':page==='Progress'?'Theo dõi thay đổi theo thời gian.':'Cấu hình thiết bị.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:page!=='Demo' && s.connection!=='online'}"><i></i>{{page==='Demo'?'Giả lập trên trình duyệt':s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
   <div v-if="s.error" class="alert" role="alert">{{s.error}}</div><div v-if="s.notice" class="notice">{{s.notice}}</div><div v-if="viewNotice" class="notice" role="status">{{viewNotice}}</div>
-  <div v-if="page==='Dashboard'" class="live-summary">
+  <div v-if="page==='Dashboard' || page==='Demo'" class="live-summary">
     <div class="live-summary-title"><h2>Tư thế ngồi của bạn</h2></div>
     <div class="live-session">
-      <span class="live-time">{{s.session==='active'?clockTime(Date.now()-s.started):'00:00'}}</span>
-      <button v-if="s.session!=='active'" class="session-action start-session" @click="startSession" :disabled="!!s.pending || s.session!=='idle' || !(s.diagnosticOnly?s.diagnosticSensorReady:s.valid) || s.connection!=='online'">{{s.pending?'Đang chờ…':'Bắt đầu kiểm tra'}}</button>
+      <span class="live-time">{{s.connection==='online' && s.session==='active' && finite(s.started)?clockTime(Date.now()-s.started):'00:00'}}</span>
+      <button v-if="s.connection!=='online'" class="session-action start-session" disabled>Chờ kết nối</button>
+      <button v-else-if="s.session!=='active'" class="session-action start-session" @click="startSession" :disabled="!!s.pending || s.session!=='idle' || !(s.diagnosticOnly?s.diagnosticSensorReady:s.valid) || s.connection!=='online'">{{s.pending?'Đang chờ…':'Bắt đầu kiểm tra'}}</button>
       <button v-else class="session-action stop-session" @click="command('STOP_SESSION')" :disabled="!!s.pending || s.connection!=='online'">{{s.pending?'Đang chờ…':'Kết thúc'}}</button>
     </div>
   </div>
@@ -42,12 +43,12 @@
       </div>
     </div>
   </section>
-  <template v-if="page==='Dashboard'">
+  <template v-if="page==='Dashboard' || page==='Demo'">
     <p v-if="s.connection!=='online' && s.session==='active'" class="connection-note">Mất kết nối. Chưa thể xác nhận phiên còn đang đo.</p>
-    <div class="live-workspace" :class="{'has-profile-comparison':viewMode==='2d'}">
+    <div class="live-workspace has-profile-comparison">
       <div class="posture-view">
         <div class="view-head"><div><h2>Đường lưng</h2><span v-if="viewMode==='3d'">Mô phỏng tư thế ngồi</span></div><div class="posture-view-tabs" role="group" aria-label="Chế độ hiển thị"><button @click="setViewMode('2d')" :class="{active:viewMode==='2d'}" :aria-pressed="viewMode==='2d'">2D</button><button @click="setViewMode('3d')" :class="{active:viewMode==='3d'}" :aria-pressed="viewMode==='3d'">3D</button></div></div>
-        <div v-if="viewMode==='2d'" class="posture-panels">
+        <div class="posture-panels">
           <figure class="profile-panel">
             <figcaption>Hình lưng hiện tại</figcaption>
             <div v-if="curve" class="curve-stage profile-stage">
@@ -99,27 +100,54 @@
             <p v-if="comparisonPlot" class="comparison-note">{{refCurve?(showSavedCurve?'Hai đường có thể chồng lên nhau khi tư thế gần giống.':'Đang xem riêng đường lưng hiện tại.'):'Chưa có tư thế đã lưu để so sánh.'}}<template v-if="comparisonPlot.unit==='%'"> Tỷ lệ theo chiều dài đai.</template></p>
           </figure>
         </div>
-        <div v-else-if="curve" class="curve-stage posture-3d-stage"><div ref="posture3dHost" class="posture-3d-canvas" role="img" aria-label="Mô phỏng lưng đang ngồi theo bốn góc cảm biến"></div><div v-if="view3dError" class="posture-3d-error" role="alert">{{view3dError}}</div><button class="posture-3d-reset" @click="reset3d">Đặt lại góc nhìn</button><span class="posture-3d-hint">Kéo để xoay</span></div>
-        <div v-else class="curve-stage curve-empty"><h3>{{s.connection!=='online'?'Chưa kết nối':'Chưa đủ dữ liệu'}}</h3><p>{{s.valid?'Kiểm tra hướng gắn cảm biến.':'Cần bốn cảm biến để dựng hình.'}}</p></div>
-        <div class="view-bottom"><span>{{drawingScale.measured?'Khoảng cách: '+drawingScale.values.join(' / ')+' mm':'Khoảng cách quy ước'}}</span><a href="./settings">{{drawingScale.measured?'Chỉnh':'Nhập khoảng cách'}}</a><span>Đường lưng ước lượng từ góc cảm biến</span></div>
+        <div class="view-bottom"><span>{{drawingScale.measured?'Khoảng cách: '+drawingScale.values.join(' / ')+' mm':'Khoảng cách quy ước'}}</span><a v-if="page==='Demo'" href="#demo-controls" @click.prevent="demoControlsOpen=true">Chỉnh</a><a v-else href="./settings">{{drawingScale.measured?'Chỉnh':'Nhập khoảng cách'}}</a><span>Đường lưng ước lượng từ góc cảm biến</span></div>
       </div>
-      <div class="live-details"><div class="live-details-heading"><h2>Cảm biến <span class="sensor-count" :class="{offline:s.connection!=='online' || readySensors<4}" role="status">{{s.connection==='online'?readySensors+' / 4':'Mất kết nối'}}</span></h2><a href="./tracking">Xem biểu đồ</a></div><div class="live-readings"><button v-for="(name,index) in regionNames" :key="name" class="live-reading" :class="{selected:activeSensor===index}" @mouseenter="activeSensor=index" @mouseleave="activeSensor=null" @focus="activeSensor=index" @blur="activeSensor=null"><span class="reading-index" :style="{'--sensor-color':colors[index]}">P{{index+1}}</span><span class="reading-name">{{name}}<small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></span><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></button></div>
-        <div v-if="referencePitch" class="live-insight"><span>Góc lưng trên thay đổi so với tư thế đã lưu</span><strong>{{degrees(upperBackChange)}}</strong></div>
-        <button v-if="localReference && !sessionReference && s.session==='idle'" class="reference-clear" @click="clearViewReference">Xóa tư thế lưu trên trình duyệt</button>
+      <div class="live-details"><div class="live-details-heading"><h2>Cảm biến <span class="sensor-count" :class="{offline:s.connection!=='online' || readySensors<4}" role="status">{{s.connection==='online'?readySensors+' / 4':'Mất kết nối'}}</span></h2><a href="#tracking-chart">Xem biểu đồ</a></div><div class="live-readings"><button v-for="(name,index) in regionNames" :key="name" class="live-reading" :class="{selected:activeSensor===index}" @mouseenter="activeSensor=index" @mouseleave="activeSensor=null" @focus="activeSensor=index" @blur="activeSensor=null"><span class="reading-index" :style="{'--sensor-color':colors[index]}">P{{index+1}}</span><span class="reading-name">{{name}}<small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></span><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></button></div>
+        <div v-if="page!=='Demo' && referencePitch" class="live-insight"><span>Góc lưng trên thay đổi so với tư thế đã lưu</span><strong>{{degrees(upperBackChange)}}</strong></div>
+        <button v-if="page!=='Demo' && localReference && !sessionReference && s.session==='idle'" class="reference-clear" @click="clearViewReference">Xóa tư thế lưu trên trình duyệt</button>
+        <div v-if="page==='Demo'" class="live-insight"><div><span>Độ nghiêng</span><strong>{{curve?signed(curve.lean)+'°':'—'}}</strong></div><div><span>{{comparisonMode==='personal'&&referencePitch?'Lệch so với mốc':'Lệch so với 0°'}}</span><strong>{{maxDifference?fmt(maxDifference.value)+'°':'—'}}</strong></div></div>
+        <div v-if="page==='Demo'" class="reference-controls"><h3>Mốc so sánh</h3><div class="reference-options"><label :class="{active:comparisonMode==='zero'}"><input type="radio" value="zero" v-model="comparisonMode">Trục đứng</label><label :class="{active:comparisonMode==='personal',disabled:!referencePitch}"><input type="radio" value="personal" v-model="comparisonMode" :disabled="!referencePitch">Mốc của bạn</label></div><button class="reference-button" @click="captureViewReference" :disabled="!s.valid">{{localReference?'Cập nhật mốc':'Lưu tư thế làm mốc'}}</button><button v-if="localReference" class="reference-clear" @click="clearViewReference">Xóa mốc</button><small>Mốc được lưu trên trình duyệt này.</small></div>
       </div>
     </div>
     <details class="bending-details"><summary>Góc giữa các vùng lưng</summary><div class="bending-measures"><div v-for="(name,index) in ['P1 – P2','P2 – P3','P3 – P4']" :key="name"><span>{{name}}</span><strong>{{finite(relativeAngles[index])?signed(relativeAngles[index])+'°':'—'}}</strong></div></div></details>
-    <details v-if="s.mode==='demo'" class="simulation-tools"><summary>Tùy chọn trải nghiệm</summary><div class="actions"><button class="secondary" v-for="scenario in scenarios" :key="scenario[0]" @click="dispatch({kind:'scenario',value:scenario[0]})">{{scenario[1]}}</button></div></details>
+    <details v-if="s.mode==='demo' && page!=='Demo'" class="simulation-tools"><summary>Tùy chọn trải nghiệm</summary><div class="actions"><button class="secondary" v-for="scenario in scenarios" :key="scenario[0]" @click="dispatch({kind:'scenario',value:scenario[0]})">{{scenario[1]}}</button></div></details>
   </template>
-  <template v-if="page==='Tracking'">
+  <template v-if="page==='Demo'"><teleport to="body"><div class="spt demo-floating-tools">
+      <button class="demo-controls-toggle" @click="demoControlsOpen=!demoControlsOpen" :aria-expanded="demoControlsOpen" aria-controls="demo-controls">{{demoControlsOpen?'Đóng bộ điều chỉnh':'Điều chỉnh demo'}}</button>
+      <section v-show="demoControlsOpen" id="demo-controls" class="card demo-3d-controls" aria-label="Bộ điều chỉnh demo"><h2>Bảng điều khiển demo</h2><p>Thay thông số để thử toàn bộ giao diện Tổng quan. Các số đo, mô hình 2D/3D và mốc so sánh cùng cập nhật theo dữ liệu này.</p>
+        <div class="demo-playback"><button @click="toggleDemoPlayback" :aria-pressed="demoPlaying">{{demoPlaying?'Tạm dừng dữ liệu':'Chạy dữ liệu P1–P4'}}</button><label>Tốc độ <input type="range" min="0.25" max="2" step="0.25" v-model.number="demoSpeed" aria-label="Tốc độ dữ liệu giả"><span>{{demoSpeed}}×</span></label></div>
+        <div class="demo-history-tools"><h3>Lịch sử phiên</h3><button class="secondary demo-history-generate" :disabled="demoHistoryGenerating" @click="generateDemoHistory(true)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 7h.01M17 7h.01M12 12h.01M7 17h.01M17 17h.01"/></svg>{{demoHistoryGenerating?'Đang tạo dữ liệu…':'Tạo dữ liệu phiên ngẫu nhiên'}}</button><small>14 phiên giả lập · Cập nhật biểu đồ tự động</small></div>
+        <div class="demo-control-grid"><div><h3>Góc pitch MPU</h3>
+        <div class="actions"><button class="secondary" @click="demoPreset('straight')">Thẳng</button><button class="secondary" @click="demoPreset('c')">Cong C</button><button class="secondary" @click="demoPreset('s')">Cong S</button></div>
+        <label class="demo-slider" v-for="(name,index) in regionNames" :key="name"><span><b>P{{index+1}} · {{name}}</b><strong>{{demoPitch[index]}}°</strong></span><input type="range" min="-90" max="90" step="1" v-model.number="demoPitch[index]" @input="onDemoPitchInput" :aria-label="'Pitch P'+(index+1)"></label>
+        </div><div><h3>Khoảng cách cảm biến</h3><label class="demo-slider" v-for="index in 3" :key="index"><span><b>P{{index}} – P{{index+1}}</b><strong>{{demoDistances[index-1]}} mm</strong></span><input type="range" min="30" max="300" step="1" v-model.number="demoDistances[index-1]" :aria-label="'Khoảng cách P'+index+' đến P'+(index+1)"></label></div>
+        <div class="demo-device-controls"><h3>Trạng thái thiết bị</h3><label><input type="checkbox" v-model="demoOnline"> Đã kết nối</label><label class="field" v-for="(name,index) in regionNames" :key="name">P{{index+1}} · {{name}}<select v-model="demoSensorStatus[index]" :aria-label="'Trạng thái P'+(index+1)"><option value="ok">Hoạt động</option><option value="missing">Thiếu cảm biến</option><option value="read_error">Lỗi đọc</option><option value="stale">Dữ liệu cũ</option></select></label></div></div>
+        <p class="muted">Dữ liệu và thao tác phiên trong tab này được giả lập trên trình duyệt. Mô hình hiện sử dụng pitch.</p>
+      </section>
+  </div></teleport></template>
+  <template v-if="page==='Dashboard' || page==='Demo'">
     <teleport to="body"><div v-if="chartExpanded" class="chart-backdrop" @click="chartExpanded=false"></div></teleport>
-    <div class="monitor-layout"><teleport to="body" :disabled="!chartExpanded"><section class="monitor-chart" :class="{'chart-expanded':chartExpanded}" :role="chartExpanded?'dialog':null" :aria-modal="chartExpanded?'true':null" :aria-label="chartExpanded?'Biểu đồ phóng to':null"><div class="monitor-heading"><div><span class="monitor-kicker">BIỂU ĐỒ</span><h2>Góc theo thời gian</h2></div><div class="chart-heading-actions"><span class="monitor-samples">{{s.samples?.length||0}} mẫu</span><button class="chart-expand-button" type="button" @click="chartExpanded=!chartExpanded" :aria-label="chartExpanded?'Thu nhỏ biểu đồ':'Phóng to biểu đồ'" :title="chartExpanded?'Thu nhỏ biểu đồ':'Phóng to biểu đồ'"><svg v-if="!chartExpanded" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M4 16v4h4M20 16v4h-4"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h4V4M20 8h-4V4M4 16h4v4M20 16h-4v4"/></svg></button></div></div>
+    <div id="tracking-chart" class="monitor-layout"><teleport to="body" :disabled="!chartExpanded"><section class="monitor-chart" :class="{'chart-expanded':chartExpanded}" :role="chartExpanded?'dialog':null" :aria-modal="chartExpanded?'true':null" :aria-label="chartExpanded?'Biểu đồ phóng to':null"><div class="monitor-heading"><div><span class="monitor-kicker">BIỂU ĐỒ</span><h2>Góc theo thời gian</h2></div><div class="chart-heading-actions"><span class="monitor-samples">{{s.samples?.length||0}} mẫu</span><button class="chart-expand-button" type="button" @click="chartExpanded=!chartExpanded" :aria-label="chartExpanded?'Thu nhỏ biểu đồ':'Phóng to biểu đồ'" :title="chartExpanded?'Thu nhỏ biểu đồ':'Phóng to biểu đồ'"><svg v-if="!chartExpanded" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M4 16v4h4M20 16v4h-4"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h4V4M20 8h-4V4M4 16h4v4M20 16h-4v4"/></svg></button></div></div>
       <div class="monitor-tabs" role="group" aria-label="Nhóm góc"><button :class="{active:selected.length>0 && selected.every(i=>i<4)}" :aria-pressed="selected.length>0 && selected.every(i=>i<4)" @click="selected=[0,1,2,3]">Cảm biến</button><button :class="{active:selected.length>0 && selected.every(i=>i>=4)}" :aria-pressed="selected.length>0 && selected.every(i=>i>=4)" @click="selected=[4,5,6]">Giữa các vùng</button></div>
       <div class="monitor-series" role="group" aria-label="Chọn đường biểu đồ"><button v-for="(name,index) in names" :key="name" :style="{'--series-color':colors[index]}" :class="{selected:selected.includes(index)}" :aria-pressed="selected.includes(index)" @click="toggleSeries(index)">{{name}}</button></div>
       <div class="plot-wrap"><div class="monitor-unit">Góc (°) · 60 giây gần nhất</div><div class="signal-chart"><div class="y-labels" aria-hidden="true"><span v-for="tick in visibleChartTicks" :key="tick.value" :style="{top:(tick.y/220*100)+'%'}">{{tick.value}}°</span></div><svg class="timeline" viewBox="0 0 720 220" preserveAspectRatio="none" role="img" aria-label="Biểu đồ góc trong 60 giây gần nhất"><line v-for="tick in visibleChartTicks" :key="tick.value" x1="0" :y1="tick.y" x2="720" :y2="tick.y" :class="{'chart-zero':tick.value===0}" stroke="#dfe7ed"/><path v-for="index in selected" :key="index" :d="timeline(index)" fill="none" :stroke="colors[index]" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg></div><div class="chart-axis"><span v-for="offset in (chartExpanded?[60000,45000,30000,15000,0]:[60000,0])" :key="offset">{{s.samples?.length?timeLabel(s.samples[s.samples.length-1].t-offset):'--:--'}}</span></div></div>
       <p class="monitor-note">{{s.samples?.length?'Khoảng trống là dữ liệu bị thiếu.':'Bắt đầu phiên để xem biểu đồ.'}}</p>
     </section></teleport><aside class="monitor-sensors"><div class="monitor-heading"><div><span class="monitor-kicker">CẢM BIẾN</span><h2>Góc hiện tại</h2></div><span class="monitor-count-light">{{readySensors}} / 4</span></div><div class="monitor-readings"><div class="monitor-reading" v-for="(name,index) in regionNames" :key="name" :style="{'--sensor-color':colors[index]}"><div><span class="monitor-index">P{{index+1}}</span><span class="monitor-name">{{name}}</span><small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></div><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></div></div><div class="monitor-updated">Cập nhật {{timeLabel(s.updated)}}</div><p v-if="readySensors<4" class="monitor-warning">Kiểm tra dây và nguồn cảm biến bị thiếu.</p></aside></div>
   </template>
+    <section v-if="page==='Dashboard'" id="posture-analysis" class="overview-f04-preview" aria-label="Phân tích các phiên đã lưu"><h2>Phân tích các phiên đã lưu</h2><div ref="trendsHost"></div></section>
+    <section v-if="page==='Demo'" class="demo-f04-preview" aria-label="Xu hướng từ lịch sử các phiên Demo"><div ref="demoTrendsHost"></div></section>
+  <teleport to="body">
+    <div v-if="viewMode==='3d'" class="spt posture-modal-backdrop" @click.self="setViewMode('2d')">
+      <section ref="postureDialog" class="posture-modal" role="dialog" aria-modal="true" aria-label="Theo dõi tư thế 3D" tabindex="-1">
+        <header class="posture-modal-header"><div><span class="eyebrow">{{page==='Demo'?'DỮ LIỆU GIẢ LẬP':'TƯ THẾ TRỰC TIẾP'}}</span><h2>Theo dõi tư thế 3D</h2></div><div class="actions"><button v-if="page==='Demo'" class="modal-icon-button modal-playback" @click="toggleDemoPlayback" :aria-pressed="demoPlaying" :aria-label="demoPlaying?'Tạm dừng dữ liệu P1–P4':'Chạy dữ liệu P1–P4'" :title="demoPlaying?'Tạm dừng dữ liệu':'Chạy dữ liệu P1–P4'"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path v-if="demoPlaying" d="M9 5v14M15 5v14"/><path v-else d="m8 5 11 7-11 7Z"/></svg></button><button class="modal-icon-button modal-close" @click="setViewMode('2d')" aria-label="Đóng cửa sổ 3D" title="Đóng cửa sổ 3D"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
+        <div class="posture-modal-stage"><div v-if="curve" ref="posture3dHost" class="posture-3d-canvas" role="img" aria-label="Mô hình tư thế 3D"></div><div v-else class="curve-empty"><h3>{{s.connection!=='online'?'Chưa kết nối':'Chưa đủ dữ liệu'}}</h3><p>Cần dữ liệu hợp lệ từ cả bốn cảm biến.</p></div><div v-if="view3dError" class="posture-3d-error" role="alert">{{view3dError}}</div><button v-if="curve" class="posture-3d-reset" @click="reset3d">Đặt lại góc nhìn</button><span class="posture-3d-hint">Kéo để xoay mô hình</span></div>
+        <div class="posture-modal-bottom">
+          <div class="posture-thumbnail"><span>Góc nhìn 2D</span><svg v-if="curve" v-bind="{viewBox:curve.viewBox}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Hình 2D thu nhỏ"><path :d="curve.bodyPath" class="body-silhouette"/><line x1="0" y1="-340" x2="0" y2="22" class="vertical-reference"/><path v-if="refCurve && showSavedCurve" :d="refCurve.path" class="refline"/><path :d="curve.path" class="livepath"/><circle v-for="(point,index) in curve.points" :key="index" :cx="point[0]" :cy="point[1]" r="6" :fill="colors[3-index]"/></svg><p v-else>Chưa đủ dữ liệu</p></div>
+          <div class="sensor-mini-charts"><div v-for="(name,index) in regionNames" :key="name" class="sensor-mini-chart"><div><span :style="{color:colors[index]}">P{{index+1}} · {{name}}</span><strong>{{degrees(s.pitch?.[index])}}</strong></div><svg viewBox="0 0 720 220" preserveAspectRatio="none" role="img" :aria-label="'Biểu đồ P'+(index+1)+' trong 60 giây'"><line x1="0" y1="110" x2="720" y2="110" stroke="#dce8e1"/><path :d="sensorTimeline(index)" fill="none" :stroke="colors[index]" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg><small>60 giây · ±{{sensorChartScale.limit}}°</small></div></div>
+        </div>
+      </section>
+    </div>
+  </teleport>
   <template v-if="page==='History'">
     <div class="section"><div><span class="eyebrow">NHẬT KÝ PHIÊN ĐO</span><h2>Nhìn lại các phiên của bạn</h2></div><span class="muted">{{filtered.length}} phiên</span></div>
     <div class="card history-list"><div class="section compact"><div><h2>Danh sách phiên</h2><p>Chọn phiên để xem chi tiết.</p></div><div class="actions"><label>Từ ngày <input type="date" v-model="from"></label><label>Đến ngày <input type="date" v-model="to"></label></div></div>
@@ -149,6 +177,7 @@
     </template>
   </template>
   <template v-if="page==='Progress'">
+    <div ref="trendsHost"></div>
     <div v-if="s.mode==='demo'">
       <div class="period-tabs" aria-label="Khoảng thời gian"><button v-for="period in ['Phiên','Ngày','7 ngày']" :key="period" :class="{selected:progressPeriod===period}" @click="progressPeriod=period">{{period}}</button><span>Đang xem: {{progressPeriod}} · số liệu minh họa</span></div>
       <div class="section"><div><span class="eyebrow">{{progressPeriod.toUpperCase()}} · DỮ LIỆU MINH HỌA</span><h2>Tổng quan tiến trình</h2></div><span class="muted">Thống kê demo, chưa kết nối F04</span></div>
@@ -199,6 +228,23 @@ export default {
       chartExpanded: false,
       viewMode: '2d',
       showSavedCurve: true,
+      comparisonMode: 'zero',
+      demoPitch: [0, 0, 0, 0],
+      demoDistances: [100, 100, 100],
+      demoOnline: true,
+      demoSensorStatus: ['ok', 'ok', 'ok', 'ok'],
+      demoStarted: null,
+      demoNow: Date.now(),
+      demoNotice: '',
+      demoControlsOpen: false,
+      demoPlaying: false,
+      demoSpeed: 1,
+      demoPhase: 0,
+      demoSamples: [],
+      demoSampleGap: true,
+      demoHistory: [],
+      demoHistoryGenerating: false,
+      demoHistoryGeneration: 0,
       view3dError: '',
       viewDeviceId: null,
       displayDistances: null,
@@ -238,17 +284,24 @@ export default {
         this.targetConfirmed = false;
       }
     },
+    demoPlaying(value) { if (!value) this.demoSampleGap = true; },
     curve: {
       handler(value) { if (this.viewMode === '3d') { if (!value) this.dispose3d(); else this.$nextTick(() => this.sync3d()); } }
     },
     s: {
       immediate: true,
       handler(state) {
+        if (state && ['Dashboard','Progress','Demo'].includes(this.page))this.$nextTick(()=>this.mountTrends());
+        if (state && this.page==='History' && !this.historyLinkRequested) {
+          const sessionId=new URLSearchParams(location.search).get('session');
+          if (sessionId && /^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) { this.historyLinkRequested=true;this.chosenId=sessionId;this.dispatch({kind:'historyDetail',id:sessionId}); }
+        }
         if (state?.deviceId && this.viewDeviceId !== state.deviceId) {
           this.guideExpanded = false;
           this.targetConfirmed = false;
           this.loadViewConfig(state);
         }
+        if (this.comparisonMode === 'personal' && !this.referencePitch) this.comparisonMode = 'zero';
         if (!this.formLoaded && state?.demoSettings) {
           this.form = { ...state.demoSettings, distances: [...state.distances] };
           this.formLoaded = true;
@@ -258,13 +311,25 @@ export default {
   },
 
   mounted() {
-    this.chartKeyListener = event => { if (event.key === 'Escape' && this.chartExpanded) this.chartExpanded = false; };
+    this.$nextTick(()=>this.mountTrends());
+    if (!globalThis.sptReloadClientLoaded) {
+      globalThis.sptReloadClientLoaded = true;
+      const script = document.createElement('script'); script.src = '/spt/dev/live-reload.js'; document.head.appendChild(script);
+    }
+    if (this.page === 'Demo') { this.loadDemoHistory(); this.demoTimer = setInterval(() => this.tickDemo(), 100); }
+    this.chartKeyListener = event => {
+      if (event.key === 'Tab' && this.viewMode === '3d') this.modalKeydown(event);
+      if (event.key === 'Escape') { if (this.demoControlsOpen) this.demoControlsOpen = false; else if (this.viewMode === '3d') this.setViewMode('2d'); else this.chartExpanded = false; }
+    };
     window.addEventListener('keydown', this.chartKeyListener);
     this.displayStorageListener = () => { if (this.s?.deviceId) this.loadViewConfig(this.s); };
     window.addEventListener('spt-display-change', this.displayStorageListener);
     window.addEventListener('storage', this.displayStorageListener);
   },
   unmounted() {
+    this.disposeTrends();
+    clearInterval(this.demoTimer);
+    this.releaseModal();
     this.dispose3d();
     window.removeEventListener('keydown', this.chartKeyListener);
     window.removeEventListener('spt-display-change', this.displayStorageListener);
@@ -272,13 +337,21 @@ export default {
   },
 
   computed: {
-    s() { return this.msg?.payload; },
+    s() {
+      if (this.page !== 'Demo') return this.msg?.payload;
+      const sensorStatus = this.demoOnline ? this.demoSensorStatus : ['offline','offline','offline','offline'];
+      return { mode:'demo', deviceId:'browser-dashboard-demo', connection:this.demoOnline?'online':'offline',
+        valid:this.demoOnline && sensorStatus.every(value => value === 'ok'), sensorStatus,
+        pitch:this.demoPitch.map((value, index) => sensorStatus[index] === 'ok' ? value : null),
+        distances:this.demoDistances, session:this.demoStarted === null?'idle':'active', started:this.demoStarted,
+        updated:this.demoNow, pending:null, notice:this.demoNotice, samples:this.demoSamples, geometryRev:0, calibrationRev:0 };
+    },
     page() { return PAGE_NAME; },
     title() {
-      return { Dashboard: 'Tổng quan', Tracking: 'Theo dõi chuyển động', History: 'Nhật ký theo dõi', Progress: 'Tiến trình của bạn', Settings: 'Thiết lập cá nhân' }[this.page];
+      return { Dashboard: 'Tổng quan', Tracking: 'Theo dõi chuyển động', History: 'Nhật ký theo dõi', Progress: 'Tiến trình của bạn', Settings: 'Thiết lập cá nhân', Demo: 'Demo tổng quan' }[this.page];
     },
     readySensors() { return (this.s?.sensorStatus || []).filter(status => status === 'ok').length; },
-    drawingScale() { return this.viewMath().dimensions(this.s || {}, this.displayDistances); },
+    drawingScale() { return this.viewMath().dimensions(this.s || {}, this.page === 'Demo' ? null : this.displayDistances); },
     curve() { return this.geometry(this.s?.pitch); },
     canSaveSessionReference() {
       const state = this.s;
@@ -319,8 +392,15 @@ export default {
       return '';
     },
     refCurve() {
+      if (this.page === 'Demo' && this.comparisonMode !== 'personal') return null;
       return this.referencePitch ? this.geometry(this.referencePitch) : null;
     },
+    differences() { return this.viewMath().differences(this.s?.pitch, this.comparisonMode === 'personal' && this.referencePitch ? this.referencePitch : undefined); },
+    maxDifference() {
+      const values = this.differences.map((value, index) => ({ value: Math.abs(value), index, valid: Number.isFinite(value) })).filter(item => item.valid);
+      return values.length ? values.reduce((max, item) => item.value > max.value ? item : max) : null;
+    },
+    totalBend() { return this.viewMath().differences([this.s?.pitch?.[0]], [this.s?.pitch?.[3]])[0]; },
     comparisonPlot() { return this.viewMath().profileComparison(this.curve, this.refCurve); },
     upperBackChange() {
       if (!this.s.valid || !this.referencePitch) return null;
@@ -328,6 +408,7 @@ export default {
       return Number.isFinite(change) ? Math.abs(change) : null;
     },
     relativeAngles() { return [0, 1, 2].map(index => this.viewMath().differences([this.s?.pitch?.[index]], [this.s?.pitch?.[index+1]])[0]); },
+    sensorChartScale() { return this.viewMath().chart(this.s?.samples || [], [0,1,2,3]); },
     chartScale() { return this.viewMath().chart(this.s?.samples || [], this.selected); },
     visibleChartTicks() { return this.chartExpanded ? Array.from({length:9}, (_, i) => { const value = this.chartScale.limit * (1 - i / 4); return {value, y:this.chartScale.y(value)}; }) : this.chartScale.ticks; },
     chosen() {
@@ -377,12 +458,99 @@ export default {
   },
 
   methods: {
+    mountTrends() {
+      // Dashboard contains the full saved-session analysis; Demo stays isolated.
+      const host=this.$refs.trendsHost||this.$refs.demoTrendsHost;
+      if(!host||host._trendsApp)return;
+      const component=/* F04_COMPONENT */;
+      const root={render:()=>globalThis.Vue.h(component,this.page==='Demo'?{preview:{sessions:this.demoHistory,generating:this.demoHistoryGenerating,generation:this.demoHistoryGeneration},onGenerateHistory:()=>this.generateDemoHistory()}:{compact:this.page==='Progress'})};
+      host._trendsApp=globalThis.Vue.createApp(root);this.trendsApp=host._trendsApp;host._trendsApp.mount(host);
+      if(this.page==='Dashboard'&&location.hash==='#posture-analysis')this.$nextTick(()=>document.getElementById('posture-analysis')?.scrollIntoView());
+    },
+    disposeTrends() {this.trendsApp?.unmount();this.trendsApp=null;},
+    releaseModal() {
+      if (this.savedBodyOverflow !== undefined) { document.body.style.overflow = this.savedBodyOverflow; this.savedBodyOverflow = undefined; this.modalReturnFocus?.focus(); }
+    },
+    modalKeydown(event) {
+      if (event.key !== 'Tab') return;
+      const roots = [this.$refs.postureDialog, ...(this.demoControlsOpen ? [document.querySelector('.demo-floating-tools')] : [])];
+      const items = roots.flatMap(root => root ? [...root.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),a[href]')].filter(el => el.getClientRects().length) : []);
+      const index = items.indexOf(document.activeElement);
+      event.preventDefault(); items[(index + (event.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
+    },
+    toggleDemoPlayback() { this.demoPlaying = !this.demoPlaying; },
+    onDemoPitchInput() { this.demoPlaying = false; this.demoSampleGap = true; this.recordDemoSample(); },
+    tickDemo() {
+      this.demoNow = Date.now();
+      if (!this.demoPlaying) return;
+      this.demoPhase += 0.1 * this.demoSpeed;
+      const t = this.demoPhase;
+      this.demoPitch = [22*Math.sin(t*0.7)+8, 15*Math.sin(t*0.7-0.55)+4, 10*Math.sin(t*0.7-1.1), 6*Math.sin(t*0.7-1.6)].map(v => Math.round(v*10)/10);
+      this.recordDemoSample();
+    },
+    recordDemoSample() {
+      const now = Date.now(), pitch = this.s.pitch.slice();
+      const relative = this.viewMath().differences(pitch.slice(0,3), pitch.slice(1));
+      const sample = {t:now, pitch, relative, gapBefore:this.demoSampleGap};
+      this.demoSamples.push(sample);
+      if (this.demoSamples.length > 601) this.demoSamples.shift();
+      if(this.demoStarted!==null)this.demoSessionRecorder?.record(sample);
+      // A pause is unmeasured time, including a short pause below the usual gap limit.
+      this.demoSampleGap = !this.demoPlaying;
+    },
+    demoRecorderClass() { if(!globalThis.DemoSession) { /* F04_DEMO_CORE */ } return globalThis.DemoSession; },
+    loadDemoHistory() {
+      try { const saved=JSON.parse(localStorage.getItem('spt.demo.sessions.v1')||'[]');this.demoHistory=Array.isArray(saved)?saved.filter(item=>item?.meta?.device_id==='browser_demo'&&item.final).slice(-50):[]; }
+      catch { this.demoNotice='Không đọc được lịch sử Demo đã lưu.'; }
+    },
+    saveDemoHistory(records) {
+      const unique=new Map([...this.demoHistory,...records].map(record=>[record.meta.session_id,record]));
+      const next=[...unique.values()].sort((a,b)=>a.meta.started_at_ms-b.meta.started_at_ms).slice(-50);
+      try { localStorage.setItem('spt.demo.sessions.v1',JSON.stringify(next));this.demoHistory=next; }
+      catch { this.demoHistory=next;this.demoNotice='Đã giữ phiên Demo trong bộ nhớ; trình duyệt không lưu được lịch sử local.'; }
+    },
+    async generateDemoHistory(reveal=false) {
+      if(this.demoHistoryGenerating)return;
+      this.demoHistoryGenerating=true;
+      try {
+      const Recorder=this.demoRecorderClass(),now=Date.now(),records=[];
+      // Keep one randomized example per calendar day; regenerate without duplicating history.
+      const monday=new Date(now+7*3600000);monday.setUTCHours(0,0,0,0);
+      monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+      const weekStart=monday.getTime()-7*3600000;
+      for(let i=0;i<14;i++) {
+        const day=weekStart+(i-14)*86400000,start=day+Math.round((8+Math.random()*10)*3600000);
+        const recorder=new Recorder({id:'demo_seed_'+day,start,reference:[0,0,0,0],simulateProlonged:true});
+        const fraction=0.12+Math.random()*0.46,offset=Math.random()*(1-fraction),phase=Math.random()*6.28,boutCount=1+Math.floor(Math.random()*4);
+        const highAngle=18+Math.random()*14,lowAngle=2+Math.random()*8,direction=Math.random()<0.2?-1:1;
+        const ratios=[0.45+Math.random()*0.35,0.18+Math.random()*0.25,0.03+Math.random()*0.15];
+        const duration=(18+Math.floor(Math.random()*25))*60000,count=duration/250;
+        for(let n=0;n<=count;n++) {
+          const position=(n/count*boutCount)%1,high=position>=offset&&position<offset+fraction,p1=direction*((high?highAngle:lowAngle)+2*Math.sin(n/20+phase));
+          recorder.record({t:start+n*250,pitch:[p1,p1*ratios[0]+Math.sin(phase),p1*ratios[1],p1*ratios[2]]});
+        }
+        records.push(recorder.finish(start+duration));
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      this.demoHistoryGeneration++;
+      this.saveDemoHistory(records);this.demoNotice='Đã tạo 14 phiên ngẫu nhiên trong lịch sử Demo.';
+      if(reveal) {
+        this.demoControlsOpen=false;
+        if(this.viewMode==='3d')await this.setViewMode('2d');
+        await this.$nextTick();document.querySelector('.demo-f04-preview')?.scrollIntoView({behavior:'smooth',block:'start'});
+      }
+      } finally {this.demoHistoryGenerating=false;}
+    },
+    sensorTimeline(index) { return this.viewMath().timeline(this.s.samples || [], index, this.sensorChartScale.limit); },
+    demoPreset(name) { this.demoPitch = ({straight:[0,0,0,0], c:[35,25,15,5], s:[30,10,-15,-5]})[name].slice(); this.onDemoPitchInput(); },
     async setViewMode(mode) {
       if (mode === this.viewMode) return;
+      if (mode === '3d') { this.modalReturnFocus = document.activeElement; this.savedBodyOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; }
+      else this.releaseModal();
       if (mode !== '3d') this.dispose3d();
       this.viewMode = mode;
       this.view3dError = '';
-      if (mode === '3d') { await this.$nextTick(); await this.sync3d(); }
+      if (mode === '3d') { await this.$nextTick(); this.$refs.postureDialog?.focus(); await this.sync3d(); }
     },
     async sync3d() {
       const host = this.$refs.posture3dHost;
@@ -390,7 +558,8 @@ export default {
       try {
         if (!globalThis.posture3dLoad) {
           const load = src => new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = src; script.onload = resolve; script.onerror = () => reject(new Error('Không tải được mô hình 3D.')); document.head.appendChild(script); });
-          globalThis.posture3dLoad = (globalThis.THREE ? Promise.resolve() : load('/spt/vendor/three.min.js')).then(() => globalThis.createPosture3D ? undefined : load('/spt/vendor/posture-3d.js')).catch(error => { globalThis.posture3dLoad = null; throw error; });
+          const version = globalThis.sptAssetVersion ? '?v=' + encodeURIComponent(globalThis.sptAssetVersion) : '';
+          globalThis.posture3dLoad = (globalThis.THREE ? Promise.resolve() : load('/spt/vendor/three.min.js')).then(() => globalThis.createPosture3D ? undefined : load('/spt/vendor/posture-3d.js' + version)).catch(error => { globalThis.posture3dLoad = null; throw error; });
         }
         await globalThis.posture3dLoad;
         if (this.viewMode !== '3d' || this.$refs.posture3dHost !== host || !this.curve) return;
@@ -420,6 +589,7 @@ export default {
       this.distanceForm = [...(this.displayDistances || (this.viewMath().validDistances(state.distances) ? state.distances : ['', '', '']))];
     },
     persistViewConfig() {
+      if (this.page === 'Demo') return;
       try {
         localStorage.setItem('spt.display.v1.' + this.s.deviceId, JSON.stringify({ distances: this.displayDistances, reference: this.localReference }));
         window.dispatchEvent(new Event('spt-display-change'));
@@ -436,11 +606,14 @@ export default {
       if (!this.s.valid || !this.s.pitch?.every(Number.isFinite)) return;
       this.localReference = { pitch: [...this.s.pitch], timestamp: Date.now(), geometryRev: this.s.geometryRev, calibrationRev: this.s.calibrationRev };
       this.guideExpanded = false;
+      this.showSavedCurve = true;
+      if (this.page === 'Demo') this.comparisonMode = 'personal';
       this.viewNotice = 'Đã lưu tư thế ngồi trên trình duyệt này.';
       this.persistViewConfig();
     },
     clearViewReference() {
       this.localReference = null;
+      if (this.page === 'Demo') this.comparisonMode = 'zero';
       this.viewNotice = 'Đã xóa tư thế ngồi lưu trên trình duyệt.';
       this.persistViewConfig();
     },
@@ -483,7 +656,25 @@ export default {
       const minuteAndSecond = String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
       return hours > 0 ? String(hours).padStart(2, '0') + ':' + minuteAndSecond : minuteAndSecond;
     },
-    dispatch(payload) { this.send({ payload: payload }); },
+    dispatch(payload) {
+      if (this.page === 'Demo') {
+        if (payload.kind === 'command' && payload.command === 'START_SESSION' && this.s.valid) {
+          if(this.demoStarted!==null)return;
+          this.demoStarted = Date.now();
+          const Recorder=this.demoRecorderClass();
+          this.demoSessionRecorder=new Recorder({id:'demo_'+crypto.randomUUID(),start:this.demoStarted,reference:this.referencePitch,distances:this.demoDistances});
+          this.demoSamples=[];this.demoSampleGap=false;this.demoPlaying=true;
+          this.recordDemoSample();this.demoNotice = 'Đã bắt đầu phiên demo.';
+        } else if (payload.kind === 'command' && payload.command === 'STOP_SESSION') {
+          if(this.demoStarted===null)return;
+          if(this.demoPlaying)this.recordDemoSample();const record=this.demoSessionRecorder.finish(Date.now());
+          this.demoSessionRecorder=null;this.demoStarted = null; this.demoPlaying = false; this.demoNotice = 'Đã lưu phiên vào lịch sử Demo.';
+          this.saveDemoHistory([record]);
+        }
+        return;
+      }
+      this.send({ payload: payload });
+    },
     command(commandType, payload = {}) {
       this.dispatch({ kind: 'command', command: commandType, payload: payload });
     },
@@ -505,7 +696,7 @@ export default {
     // Chỉ đổi kết quả hình học sang SVG. Toàn bộ công thức dựng cung nằm ở core.
     geometry(pitchDegrees) {
       if (!['demo', 'connected'].includes(this.s?.mode)) return null;
-      return this.viewMath().posture(this.s, pitchDegrees, this.displayDistances);
+      return this.viewMath().posture(this.s, pitchDegrees, this.page === 'Demo' ? null : this.displayDistances);
     },
     timeline(seriesIndex) {
       return this.viewMath().timeline(this.s.samples || [], seriesIndex, this.chartScale.limit);

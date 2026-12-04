@@ -27,3 +27,13 @@ struct SensorFrame {
     SensorQuality quality[4];
     uint32_t sessionGeneration = 0;
 };
+
+struct SensorCluster : SensorFrame {
+    uint64_t startUs = 0;
+    uint64_t firstSampleSeq = 0;
+    uint8_t sampleCount = 0;
+    uint8_t validCount[4] = {};
+    bool gapBefore = false;
+    bool metricValid = false;
+    float deviation = 0;
+};

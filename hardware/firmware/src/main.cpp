@@ -6,7 +6,7 @@
 #include "mqtt_handler.h"
 #include "sensor_setup.h"
 
-static QueueHandle_t frameQueue;
+static ProcessingQueues queues;
 constexpr uint32_t MaxSensorSkewUs = 20000;
 
 static void sensorTask(void *) {
@@ -19,6 +19,7 @@ static void sensorTask(void *) {
         SensorFrame frame = {};
         frame.timeUs = esp_timer_get_time();
         frame.sampleSeq = ++sampleSeq;
+        noteSensorFrameProduced(frame.sampleSeq);
         frame.sessionGeneration = currentSessionGeneration();
         readAllMPU(raw);
         const uint32_t acquisitionEnd = micros();
@@ -40,15 +41,13 @@ static void sensorTask(void *) {
                 frame.pitch[0], frame.pitch[1], frame.pitch[2], frame.pitch[3]);
         }
 #endif
-        xQueueSend(frameQueue, &frame, 0);
+        if (xQueueSend(queues.samples, &frame, 0) != pdTRUE) noteSensorQueueDrop();
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }
 }
 
 static void mqttTask(void *) {
-    SensorFrame frame;
     while (true) {
-        for (uint8_t index = 0; index < 16 && xQueueReceive(frameQueue, &frame, 0) == pdTRUE; ++index) handleSensorFrame(frame);
         loopMQTT();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -56,14 +55,27 @@ static void mqttTask(void *) {
 
 void setup() {
     Serial.begin(115200);
+    setupVibrationOutput();
     setupSensors();
     resetAngleFilter();
-    frameQueue = xQueueCreate(64, sizeof(SensorFrame));
-    if (!frameQueue) {
-        Serial.println("Sensor queue creation failed");
+    queues.samples = xQueueCreate(64, sizeof(SensorFrame));
+    queues.controls = xQueueCreate(8, sizeof(ProcessingControl));
+    queues.results = xQueueCreate(16, sizeof(ProcessingResult));
+    queues.vibration.metrics = xQueueCreate(16, sizeof(ReminderMetric));
+    queues.vibration.commands = xQueueCreate(8, sizeof(VibrationCommand));
+    queues.vibration.results = xQueueCreate(8, sizeof(VibrationResult));
+    if (!loadReminderConfig(queues.vibration.initialConfig)) {
+        Serial.println("Reminder config unavailable or invalid; using safe defaults");
+        queues.vibration.initialConfig = DefaultReminderConfig;
+    }
+    if (!queues.samples || !queues.controls || !queues.results || !queues.vibration.metrics ||
+        !queues.vibration.commands || !queues.vibration.results) {
+        Serial.println("Processing queue creation failed");
         return;
     }
-    setupMQTT();
+    setupMQTT(queues);
+    xTaskCreatePinnedToCore(vibrationTask, "VibrationTask", 4096, &queues.vibration, 1, nullptr, 1);
+    xTaskCreatePinnedToCore(processingTask, "ProcessingTask", 6144, &queues, 2, nullptr, 1);
     xTaskCreatePinnedToCore(sensorTask, "SensorTask", 4096, nullptr, 2, nullptr, 1);
     xTaskCreatePinnedToCore(mqttTask, "MQTTTask", 8192, nullptr, 1, nullptr, 0);
 }

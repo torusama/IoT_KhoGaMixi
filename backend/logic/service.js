@@ -2,8 +2,10 @@
 const { EventEmitter } = require('node:events');
 const { randomUUID, createHash } = require('node:crypto');
 const { assert, AppError } = require('./errors');
-const { id, angle, integer, configSnapshot, validateMessage } = require('../integrations/mqtt/protocol');
+const { id, angle, integer, configSnapshot, validateReminderConfig, DEFAULT_REMINDER_CONFIG, validateMessage } = require('../integrations/mqtt/protocol');
 const { POSTURES, relativeAngles, referenceMatches, evaluateFrame } = require('./reference');
+const { AnalyticsRecorder } = require('../analytics/recorder');
+const { HistoryDataService } = require('../analytics/history-service');
 const clone = value => structuredClone(value);
 const terminal = status => ['applied', 'rejected', 'cancelled'].includes(status);
 const key = prefix => `${prefix}_${Date.now()}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
@@ -16,6 +18,8 @@ class PostureService extends EventEmitter {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
     this.devices = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map();
+    this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
+    this.analytics = new HistoryDataService(this);
     this.epoch = randomUUID(); this.stats = { received: 0, invalid: 0 }; this.lastStorageError = null;
   }
   async init() {
@@ -229,7 +233,17 @@ class PostureService extends EventEmitter {
         assert(typeof request.enabled === 'boolean', 'INVALID_COMMAND', 'enabled must be boolean');
         assert(!request.enabled || snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         assert(!request.enabled || snapshot.reference_rev !== null, 'REFERENCE_REQUIRED', 'Reminder requires a reference', 409);
-        payload.enabled = request.enabled;
+        const current = record.state.reminder_config || DEFAULT_REMINDER_CONFIG;
+        const reminder = {
+          enabled: request.enabled,
+          trigger_deg: request.trigger_deg ?? current.trigger_deg ?? DEFAULT_REMINDER_CONFIG.trigger_deg,
+          release_deg: request.release_deg ?? current.release_deg ?? DEFAULT_REMINDER_CONFIG.release_deg,
+          hold_ms: request.hold_ms ?? current.hold_ms ?? DEFAULT_REMINDER_CONFIG.hold_ms,
+          cooldown_ms: request.cooldown_ms ?? current.cooldown_ms ?? DEFAULT_REMINDER_CONFIG.cooldown_ms,
+          pulse_ms: request.pulse_ms ?? current.pulse_ms ?? DEFAULT_REMINDER_CONFIG.pulse_ms
+        };
+        validateReminderConfig(reminder, 'INVALID_COMMAND');
+        Object.assign(payload, reminder);
       } else if (request.command === 'TEST_VIBRATION') {
         assert(snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         integer(request.duration_ms, 'duration_ms', 20);
@@ -303,11 +317,21 @@ class PostureService extends EventEmitter {
       assert((message.config.reference.posture == null || message.config.reference.posture === payload.posture) &&
         referenceMatches(message.config), 'ACK_MISMATCH', 'Reference does not match the requested posture or current calibration');
       Object.assign(updates, await this.referenceUpdates(message.device_id, message.config, time, message.simulated ?? record.state.simulated));
+    } else if (payload.command === 'SET_REMINDER') {
+      const expected = {
+        enabled: payload.enabled, trigger_deg: payload.trigger_deg, release_deg: payload.release_deg,
+        hold_ms: payload.hold_ms, cooldown_ms: payload.cooldown_ms, pulse_ms: payload.pulse_ms
+      };
+      validateReminderConfig(message.reminder_config);
+      assert(canonical(message.reminder_config) === canonical(expected), 'ACK_MISMATCH', 'SET_REMINDER applied config differs from the requested config');
     }
     const nextState = { ...record.state, last_command_id: command.command_id };
     if (payload.command === 'START') Object.assign(nextState, { state: 'RUNNING', session_id: payload.session_id });
     if (payload.command === 'STOP') Object.assign(nextState, { state: 'IDLE', session_id: null, last_closed_session_id: payload.session_id });
     if (payload.command === 'SET_REFERENCE') Object.assign(nextState, { config: clone(message.config), reference_capture: null });
+    if (payload.command === 'SET_REMINDER') Object.assign(nextState, {
+      reminder_config: clone(message.reminder_config), reminder_enabled: message.reminder_config.enabled
+    });
     updates[`devices/${message.device_id}/state`] = nextState;
     await this.finishCommand(record, command, 'applied', message, updates);
     record.state = nextState;
@@ -325,8 +349,34 @@ class PostureService extends EventEmitter {
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');
     if (message.deviation) assert(Math.abs(message.deviation.value_deg - values.deviation.value_deg) < 0.05, 'METRIC_MISMATCH', 'Deviation differs from the frozen reference');
     const record = this.devices.get(message.device_id);
-    if (!record || record.state.boot_id !== message.boot_id || ['rejected', 'pending'].includes(session.meta.status)) return;
-    if (session.final) return;
+    if ((record && record.state.boot_id !== message.boot_id) || ['rejected', 'pending'].includes(session.meta.status)) return;
+    const clustered = message.message_id !== undefined;
+    if (clustered) {
+      const digest = hash(message);
+      const known = await this.store.get(`sessions/${message.session_id}/data_messages/${message.message_id}`);
+      if (known) {
+        assert(known === digest, 'MESSAGE_CONFLICT', 'Telemetry message ID reused with different content');
+        await this.receipt(message); return;
+      }
+      if (session.final) assert(message.sample_seq <= session.final.last_sample_seq, 'SESSION_CLOSED', 'Cluster exceeds final cutoff');
+      const time = this.now();
+      const frame = { ...message, received_at_ms: time, measurement_valid: values.measurement_valid,
+        deviation: message.metric_valid ? values.deviation : null, payload_hash: digest };
+      const frameKey = `${message.boot_id}_${String(message.sample_seq).padStart(12, '0')}`;
+      await this.persist({
+        [`sessions/${message.session_id}/keyframes/${frameKey}`]: frame,
+        [`sessions/${message.session_id}/data_messages/${message.message_id}`]: digest
+      });
+      await this.receipt(message);
+      if (!session.final && record?.state.session_id === message.session_id && record.state.state === 'RUNNING' &&
+        (!record.telemetry || message.telemetry_seq > record.telemetry.telemetry_seq)) {
+        record.telemetry = frame;
+        this.emitLive('telemetry', message.device_id, frame);
+        await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
+      }
+      return;
+    }
+    if (!record || ['rejected', 'pending'].includes(session.meta.status) || session.final) return;
     if (record.telemetry?.session_id === message.session_id && message.telemetry_seq <= record.telemetry.telemetry_seq) return;
     // Late frames may belong to an old session, but must never replace the current live view.
     if (record.state.session_id !== message.session_id || record.state.state !== 'RUNNING') return;
@@ -341,6 +391,7 @@ class PostureService extends EventEmitter {
     }
     record.telemetry = frame;
     this.emitLive('telemetry', message.device_id, frame);
+    await this.recordAnalytics(() => this.analyticsRecorder.record(session,frame));
   }
   async receipt(message) {
     try {
@@ -393,6 +444,7 @@ class PostureService extends EventEmitter {
     }
     await this.persist(updates);
     await this.receipt(message);
+    if (advances) await this.recordAnalytics(() => this.analyticsRecorder.summary(session,message));
     this.emitLive('summary', message.device_id, saved);
     if (message.is_final) this.emitLive('session', message.device_id, session.meta);
   }
@@ -424,7 +476,10 @@ class PostureService extends EventEmitter {
       }
     }
     await this.persist(updates); await this.receipt(message);
-    if (newer) this.emitLive('event', message.device_id, message);
+    if (newer) {
+      this.emitLive('event', message.device_id, message);
+      await this.recordAnalytics(() => this.analyticsRecorder.event(session,message));
+    }
   }
   async tick() {
     for (const deviceId of this.devices.keys()) await this.serial(deviceId, async () => {
@@ -517,7 +572,11 @@ class PostureService extends EventEmitter {
     }
     return { timezone: 'Asia/Ho_Chi_Minh', grouping: 'session_start_day', days: result };
   }
-  async close() { await Promise.all(this.queues.values()); await this.transport.close(); await this.store.close(); this.removeAllListeners(); }
+  async recordAnalytics(action) {
+    try { await action(); }
+    catch { this.stats.analytics_write_failures = (this.stats.analytics_write_failures || 0) + 1; }
+  }
+  async close() { await Promise.all(this.queues.values()); await this.recordAnalytics(() => this.analyticsRecorder.close()); await this.transport.close(); await this.store.close(); this.removeAllListeners(); }
 }
 
 module.exports = { PostureService, canonical, hash, localDay };

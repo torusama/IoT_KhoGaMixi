@@ -709,7 +709,6 @@
 .spt .session-action:hover:not(:disabled) { background:#edf8f0; }
 .spt .session-action.stop-session { background:transparent; color:#fff; border:1px solid #9bc3ae; }
 .spt .session-action.stop-session:hover:not(:disabled) { background:#2e614e; }
-.connection-note { padding:12px 24px; margin:0 !important; background:#fff1e3; color:#875628 !important; }
 .live-workspace { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(300px,.85fr); background:#fff; border:1px solid #dce7e1; border-top:0; border-radius:0 0 16px 16px; overflow:hidden; }
 .posture-view { min-width:0; padding:24px 28px 20px; }
 .view-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; }
@@ -827,4 +826,60 @@
   .seated-setup { padding:16px; }
   .seated-setup-heading,.seated-setup-footer { align-items:flex-start; flex-direction:column; gap:9px; }
   .spt .seated-capture { width:100%; }
+}
+
+.spt .demo-controls-toggle { position:fixed; right:24px; bottom:22px; z-index:31; box-shadow:0 4px 18px #163c3433; }
+.demo-3d-controls { position:fixed; right:24px; top:82px; bottom:80px; width:340px; max-width:calc(100vw - 32px); overflow:auto; z-index:30; box-shadow:0 8px 40px #163c3433; }
+.demo-control-grid { display:grid; grid-template-columns:1fr; gap:12px; }
+.demo-3d-controls .actions { margin:16px 0; }
+.demo-slider { display:block; margin:15px 0; }
+.demo-slider span { display:flex; justify-content:space-between; gap:12px; font-size:13px; }
+.demo-slider input { width:100%; accent-color:#34735e; }
+.demo-3d-controls h3 { margin-top:22px; }
+@media(max-width:700px) { .demo-3d-controls { right:16px; } .spt .demo-controls-toggle { right:16px; } }
+
+#tracking-chart { margin-top:24px; scroll-margin-top:90px; }
+.spt.posture-modal-backdrop { position:fixed; inset:0; z-index:2200; max-width:none; margin:0; padding:20px; background:rgb(20 23 28 / 48%); backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; }
+.posture-modal { width:min(1320px,100%); height:calc(100dvh - 40px); max-height:1100px; min-height:0; background:#fff; color:#25303b; border-radius:20px; padding:20px; display:flex; flex-direction:column; gap:14px; overflow:auto; box-shadow:0 20px 80px #00000030; }
+.posture-modal-header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-shrink:0; }
+.posture-modal-header .actions { flex-wrap:wrap; }
+.spt .posture-modal-header .modal-icon-button { display:grid; place-items:center; width:40px; height:40px; min-height:40px; padding:9px; border:1px solid #e1e4e8; border-radius:50%; background:#fff; color:#4b5563; }
+.spt .posture-modal-header .modal-icon-button:hover { background:#f0f1f3; color:#111827; }
+.spt .posture-modal-header .modal-icon-button:focus-visible { outline-color:#9ca3af; }
+.modal-icon-button svg { display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.posture-modal .eyebrow,.posture-modal .posture-3d-hint { color:#6b7280; }
+.posture-modal-stage { position:relative; flex:1; min-height:260px; border:1px solid #e3e6ea; border-radius:14px; overflow:hidden; background:#f6f7f8; }
+.posture-modal-stage .posture-3d-error { background:#f6f7f8; }
+.posture-modal-stage .curve-empty { height:100%; display:grid; align-content:center; justify-content:center; text-align:center; }
+.posture-modal-stage .posture-3d-canvas { position:absolute; inset:0; }
+.posture-modal-bottom { display:grid; grid-template-columns:200px minmax(0,1fr); gap:14px; flex-shrink:0; }
+.posture-thumbnail { width:200px; height:200px; background:#fff; border:1px solid #dce8e1; border-radius:14px; padding:10px; display:flex; flex-direction:column; align-items:center; }
+.posture-thumbnail > span { font-size:11px; color:#58746a; }
+.posture-thumbnail svg { flex:1; height:0; min-height:0; width:100%; }
+.posture-thumbnail .body-silhouette { fill:#cfe3d9; stroke:#a6c9b6; stroke-width:1; }
+.sensor-mini-charts { display:grid; height:200px; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); gap:10px; }
+.sensor-mini-chart { min-width:0; min-height:0; overflow:hidden; padding:8px 12px; background:#fff; border:1px solid #dce8e1; border-radius:12px; display:flex; flex-direction:column; }
+.sensor-mini-chart > div { display:flex; justify-content:space-between; gap:10px; font-size:12px; }
+.sensor-mini-chart svg { display:block; height:0; width:100%; flex:1; min-height:0; }
+.spt .sensor-mini-chart small { font-size:10px; }
+.spt.demo-floating-tools { padding:0; margin:0; }
+.demo-floating-tools .demo-controls-toggle { z-index:2301; }
+.demo-floating-tools .demo-3d-controls { z-index:2300; }
+.demo-playback { display:grid; gap:12px; margin:18px 0; padding:14px; border:1px solid #dce8e1; border-radius:12px; background:#f2f8f5; }
+.demo-playback label { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; }
+.demo-history-tools {display:grid;gap:10px;margin:18px 0;padding:14px;border:1px solid #dce8e1;border-radius:12px;}
+.demo-history-tools h3 {margin:0;font-size:14px;}.spt .demo-history-generate {width:100%;font-size:12px;min-height:42px;padding:9px 10px;display:flex;justify-content:center;align-items:center;gap:8px;}
+.demo-history-generate svg {width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;}.demo-history-generate svg path {stroke-width:3;}.spt .demo-history-tools small {font-size:10px;}
+@media(max-width:700px) {
+  .spt.posture-modal-backdrop { padding:8px; }
+  .posture-modal { height:calc(100dvh - 16px); padding:12px; border-radius:14px; }
+  .posture-modal-header { align-items:flex-start; flex-wrap:wrap; }
+  .posture-modal-header h2 { font-size:18px; }
+  .posture-modal-header .actions { gap:6px; }
+  .posture-modal-header button { min-height:34px; padding:6px 10px; font-size:12px; }
+  .posture-modal-bottom { grid-template-columns:120px minmax(0,1fr); gap:8px; }
+  .posture-thumbnail { width:120px; height:120px; }
+  .sensor-mini-charts { height:400px; grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(4,minmax(0,1fr)); }
+  .sensor-mini-chart > div { flex-wrap:wrap; font-size:10px; }
+  .posture-modal-stage { min-height:300px; }
 }

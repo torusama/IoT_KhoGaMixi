@@ -23,7 +23,7 @@ Trong VS Code, dùng **F1 → Wokwi: Select Config File** và chọn `hardware/w
 3. Sau khi thấy `MQTT connected (v2)`, mở [Dashboard](http://127.0.0.1:1881/spt/dashboard). Giữ bốn MPU ở góc cố định, đánh dấu xác nhận rồi bấm **Lưu tư thế mục tiêu**. Đợi thanh tiến độ đủ 5 giây. Firmware tự bắt đầu lại bộ đếm nếu thiếu mẫu hoặc bất kỳ kênh nào dao động quá 2°. Khi ghi thành công, biểu đồ hiện đường tư thế đã lưu.
 4. Chọn **Bắt đầu kiểm tra** và đổi **Pitch (°)** ở P1 để xem độ lệch lưng trên so với mốc. Bấm **Kết thúc** rồi mở **Nhật ký** để kiểm tra phiên và phân bố độ lệch. Có thể đặt **Present** về `0` trong phiên để kiểm tra xử lý mẫu thiếu.
 
-Hai mô hình linh kiện nằm trong `hardware/wokwi`. TCA nhận mask chọn kênh ở `0x70`. Bốn MPU mô phỏng dùng địa chỉ ảo `0x68`–`0x6B` trên bus dùng chung và chỉ trả lời khi kênh tương ứng được bật. Dây `CH0`–`CH3` biểu diễn hành vi chọn nhánh trong Wokwi. Trên mạch thật, mỗi MPU dùng `0x68` sau một cặp `SDn/SCn` riêng như sơ đồ ở mục 2. Firmware Wokwi dùng khoảng cách giả định `70/75/80 mm`. Mốc đang dùng nằm trong bộ nhớ ESP32 mô phỏng và cần ghi lại sau khi khởi động lại mô phỏng. Backend lưu lịch sử mốc và phiên đã nhận.
+Hai mô hình linh kiện nằm trong `hardware/wokwi`. TCA nhận mask chọn kênh ở `0x70`. Bốn MPU mô phỏng dùng địa chỉ ảo `0x68`–`0x6B` trên bus dùng chung và chỉ trả lời khi kênh tương ứng được bật. Dây `CH0`–`CH3` biểu diễn hành vi chọn nhánh trong Wokwi. Trên mạch thật, mỗi MPU dùng `0x68` sau một cặp `SDn/SCn` riêng như sơ đồ ở mục 2. Firmware Wokwi dùng khoảng cách giả định `70/75/80 mm`. Mốc được lưu trong NVS của ESP32 mô phỏng. Backend lưu lịch sử mốc và phiên đã nhận.
 
 Wokwi nạp sẵn các tệp `.chip.wasm` đi kèm. Khi sửa mô hình, dùng `wat2wasm` của WABT để biên dịch lại tệp tương ứng, ví dụ `wat2wasm hardware/wokwi/tca9548a.chip.wat -o hardware/wokwi/tca9548a.chip.wasm`. [Cấu hình custom chip trong Wokwi](https://docs.wokwi.com/vscode/project-config#custom-chips).
 
@@ -84,7 +84,7 @@ Không đấu cả bốn MPU cùng 0x68 trực tiếp vào một nhánh SDA/SCL.
 2. Giữ toàn bộ đường I2C nối với ESP32 ở mức logic 3.3 V; không kéo SDA/SCL của ESP32 lên 5 V. Nguồn USB 5 V vào đầu USB của dev board khác với mức logic GPIO. [Đặc tính điện ESP32](https://documentation.espressif.com/esp32_datasheet_en.html).
 3. Nhiều breakout có sẵn pull-up/ổn áp nhưng thiết kế khác nhau. Kiểm tra upstream và từng nhánh downstream có pull-up phù hợp, về đúng nguồn logic; không cộng điện trở pull-up một cách máy móc khi module đã có. [Hướng dẫn chân breakout TCA của Adafruit](https://learn.adafruit.com/adafruit-tca9548a-1-to-8-i2c-multiplexer-breakout/pinouts).
 4. Giữ dây I2C ngắn, GND chắc; nếu chuyển sang dây dài trên đai cần kiểm chứng độ ổn định thực tế.
-5. Chưa có driver motor/chân rung được chốt trong firmware này. Không nối motor trực tiếp vào GPIO hoặc giả định có đầu ra rung chỉ vì dashboard có nút mô phỏng.
+5. Firmware rung mặc định dùng GPIO25 active HIGH cho module 3 chân có tầng driver. IN phải nhận logic 3.3 V, GND phải chung với ESP32 và VCC theo thông số module; không cấp dòng motor từ GPIO. Có thể đổi chân/polarity hoặc disable qua macro `SPT_VIBRATION_PIN`, `SPT_VIBRATION_ACTIVE_HIGH`, `SPT_VIBRATION_ENABLED` trong `device_config.local.h`.
 
 ## 3. Gắn cảm biến và đo khoảng cách
 
