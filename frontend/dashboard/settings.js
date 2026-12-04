@@ -12,7 +12,7 @@ const backendUrl = (process.env.SPT_BACKEND_URL || `http://127.0.0.1:${local.POR
 const trendsGateway = require('./trends-gateway').createTrendsGateway();
 // AI runs NVIDIA jobs with compact persistent memory, scoped retrieval and bounded retries.
 const insightsGateway = require('./trends-gateway').createInsightsGateway({ previewOnly: accountMode });
-const accountGateway = accountMode ? createAccountGateway(backendUrl) : null;
+const accountGateway = accountMode ? createAccountGateway(backendUrl, fetch, process.env.API_TOKEN || local.API_TOKEN) : null;
 
 const functionGlobalContext = { accountMode };
 const devReload = process.env.SPT_DEV_RELOAD === '1';

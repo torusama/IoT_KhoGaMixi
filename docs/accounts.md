@@ -20,7 +20,9 @@ Mỗi người dùng đăng nhập bằng Firebase Authentication Email/Password
 3. Triển khai Database Rules từ [cấu hình Firebase của dự án](../backend/integrations/firebase/firebase.json). Từ thư mục `backend` với Firebase CLI đã đăng nhập, chạy `npm exec -- firebase deploy --only database --project your-project-id --config integrations/firebase/firebase.json`.
 4. Cài lại dependency backend bằng `npm ci`, khởi động lại backend và Dashboard, rồi mở `/spt/dashboard`. Cấu hình triển khai Internet áp dụng [hướng dẫn HTTPS và MQTT TLS](setup.md). Reverse proxy giữ nguyên `Host`, phục vụ cả Dashboard và các đường dẫn `/spt/account/` qua HTTPS. Bật `ACCOUNT_COOKIE_SECURE=true` nếu triển khai HTTPS với `NODE_ENV` khác `production`.
 
-Firebase gửi thư xác minh và thư đặt lại mật khẩu. Người dùng mở liên kết trong thư rồi quay lại Dashboard để đăng nhập.
+Trang đăng ký nhận email trước. Backend dùng SMTP trong phần dưới để gửi liên kết xác nhận có hiệu lực 30 phút. Mở liên kết, bấm **Xác nhận email**, sau đó đặt mật khẩu từ 15 đến 128 ký tự và trở về trang đăng nhập. Nếu liên kết hết hạn, yêu cầu liên kết mới. Firebase tiếp tục gửi thư để đặt lại mật khẩu.
+
+Khi chạy Dashboard trên máy hiện tại, liên kết đăng ký mặc định dùng `http://127.0.0.1:1881` hoặc cổng `SPT_PORT` đã cấu hình. Khi triển khai Internet hoặc muốn người dùng mở liên kết từ máy khác, đặt `ACCOUNT_PUBLIC_ORIGIN` thành origin HTTPS của Dashboard.
 
 ## Ghép ESP32
 
@@ -36,7 +38,7 @@ Phiên đo cũ dưới `spt/sessions` vẫn nằm ở đường dẫn cũ. Accou
 
 ## Gửi cảnh báo
 
-Cấu hình tài khoản gửi thư ở `backend/.env` rồi khởi động lại backend.
+Cấu hình tài khoản gửi liên kết đăng ký và cảnh báo ở `backend/.env` rồi khởi động lại backend.
 
 ```dotenv
 SMTP_HOST=smtp.your-provider.example

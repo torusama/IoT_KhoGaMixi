@@ -94,6 +94,57 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
       await waitFor("document.querySelector('.account-auth input[type=email]') !== null");
       assert.equal(await evaluate("document.querySelector('.live-workspace, #tracking-chart, #posture-analysis') === null"), true);
+      await screenshot('auth-login-desktop.png');
+      await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
+      await evaluate("document.querySelector('.auth-switch button:nth-child(2)').click()");
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Tạo tài khoản'");
+      assert.equal(await evaluate("document.querySelector('.auth-form input[type=password]') === null"), true);
+      assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+      await screenshot('auth-registration-mobile.png');
+      let registrationRequest;
+      const captureRegistration = event => {
+        const message = JSON.parse(event.data);
+        if (message.method !== 'Fetch.requestPaused') return;
+        registrationRequest = JSON.parse(message.params.request.postData);
+        void send('Fetch.fulfillRequest', { requestId: message.params.requestId, responseCode: 200, responseHeaders: [
+          { name: 'Content-Type', value: 'application/json' }
+        ], body: Buffer.from('{"ok":true}').toString('base64') }).catch(() => {});
+      };
+      socket.addEventListener('message', captureRegistration);
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*/account/register', requestStage: 'Request' }] });
+      await evaluate(`(() => {
+        const field = document.querySelector('.auth-form input[type=email]');
+        field.value = ${email};
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.auth-submit').click();
+      })()`);
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Kiểm tra hộp thư'");
+      assert.deepEqual(registrationRequest, { email: process.env.SPT_TEST_ACCOUNT_EMAIL });
+      assert.equal(await evaluate("document.querySelector('.auth-followup button').disabled"), true);
+      await send('Fetch.disable');
+      socket.removeEventListener('message', captureRegistration);
+      await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+      if (process.env.SPT_TEST_REGISTRATION_TOKEN) {
+        await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard#registration=' + process.env.SPT_TEST_REGISTRATION_TOKEN });
+        await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Xác nhận email'");
+        assert.equal(await evaluate("location.hash === '' && document.querySelector('.auth-form input[type=password]') === null"), true);
+        await evaluate("document.querySelector('.auth-submit').click()");
+        await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đặt mật khẩu'");
+        assert.equal(await evaluate("document.querySelector('.auth-form input[readonly]').value"), process.env.SPT_TEST_REGISTRATION_EMAIL);
+        await screenshot('auth-password-desktop.png');
+        await evaluate(`(() => {
+          for (const field of document.querySelectorAll('.auth-form input[type=password]')) {
+            field.value = ${password};
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.querySelector('.auth-submit').click();
+        })()`);
+        await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đã kích hoạt tài khoản'");
+        await evaluate("document.querySelector('.auth-standalone').click()");
+      } else {
+        await evaluate("[...document.querySelectorAll('.auth-followup button')].find(button=>button.textContent==='Về đăng nhập').click()");
+      }
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đăng nhập'");
       await evaluate(`(() => {
         for (const [type, value] of [['email', ${email}], ['password', ${password}]]) {
           const field = document.querySelector('.account-auth input[type='+type+']');
@@ -114,7 +165,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor("document.querySelector('.account-auth') !== null");
       assert.equal(await evaluate("document.querySelector('.account-email, .account-alerts') === null"), true);
       assert.deepEqual(errors, []);
-      console.log('Firebase account UI: protected Dashboard, login, linked device, alert history, mobile layout and logout passed.');
+      console.log('Firebase account UI: registration, verification, password setup, login, linked device, mobile layout and logout passed.');
       return;
     }
     if(process.env.SPT_DASHBOARD_MODE==='demo-sampling') {

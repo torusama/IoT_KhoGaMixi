@@ -4,6 +4,7 @@ module.exports = {
   startAccountTimers() {
     this.accountTimer = setInterval(() => {
       if (this.accountAdapter) void this.accountDispatch({ kind: 'tick' });
+      if (this.accountAction === 'register-sent') this.authClock = Date.now();
     }, 1000);
     this.alertTimer = setInterval(() => {
       if (this.account && this.page === 'Settings') void this.loadAlerts();
@@ -46,6 +47,8 @@ module.exports = {
     this.alertPrefs = null;
     this.alertLog = [];
     this.accountPassword = '';
+    this.accountPasswordConfirm = '';
+    this.accountShowPassword = false;
     this.pairingDevice = '';
     this.pairingCode = '';
   },
@@ -90,26 +93,95 @@ module.exports = {
     const state = await adapter.handle(payload);
     if (version === this.accountVersion) this.accountState = state;
   },
+  readRegistrationLink() {
+    const prefix = '#registration=';
+    if (!window.location.hash.startsWith(prefix)) return false;
+    const token = window.location.hash.slice(prefix.length);
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    if (this.account || this.accountLoading) this.clearAccount();
+    this.accountLoading = false;
+    this.accountRegistrationToken = token;
+    this.changeAccountAction(/^[a-f0-9]{64}\.[A-Za-z0-9_-]{43}$/.test(token) ? 'verify' : 'expired');
+    return true;
+  },
+  accountScreen() {
+    return {
+      login: { title: 'Đăng nhập', description: 'Dùng email và mật khẩu để mở Dashboard của bạn.', submit: 'Đăng nhập' },
+      register: { title: 'Tạo tài khoản', description: 'Nhập email để nhận liên kết xác nhận trước khi đặt mật khẩu.', submit: 'Gửi liên kết xác nhận', step: 1 },
+      'register-sent': { title: 'Kiểm tra hộp thư', description: 'Nếu có thể tiếp tục với địa chỉ này, bạn sẽ nhận được hướng dẫn qua email. Hãy kiểm tra cả thư rác.', step: 2 },
+      verify: { title: 'Xác nhận email', description: 'Xác nhận rằng bạn muốn tiếp tục đăng ký bằng liên kết trong email.', submit: 'Xác nhận email', step: 2 },
+      setup: { title: 'Đặt mật khẩu', description: 'Email đã được xác minh. Đặt mật khẩu để kích hoạt tài khoản.', submit: 'Kích hoạt tài khoản', step: 3 },
+      expired: { title: 'Liên kết không còn hiệu lực', description: 'Yêu cầu một liên kết mới để tiếp tục đăng ký.' },
+      activated: { title: 'Đã kích hoạt tài khoản', description: 'Bạn có thể đăng nhập bằng email và mật khẩu vừa đặt.' },
+      reset: { title: 'Quên mật khẩu', description: 'Nhập email để yêu cầu liên kết đặt lại mật khẩu.', submit: 'Gửi liên kết đặt lại' },
+      'reset-sent': { title: 'Kiểm tra hộp thư', description: 'Nếu tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu qua email.' }
+    }[this.accountAction];
+  },
+  changeAccountAction(action, clearEmail = false) {
+    this.accountAction = action;
+    this.accountError = '';
+    this.accountNotice = '';
+    if (clearEmail) this.accountEmail = '';
+    this.accountPassword = '';
+    this.accountPasswordConfirm = '';
+    this.accountShowPassword = false;
+    if (action !== 'verify') this.accountRegistrationToken = '';
+    if (action !== 'setup') this.accountRegistrationTicket = '';
+    this.$nextTick(() => this.$refs.accountHeading?.focus());
+  },
   async submitAccount() {
     const action = this.accountAction;
+    if (action === 'register-sent' && this.accountResendSeconds > 0) return;
+    if (action === 'setup') {
+      if (Array.from(this.accountPassword).length < 15) {
+        this.accountError = 'Mật khẩu cần ít nhất 15 ký tự.';
+        return;
+      }
+      if (this.accountPassword !== this.accountPasswordConfirm) {
+        this.accountError = 'Hai mật khẩu chưa khớp.';
+        return;
+      }
+    }
     await this.runAccountAction(async () => {
-      await this.accountApi().request(`/account/${action}`, { method: 'POST', body: {
-        email: this.accountEmail, ...(action === 'reset' ? {} : { password: this.accountPassword })
-      } });
-      if (action === 'login') await this.loadAccount();
-      else {
-        this.accountAction = 'login';
-        this.accountNotice = action === 'reset' ? 'Nếu tài khoản tồn tại, Firebase sẽ gửi liên kết đặt lại mật khẩu.' :
-          'Hãy mở email xác minh của Firebase rồi quay lại đăng nhập.';
+      const post = (endpoint, body) => this.accountApi().request(`/account/${endpoint}`, { method: 'POST', body });
+      try {
+        if (action === 'login') {
+          await post('login', { email: this.accountEmail, password: this.accountPassword });
+          this.accountPassword = '';
+          this.accountShowPassword = false;
+          await this.loadAccount();
+        } else if (action === 'register' || action === 'register-sent') {
+          await post('register', { email: this.accountEmail });
+          this.authClock = Date.now();
+          this.accountResendAt = this.authClock + 60000;
+          this.changeAccountAction('register-sent');
+        } else if (action === 'verify') {
+          const result = await post('registration-confirm', { token: this.accountRegistrationToken });
+          this.accountRegistrationTicket = result.ticket;
+          this.accountEmail = result.email;
+          this.changeAccountAction('setup');
+        } else if (action === 'setup') {
+          await post('registration-complete', { ticket: this.accountRegistrationTicket, password: this.accountPassword });
+          this.changeAccountAction('activated');
+        } else if (action === 'reset') {
+          await post('reset', { email: this.accountEmail });
+          this.changeAccountAction('reset-sent');
+        }
+      } catch (error) {
+        if (['REGISTRATION_LINK_INVALID', 'REGISTRATION_FAILED'].includes(error.code)) {
+          this.changeAccountAction('expired');
+        } else if (error.code === 'REGISTRATION_EXISTS') {
+          this.changeAccountAction('login');
+          this.accountNotice = error.message;
+        } else throw error;
       }
     });
-    this.accountPassword = '';
   },
   async signOutAccount() {
     await this.runAccountAction(async () => {
       await this.accountApi().request('/account/logout', { method: 'POST', body: {} });
       this.clearAccount();
-      this.accountEmail = '';
+      this.changeAccountAction('login', true);
       this.accountNotice = 'Đã đăng xuất.';
     });
   },

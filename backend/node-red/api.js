@@ -62,7 +62,7 @@ async function accountRoute(runtime, req, res, clients) {
   const url = new URL(req.originalUrl || req.url, 'http://localhost');
   const path = url.pathname.replace(/\/$/, '');
   const method = req.method.toUpperCase();
-  const publicAction = /^\/api\/v1\/account\/(register|login|verification|reset|logout)$/.exec(path);
+  const publicAction = /^\/api\/v1\/account\/(register|registration-confirm|registration-complete|login|verification|reset|logout)$/.exec(path);
   if (method === 'POST' && publicAction) return runtime.accounts.publicRequest(publicAction[1], req.body, req, res);
   if (method === 'GET' && path === '/api/v1/health' && req.operator) {
     const health = { ready: true, storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };

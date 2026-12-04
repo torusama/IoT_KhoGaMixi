@@ -33,7 +33,16 @@ function loadConfig(env = process.env) {
     }
     const apiKey = env.FIREBASE_WEB_API_KEY || (emulator ? 'demo-spt' : '');
     if (!apiKey) throw new Error('ACCOUNT_ENABLED requires FIREBASE_WEB_API_KEY');
-    config.accounts = { apiKey, emulator, secureCookie: config.production || env.ACCOUNT_COOKIE_SECURE === 'true' };
+    const publicAddress = env.ACCOUNT_PUBLIC_ORIGIN || (!config.production &&
+      `http://127.0.0.1:${number(env, 'SPT_PORT', 1881, 1, 65535)}`);
+    const publicUrl = publicAddress ? new URL(publicAddress) : null;
+    if (publicUrl && (publicUrl.username || publicUrl.password || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash ||
+        (publicUrl.protocol !== 'https:' && (config.production || publicUrl.protocol !== 'http:' ||
+          !['127.0.0.1', 'localhost', '[::1]'].includes(publicUrl.hostname))))) {
+      throw new Error('ACCOUNT_PUBLIC_ORIGIN must be an HTTPS origin or a local development origin');
+    }
+    config.accounts = { apiKey, emulator, publicOrigin: publicUrl?.origin,
+      secureCookie: config.production || env.ACCOUNT_COOKIE_SECURE === 'true' };
     if (env.SMTP_HOST) {
       if (!env.SMTP_FROM || Boolean(env.SMTP_USER) !== Boolean(env.SMTP_PASSWORD)) throw new Error('SMTP requires SMTP_FROM and both credentials when authenticated');
       config.accounts.smtp = { host: env.SMTP_HOST, port: number(env, 'SMTP_PORT', 587, 1, 65535),

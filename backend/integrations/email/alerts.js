@@ -31,13 +31,30 @@ function alertPreferences(input) {
   return { enabled, threshold_deg, hold_seconds };
 }
 
-function createMailSender(config) {
-  if (!config) return null;
-  const transport = require('nodemailer').createTransport({
+function createSmtpTransport(config) {
+  return require('nodemailer').createTransport({
     host: config.host, port: config.port, secure: config.port === 465, requireTLS: config.port !== 465,
     auth: config.user ? { user: config.user, pass: config.password } : undefined,
     connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000, dnsTimeout: 10000
   });
+}
+
+function createRegistrationSender(config) {
+  if (!config) return null;
+  const transport = createSmtpTransport(config);
+  return async (email, link) => {
+    const result = await transport.sendMail({
+      from: config.from, to: { address: email, name: '' },
+      subject: 'Smart Posture Tracker · Xác nhận email đăng ký',
+      text: `Mở liên kết sau và bấm Xác nhận email để tiếp tục tạo tài khoản Smart Posture Tracker:\n\n${link}\n\nLiên kết có hiệu lực trong 30 phút. Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.`
+    });
+    if (!result.accepted.length) throw new Error('SMTP rejected the registration email');
+  };
+}
+
+function createMailSender(config) {
+  if (!config) return null;
+  const transport = createSmtpTransport(config);
   return async (email, alert) => {
     const result = await transport.sendMail({ from: config.from, to: { address: email, name: '' },
       messageId: `<${alert.alert_id}@smart-posture-tracker.local>`,
@@ -171,4 +188,4 @@ class EmailAlerts {
   }
 }
 
-module.exports = { DEFAULT_PREFERENCES, EmailAlerts, createMailSender };
+module.exports = { DEFAULT_PREFERENCES, EmailAlerts, createMailSender, createRegistrationSender };

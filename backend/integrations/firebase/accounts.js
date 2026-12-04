@@ -1,4 +1,5 @@
 'use strict';
+const { isIP } = require('node:net');
 const { AppError, assert } = require('../../logic/errors');
 
 const COOKIE = 'spt_session';
@@ -10,8 +11,9 @@ function sessionCookie(headers) {
 }
 
 class FirebaseAccounts {
-  constructor({ auth, config, fetchImpl = fetch, now = Date.now }) {
+  constructor({ auth, registration, config, fetchImpl = fetch, now = Date.now }) {
     this.auth = auth;
+    this.registration = registration;
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
@@ -37,8 +39,9 @@ class FirebaseAccounts {
     if (response.status >= 500 || response.status === 403 || result.error?.message === 'OPERATION_NOT_ALLOWED') {
       throw new AppError('AUTH_UNAVAILABLE', 'Chưa kết nối được Firebase Authentication.', 503);
     }
-    if (result.error?.message?.startsWith('WEAK_PASSWORD')) throw new AppError('WEAK_PASSWORD', 'Mật khẩu chưa đáp ứng yêu cầu của Firebase.', 400);
-    if (action === 'sendOobCode' && body.requestType === 'PASSWORD_RESET' && result.error?.message === 'EMAIL_NOT_FOUND') return {};
+    if (action === 'signInWithPassword') throw new AppError('AUTH_REJECTED', 'Email hoặc mật khẩu chưa đúng.', 401);
+    if (action === 'sendOobCode' && body.requestType === 'PASSWORD_RESET' &&
+        ['EMAIL_NOT_FOUND', 'USER_DISABLED'].includes(result.error?.message)) return {};
     throw new AppError('AUTH_REJECTED', 'Firebase từ chối yêu cầu. Kiểm tra email và mật khẩu.', 400);
   }
 
@@ -51,6 +54,13 @@ class FirebaseAccounts {
   }
 
   async publicRequest(action, body, req, res) {
+    if (action === 'register') {
+      const supplied = req.headers['x-spt-client-ip'];
+      const ip = req.operator && typeof supplied === 'string' && isIP(supplied) ? supplied : req.socket?.remoteAddress || 'unknown';
+      return this.registration.request(this.credentials(body, false).email, ip);
+    }
+    if (action === 'registration-confirm') return this.registration.confirm(body?.token);
+    if (action === 'registration-complete') return this.registration.complete(body?.ticket, body?.password);
     if (action === 'logout') {
       this.sessions.delete(sessionCookie(req.headers));
       this.setCookie(res, '', 0);
@@ -60,14 +70,13 @@ class FirebaseAccounts {
       await this.request('sendOobCode', { ...this.credentials(body, false), requestType: 'PASSWORD_RESET' });
       return { ok: true };
     }
-    const signingUp = action === 'register';
-    const { idToken } = await this.request(signingUp ? 'signUp' : 'signInWithPassword', this.credentials(body, true));
-    if (signingUp || action === 'verification') {
+    const { idToken } = await this.request('signInWithPassword', this.credentials(body, true));
+    if (action === 'verification') {
       await this.request('sendOobCode', { requestType: 'VERIFY_EMAIL', idToken });
       return { ok: true };
     }
     const claims = await this.auth.verifyIdToken(idToken);
-    assert(claims.email_verified && claims.email, 'EMAIL_NOT_VERIFIED', 'Hãy xác minh email trước khi đăng nhập.', 403);
+    assert(claims.email_verified && claims.email, 'AUTH_REJECTED', 'Email hoặc mật khẩu chưa đúng.', 401);
     const cookie = await this.auth.createSessionCookie(idToken, { expiresIn: SESSION_MS });
     this.setCookie(res, cookie, SESSION_MS / 1000);
     return { ok: true };

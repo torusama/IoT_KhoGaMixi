@@ -3,7 +3,7 @@ const { readJsonBody } = require('./trends-gateway');
 const { sessionCookie } = require('../../backend/integrations/firebase/accounts');
 const { AppError } = require('../../backend/logic/errors');
 
-function createAccountGateway(base, fetchImpl = fetch) {
+function createAccountGateway(base, fetchImpl = fetch, operatorToken) {
   return async (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.set('X-Content-Type-Options', 'nosniff');
@@ -27,6 +27,10 @@ function createAccountGateway(base, fetchImpl = fetch) {
           throw new AppError('JSON_REQUIRED', 'Dữ liệu phải có định dạng JSON.', 415);
         }
         headers['Content-Type'] = 'application/json';
+        if (path === '/api/v1/account/register' && operatorToken && req.socket?.remoteAddress) {
+          headers.Authorization = `Bearer ${operatorToken}`;
+          headers['X-SPT-Client-IP'] = req.socket.remoteAddress;
+        }
         body = JSON.stringify(await readJsonBody(req, 32768));
       }
       const response = await fetchImpl(`${base}${path}${url.search}`, { method: req.method, headers, body,

@@ -16,10 +16,14 @@ module.exports = function register(RED) {
         if (runtime.accounts) {
           const { getAuth } = require('firebase-admin/auth');
           const { FirebaseAccounts } = require('../../integrations/firebase/accounts');
+          const { AccountRegistration } = require('../../integrations/firebase/registration');
           const { AccountRuntime } = require('../../logic/account-runtime');
-          const { createMailSender } = require('../../integrations/email/alerts');
+          const { createMailSender, createRegistrationSender } = require('../../integrations/email/alerts');
+          const auth = getAuth(store.app);
+          const registration = new AccountRegistration({ store, auth, origin: runtime.accounts.publicOrigin,
+            send: createRegistrationSender(runtime.accounts.smtp), warn: () => node.warn('Account registration email could not be sent') });
           node.service = await new AccountRuntime({ store, transport, config: runtime,
-            accounts: new FirebaseAccounts({ auth: getAuth(store.app), config: runtime.accounts }),
+            accounts: new FirebaseAccounts({ auth, registration, config: runtime.accounts }),
             send: createMailSender(runtime.accounts.smtp), onError: () => node.warn('Account maintenance failed') }).init();
         } else node.service = await new PostureService({ store, transport, config: runtime }).init();
       } catch (error) { await store.close(); throw error; }

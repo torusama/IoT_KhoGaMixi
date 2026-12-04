@@ -1,25 +1,64 @@
 <template>
 <div v-if="accountMode" class="spt account-shell">
-  <p v-if="accountError" class="alert" role="alert">{{accountError}}</p>
-  <p v-if="accountNotice" class="notice" role="status">{{accountNotice}}</p>
-  <p v-if="accountLoading" role="status">Đang kiểm tra đăng nhập…</p>
-  <section v-else-if="!account" class="card account-auth">
-    <h1>{{{login:'Đăng nhập',register:'Tạo tài khoản',reset:'Đặt lại mật khẩu',verification:'Gửi lại email xác minh'}[accountAction]}}</h1>
-    <form class="account-form" @submit.prevent="submitAccount">
-      <label>Email<input v-model.trim="accountEmail" type="email" maxlength="254" autocomplete="username" required></label>
-      <label v-if="accountAction!=='reset'">Mật khẩu<input v-model="accountPassword" type="password" minlength="6" maxlength="128" :autocomplete="accountAction==='register'?'new-password':'current-password'" required></label>
-      <button type="submit" :disabled="accountBusy">{{accountBusy?'Đang xử lý…':({login:'Đăng nhập',register:'Tạo tài khoản',reset:'Gửi liên kết đặt lại',verification:'Gửi email xác minh'}[accountAction])}}</button>
-    </form>
-    <div class="actions account-auth-links">
-      <button v-if="accountAction!=='login'" type="button" class="secondary" @click="accountAction='login'">Về đăng nhập</button>
-      <template v-else>
-        <button type="button" class="secondary" @click="accountAction='register'">Tạo tài khoản</button>
-        <button type="button" class="secondary" @click="accountAction='reset'">Quên mật khẩu</button>
-        <button type="button" class="secondary" @click="accountAction='verification'">Gửi lại email xác minh</button>
-      </template>
+  <p v-if="accountLoading" class="account-loading" role="status">Đang kiểm tra đăng nhập…</p>
+  <section v-else-if="!account" class="account-auth" aria-labelledby="account-auth-title">
+    <aside class="auth-identity">
+      <div class="auth-brand"><span class="auth-brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Smart<br>Posture Tracker</span></div>
+      <div class="auth-sensor-map" aria-hidden="true">
+        <div class="auth-guide-grid"></div><div class="auth-sensor-trace"></div>
+        <span v-for="point in 4" :key="point" class="auth-sensor-point"><i></i><b>P{{point}}</b></span>
+      </div>
+      <a href="/spt/demo" class="auth-demo-link">Xem bản demo <span aria-hidden="true">↗</span></a>
+    </aside>
+    <div class="auth-content">
+      <nav v-if="['login','register'].includes(accountAction)" class="auth-switch" aria-label="Tài khoản">
+        <button type="button" :aria-current="accountAction==='login'?'page':undefined" :disabled="accountBusy" @click="changeAccountAction('login')">Đăng nhập</button>
+        <button type="button" :aria-current="accountAction==='register'?'page':undefined" :disabled="accountBusy" @click="changeAccountAction('register')">Đăng ký</button>
+      </nav>
+      <div class="auth-intro">
+        <ol v-if="authScreen.step" class="auth-steps" aria-label="Tiến trình đăng ký">
+          <li v-for="(label,index) in ['Nhập email','Xác minh','Đặt mật khẩu']" :key="label" :aria-current="authScreen.step===index+1?'step':undefined" :class="{'auth-step-done':authScreen.step>index+1}"><span>{{index+1}}</span>{{label}}</li>
+        </ol>
+        <h1 id="account-auth-title" ref="accountHeading" tabindex="-1">{{authScreen.title}}</h1>
+        <p>{{authScreen.description}}</p>
+      </div>
+      <p v-if="accountError" class="alert auth-feedback" role="alert">{{accountError}}</p>
+      <p v-if="accountNotice" class="notice auth-feedback" role="status">{{accountNotice}}</p>
+      <form v-if="authScreen.submit" class="auth-form" @submit.prevent="submitAccount">
+        <label v-if="['login','register','reset'].includes(accountAction)">Email
+          <input v-model.trim="accountEmail" type="email" maxlength="254" autocomplete="username" placeholder="ban@vidu.vn" required>
+        </label>
+        <label v-if="accountAction==='setup'">Email đã xác minh
+          <input :value="accountEmail" type="email" autocomplete="username" readonly>
+        </label>
+        <div v-if="['login','setup'].includes(accountAction)" class="auth-password-field">
+          <label for="account-password">Mật khẩu</label>
+          <button v-if="accountAction==='login'" class="auth-text-action auth-forgot" type="button" :disabled="accountBusy" @click="changeAccountAction('reset')">Quên mật khẩu?</button>
+          <div class="auth-password-control">
+            <input id="account-password" v-model="accountPassword" :type="accountShowPassword?'text':'password'" :autocomplete="accountAction==='setup'?'new-password':'current-password'" :aria-describedby="accountAction==='setup'?'account-password-hint':undefined" maxlength="128" required>
+            <button class="auth-text-action auth-password-toggle" type="button" :aria-label="accountShowPassword?'Ẩn mật khẩu':'Hiện mật khẩu'" :aria-pressed="accountShowPassword" @click="accountShowPassword=!accountShowPassword">{{accountShowPassword?'Ẩn':'Hiện'}}</button>
+          </div>
+          <small v-if="accountAction==='setup'" id="account-password-hint">Dùng ít nhất 15 ký tự. Bạn có thể dùng một cụm từ dễ nhớ.</small>
+        </div>
+        <label v-if="accountAction==='setup'">Nhập lại mật khẩu
+          <input v-model="accountPasswordConfirm" :type="accountShowPassword?'text':'password'" autocomplete="new-password" maxlength="128" required>
+        </label>
+        <button class="auth-submit" type="submit" :disabled="accountBusy" :aria-busy="accountBusy">{{accountBusy?'Đang xử lý…':authScreen.submit}}</button>
+      </form>
+      <button v-if="accountAction==='activated'" type="button" class="auth-submit auth-standalone" @click="changeAccountAction('login')">Đến trang đăng nhập</button>
+      <div v-if="accountAction==='register-sent'" class="auth-followup">
+        <button class="auth-text-action" type="button" :disabled="accountBusy || accountResendSeconds>0" @click="submitAccount">{{accountResendSeconds>0?'Gửi lại sau '+accountResendSeconds+' giây':'Gửi lại liên kết'}}</button>
+        <button class="auth-text-action" type="button" :disabled="accountBusy" @click="changeAccountAction('register', true)">Dùng email khác</button>
+      </div>
+      <div v-if="!['login','register','activated'].includes(accountAction)" class="auth-followup">
+        <button v-if="['expired','verify'].includes(accountAction)" type="button" class="auth-text-action" :disabled="accountBusy" @click="changeAccountAction('register')">Yêu cầu liên kết mới</button>
+        <button type="button" class="auth-text-action" :disabled="accountBusy" @click="changeAccountAction('login')">Về đăng nhập</button>
+      </div>
     </div>
   </section>
   <template v-else>
+    <p v-if="accountError" class="alert" role="alert">{{accountError}}</p>
+    <p v-if="accountNotice" class="notice" role="status">{{accountNotice}}</p>
     <div class="card account-bar">
       <div><b>Tài khoản</b><div class="account-email">{{account.email}}</div></div>
       <label v-if="account.devices.length">Thiết bị<select :value="accountDevice" @change="selectAccountDevice($event.target.value)"><option v-for="device in account.devices" :key="device" :value="device">{{device}}</option></select></label>
@@ -278,7 +317,9 @@ export default {
     return {
       account: null, accountDevice: '', accountAdapter: null, accountState: null, accountVersion: 0,
       accountLoading: true, accountBusy: false, accountError: '', accountNotice: '', accountAction: 'login',
-      accountEmail: '', accountPassword: '', pairingDevice: '', pairingCode: '', alertPrefs: null, alertLog: [],
+      accountEmail: '', accountPassword: '', accountPasswordConfirm: '', accountShowPassword: false,
+      accountRegistrationToken: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
+      pairingDevice: '', pairingCode: '', alertPrefs: null, alertLog: [],
       viewNotice: '',
       chartExpanded: false,
       viewMode: '2d',
@@ -333,7 +374,9 @@ export default {
   },
 
   watch: {
-    accountMode: { immediate: true, handler(active) { if (active) void this.loadAccount(); } },
+    accountMode: { immediate: true, handler(active) {
+      if (active && !this.readRegistrationLink()) void this.loadAccount();
+    } },
     sessionReferenceKey(key) {
       if (key) {
         this.guideExpanded = false;
@@ -368,6 +411,8 @@ export default {
 
   mounted() {
     if (this.page !== 'Demo') this.startAccountTimers();
+    this.accountHashListener = () => { if (this.accountMode && !this.accountBusy) this.readRegistrationLink(); };
+    window.addEventListener('hashchange', this.accountHashListener);
     this.$nextTick(()=>this.mountTrends());
     if (!globalThis.sptReloadClientLoaded) {
       globalThis.sptReloadClientLoaded = true;
@@ -385,6 +430,7 @@ export default {
   },
   unmounted() {
     this.stopAccountTimers();
+    window.removeEventListener('hashchange', this.accountHashListener);
     this.disposeTrends();
     clearInterval(this.demoTimer);
     this.releaseModal();
@@ -396,6 +442,8 @@ export default {
 
   computed: {
     accountMode() { return this.page !== 'Demo' && this.msg?.payload?.mode === 'account'; },
+    authScreen() { return this.accountScreen(); },
+    accountResendSeconds() { return Math.max(0, Math.ceil((this.accountResendAt - this.authClock) / 1000)); },
     s() {
       if (this.page !== 'Demo') return this.accountMode ? this.accountState : this.msg?.payload;
       const sensorStatus = this.demoOnline ? this.demoSensorStatus : ['offline','offline','offline','offline'];

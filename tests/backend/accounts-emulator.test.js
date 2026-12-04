@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { randomBytes, randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -71,20 +71,25 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
       ...(body === undefined ? {} : { Origin: origin, 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000)
   });
-  const verify = async email => {
-    const response = await fetch(`http://${authHost}/emulator/v1/projects/${projectId}/oobCodes`);
-    const code = (await response.json()).oobCodes.find(item => item.email === email && item.requestType === 'VERIFY_EMAIL');
-    assert.ok(code);
-    const verified = await fetch(`http://${authHost}/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-spt`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ oobCode: code.oobCode })
-    });
-    assert.equal(verified.status, 200);
+  const pendingLink = async email => {
+    const hash = value => createHash('sha256').update(value).digest('hex');
+    const key = hash(email);
+    const secret = randomBytes(32).toString('base64url');
+    await firebase.update({ [`account_registrations/${key}`]: {
+      email, link_hash: hash(secret), requested_at_ms: Date.now(), link_expires_ms: Date.now() + 60000
+    } });
+    return `${key}.${secret}`;
   };
   async function user(name) {
     const credentials = { email: `${name}-${suffix}@example.test`, password: 'Test-password-2026!' };
-    assert.equal((await request('/account/register', credentials)).status, 200);
-    assert.equal((await request('/account/login', credentials)).status, 403);
-    await verify(credentials.email);
+    assert.equal((await request('/account/login', credentials)).status, 401);
+    const token = await pendingLink(credentials.email);
+    assert.equal((await fetch(origin + '/spt/dashboard#registration=' + token)).status, 200);
+    const confirmation = await request('/account/registration-confirm', { token });
+    assert.equal(confirmation.status, 200);
+    const { ticket } = await confirmation.json();
+    assert.equal((await request('/account/registration-confirm', { token })).status, 400);
+    assert.equal((await request('/account/registration-complete', { ticket, password: credentials.password })).status, 200);
     const login = await request('/account/login', credentials);
     assert.equal(login.status, 200);
     const header = login.headers.get('set-cookie');
@@ -117,9 +122,11 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   const logout = await request('/account/logout', {}, alice.cookie);
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   if (process.env.SPT_TEST_ACCOUNT_BROWSER === '1') {
+    const enrollmentEmail = `enroll-${suffix}@example.test`;
     const browser = spawn(process.execPath, ['tests/frontend/dashboard-browser.js'], { cwd: repository, windowsHide: true, stdio: 'inherit', env: {
       ...process.env, SPT_DASHBOARD_ORIGIN: origin, SPT_DASHBOARD_MODE: 'account', SPT_TEST_ACCOUNT_EMAIL: alice.credentials.email,
-      SPT_TEST_ACCOUNT_PASSWORD: alice.credentials.password, SPT_TEST_ACCOUNT_DEVICE: deviceId
+      SPT_TEST_ACCOUNT_PASSWORD: alice.credentials.password, SPT_TEST_ACCOUNT_DEVICE: deviceId,
+      SPT_TEST_REGISTRATION_EMAIL: enrollmentEmail, SPT_TEST_REGISTRATION_TOKEN: await pendingLink(enrollmentEmail)
     } });
     assert.equal((await once(browser, 'exit'))[0], 0);
   }

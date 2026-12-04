@@ -4,10 +4,59 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { FileStore, createStore, scopedStore } = require('../../backend/integrations/firebase/store');
 const { AccountRuntime, issuePairingCode } = require('../../backend/logic/account-runtime');
+const { AccountRegistration } = require('../../backend/integrations/firebase/registration');
 const { EmailAlerts } = require('../../backend/integrations/email/alerts');
 const { accountRoute } = require('../../backend/node-red/api');
 const { createAccountGateway } = require('../../frontend/dashboard/account-gateway');
 const { config, state, ack, event, clusterData, snapshot } = require('./helpers');
+
+test('registration sends a generic response, consumes each email proof once, and creates only the verified account', async () => {
+  const store = await new FileStore().init();
+  let now = 1000000;
+  const messages = [], created = [];
+  const auth = {
+    async getUserByEmail(email) {
+      if (email === 'existing@example.test') return {};
+      throw Object.assign(new Error('missing'), { code: 'auth/user-not-found' });
+    },
+    async createUser(user) { created.push(user); }
+  };
+  const registration = new AccountRegistration({ store, auth, origin: 'http://127.0.0.1:1881',
+    send: async (email, url) => messages.push({ email, url }), now: () => now });
+  const flushMail = () => new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await registration.request('New@example.test', '192.0.2.10'),
+    await registration.request('existing@example.test', '192.0.2.10'));
+  await registration.request('new@example.test', '192.0.2.11');
+  await flushMail();
+  assert.equal(messages.length, 1);
+  const url = new URL(messages[0].url);
+  assert.equal(url.pathname, '/spt/dashboard');
+  assert.equal(url.search, '');
+  const token = url.hash.slice('#registration='.length);
+  const [key, secret] = token.split('.');
+  const pending = await store.get(`account_registrations/${key}`);
+  assert.equal(JSON.stringify(pending).includes(secret), false);
+  assert.equal(created.length, 0);
+
+  const confirmations = await Promise.allSettled([registration.confirm(token), registration.confirm(token)]);
+  const success = confirmations.filter(result => result.status === 'fulfilled');
+  assert.equal(success.length, 1);
+  assert.equal(success[0].value.email, 'new@example.test');
+  await assert.rejects(registration.complete(token, 'A long test password'), { code: 'REGISTRATION_LINK_INVALID' });
+  await assert.rejects(registration.complete(success[0].value.ticket, 'too short'), { code: 'INVALID_PASSWORD' });
+  const results = await Promise.allSettled([registration.complete(success[0].value.ticket, 'A long test password'),
+    registration.complete(success[0].value.ticket, 'Another test password')]);
+  assert.equal(results.filter(value => value.status === 'fulfilled').length, 1);
+  assert.deepEqual(created, [{ email: 'new@example.test', emailVerified: true, password: 'A long test password' }]);
+
+  now += 61000;
+  for (let i = 0; i < 12; i++) await registration.request(`test${i}@example.test`, '192.0.2.12');
+  await flushMail();
+  assert.equal(messages.length, 11);
+  now += 31 * 60000;
+  await assert.rejects(registration.confirm(new URL(messages[1].url).hash.slice('#registration='.length)),
+    { code: 'REGISTRATION_LINK_INVALID' });
+});
 
 test('pairing is single-use and scoped devices, sessions, commands and telemetry belong only to their owner', async () => {
   const store = await new FileStore().init();
