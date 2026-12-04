@@ -14,8 +14,9 @@ const hash = value => createHash('sha256').update(canonical(value)).digest('hex'
 const localDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
 
 class PostureService extends EventEmitter {
-  constructor({ store, transport, config, clock = Date.now }) {
+  constructor({ store, transport, config, clock = Date.now, alerts }) {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
+    this.alerts = alerts;
     this.devices = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
@@ -372,6 +373,7 @@ class PostureService extends EventEmitter {
         (!record.telemetry || message.telemetry_seq > record.telemetry.telemetry_seq)) {
         record.telemetry = frame;
         this.emitLive('telemetry', message.device_id, frame);
+        await this.recordAlert(frame, session);
         await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
       }
       return;
@@ -391,7 +393,12 @@ class PostureService extends EventEmitter {
     }
     record.telemetry = frame;
     this.emitLive('telemetry', message.device_id, frame);
+    await this.recordAlert(frame, session);
     await this.recordAnalytics(() => this.analyticsRecorder.record(session,frame));
+  }
+  async recordAlert(frame, session) {
+    try { await this.alerts?.observe(frame, session); }
+    catch { this.stats.alert_write_failures = (this.stats.alert_write_failures || 0) + 1; }
   }
   async receipt(message) {
     try {

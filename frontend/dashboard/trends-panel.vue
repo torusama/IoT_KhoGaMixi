@@ -119,7 +119,7 @@
 </template>
 <script>
 export default {
-  props:{compact:Boolean,preview:{type:Object,default:null}},
+  props:{compact:Boolean,preview:{type:Object,default:null},accountUid:String,accountDevice:String},
   emits:['generate-history'],
   data(){return {loading:false,error:'',report:null,aiViewKey:"",aiJobId:null,aiPrevious:null,chartTooltip:null,chartTooltipId:'trend-tooltip-'+Math.random().toString(36).slice(2),aiLoading:false,aiError:'',aiState:'idle',aiResult:null,aiInput:null,aiRetryAt:0,aiNow:Date.now(),aiRetryScheduled:false,aiAutoAttempts:0,lastHistoryGeneration:this.preview?.generation||0,filters:{preset:this.preview?'all':'7d',source:'real',grouping:'session',from:'',to:'',group:'',session_id:'',completed_only:'1'},page:1,descending:true,
     presets:[['today','Hôm nay'],['7d','7 ngày'],['30d','30 ngày'],['week','Tuần này'],['lastweek','Tuần trước'],['session','Một phiên'],['all','Tất cả'],['custom','Tùy chọn']],
@@ -163,8 +163,12 @@ export default {
   mounted(){try{this.aiMemoryScope=localStorage.getItem('spt.ai.memory.scope');if(!this.aiMemoryScope){this.aiMemoryScope=crypto.randomUUID();localStorage.setItem('spt.ai.memory.scope',this.aiMemoryScope);}}catch{this.aiMemoryScope=crypto.randomUUID();}this.restoreAnalysisFilters();this.aiClock=setInterval(()=>{this.aiNow=Date.now();},1000);this.chartViewportChanged=()=>{if(this.chartTooltip&&this.chartTooltipTarget===document.activeElement)this.showMarkTooltip(this.chartTooltipTarget);else this.hideChartTooltip();};this.chartOutside=event=>{if(this.chartTooltip&&!this.$el.contains(event.target))this.hideChartTooltip();};window.addEventListener('scroll',this.chartViewportChanged,true);window.addEventListener('resize',this.chartViewportChanged);document.addEventListener('pointerdown',this.chartOutside);this.load();},
   beforeUnmount(){this.hideChartTooltip();window.removeEventListener('scroll',this.chartViewportChanged,true);window.removeEventListener('resize',this.chartViewportChanged);document.removeEventListener('pointerdown',this.chartOutside);this.chartRevealObserver?.disconnect();clearInterval(this.aiClock);clearTimeout(this.aiPollTimer);clearTimeout(this.aiRetryTimer);clearTimeout(this.aiDebounceTimer);this.plotObserver?.disconnect();this.reportAbort?.abort();this.detailAbort?.abort();this.aiAbort?.abort();},
   methods:{
-    readSessionValue(key){try{return JSON.parse(sessionStorage.getItem(key)||'null');}catch{return null;}},
-    writeSessionValue(key,value){try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}},
+    readSessionValue(key){if(this.accountUid)return null;try{return JSON.parse(sessionStorage.getItem(key)||'null');}catch{return null;}},
+    writeSessionValue(key,value){if(this.accountUid)return;try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}},
+    historyFetch(route, options={}) {
+      return fetch(this.accountUid?'/spt/account/api/v1/reports/trends'+route:'/spt/analytics'+route,
+        this.accountUid?{...options,headers:{...options.headers,'X-SPT-Account':this.accountUid},cache:'no-store'}:options);
+    },
     aiScope(){return this.preview?'demo:'+this.aiMemoryScope:'history';},
     restoreAnalysisFilters(){if(this.compact)return;const saved=this.readSessionValue('spt.analysis.filters.v1')?.[this.aiScope()];if(saved&&typeof saved==='object'){for(const key of Object.keys(this.filters))if(typeof saved[key]==='string')this.filters[key]=saved[key];}},
     saveAnalysisFilters(){if(this.compact)return;const saved=this.readSessionValue('spt.analysis.filters.v1')||{};saved[this.aiScope()]={...this.filters};this.writeSessionValue('spt.analysis.filters.v1',saved);},
@@ -268,12 +272,12 @@ export default {
       this.aiAbort?.abort();this.aiLoading=false;this.aiResult=null;this.aiPrevious=null;this.aiJobId=null;this.aiViewKey='';this.aiError='';this.aiState='idle';this.aiInput=null;clearTimeout(this.aiPollTimer);
       clearTimeout(this.aiRetryTimer);clearTimeout(this.aiDebounceTimer);this.aiRetryAt=0;this.aiAutoAttempts=0;this.aiRetryScheduled=false;
       try{
-        const query=new URLSearchParams({...this.filters,...(refresh?{refresh:'1'}:{})});
-        const response=await fetch(this.preview?'/spt/analytics/preview':'/spt/analytics/report?'+query,{signal:abort.signal,cache:'no-store',...(this.preview?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...this.preview,filters:this.filters})}:{})});
+        const query=new URLSearchParams({...this.filters,...(refresh?{refresh:'1'}:{}),...(this.accountUid?{device_id:this.accountDevice}:{})});
+        const response=await this.historyFetch(this.preview?'/preview':(this.accountUid?'?':'/report?')+query,{signal:abort.signal,cache:'no-store',...(this.preview?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...this.preview,filters:this.filters})}:{})});
         const body=await response.json();if(!response.ok)throw new Error(response.status===401||response.status===403?'Không có quyền đọc lịch sử. Kiểm tra xác thực phía server.':body.error?.message||'Không tải được dữ liệu.');
         if(this.reportAbort===abort){this.report=body;if(!background)this.page=1;
           if(!this.compact&&body.current.totals.sessionCount>0){
-            this.saveAnalysisFilters();const aiFilters={...this.filters,...(refresh?{refresh:'1'}:{})};this.aiInput=this.preview?{preview:{sessions:this.preview.sessions,filters:aiFilters,memory_scope:this.aiMemoryScope}}:{filters:aiFilters};
+            this.saveAnalysisFilters();const aiFilters={...this.filters,...(refresh?{refresh:'1'}:{}),...(this.accountUid?{device_id:this.accountDevice}:{})};this.aiInput=this.preview?{preview:{sessions:this.preview.sessions,filters:aiFilters,memory_scope:this.aiMemoryScope}}:{filters:aiFilters};
             const key=await this.analysisViewKey(body);if(this.reportAbort!==abort)return;this.aiViewKey=key;
             if(!this.restoreAnalysis())this.aiDebounceTimer=setTimeout(()=>{void this.loadAi();},600);
           }
@@ -287,7 +291,7 @@ export default {
       this.aiAbort?.abort();const abort=this.aiAbort=new AbortController(),report=this.report;this.aiLoading=true;this.aiState='loading';this.aiError='';
       try{
         const payload=this.aiJobId?{jobId:this.aiJobId,filters:this.aiInput.filters,...(this.aiInput.preview?{preview:{memory_scope:this.aiMemoryScope}}:{})}:{...this.aiInput,async:true,retry};
-        const response=await fetch('/spt/analytics/insights',{method:'POST',headers:{'Content-Type':'application/json'},signal:abort.signal,body:JSON.stringify(payload)});
+        const response=await this.historyFetch('/insights',{method:'POST',headers:{'Content-Type':'application/json'},signal:abort.signal,body:JSON.stringify(payload)});
         const body=await response.json();if(!response.ok){if(this.aiAbort===abort&&this.report===report)this.aiRetryAt=Date.now()+(response.status===429?60000:5000);throw new Error(body.error?.message||'Chưa nhận được nhận xét AI. Bạn thử lại nhé.');}
         if(this.aiAbort===abort&&this.report===report){
           this.aiState=body.status;this.rememberAnalysis(body);
@@ -329,7 +333,7 @@ export default {
     async loadEvent(){
       this.detailAbort?.abort();this.detail=null;this.detailError='';if(!this.eventKey)return;
       const abort=this.detailAbort=new AbortController();this.detailLoading=true;
-      try{const response=await fetch('/spt/analytics/sessions/'+encodeURIComponent(this.eventKey.split('|')[0]),{signal:abort.signal});const body=await response.json();if(!response.ok)throw new Error(body.error?.message||'Không đọc được sự kiện.');if(this.detailAbort===abort)this.detail=body;}
+      try{const response=await this.historyFetch('/sessions/'+encodeURIComponent(this.eventKey.split('|')[0])+(this.accountUid?'?device_id='+encodeURIComponent(this.accountDevice):''),{signal:abort.signal});const body=await response.json();if(!response.ok)throw new Error(body.error?.message||'Không đọc được sự kiện.');if(this.detailAbort===abort)this.detail=body;}
       catch(error){if(error.name!=='AbortError')this.detailError=error.message;}
       finally{if(this.detailAbort===abort)this.detailLoading=false;}
     },

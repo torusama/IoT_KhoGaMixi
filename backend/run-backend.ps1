@@ -16,7 +16,7 @@ param(
     [ValidateRange(1, 65535)]
     [int]$BrokerPort = 1883,
     [ValidateSet('file', 'firebase')]
-    [string]$StoreDriver = 'file'
+    [string]$StoreDriver
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,8 +60,8 @@ $environment = @{
     MQTT_LISTEN_HOST = $BrokerHost
     MQTT_LISTEN_PORT = [string]$BrokerPort
     MQTT_URL = "mqtt://${BrokerHost}:$BrokerPort"
-    STORE_DRIVER = $StoreDriver
 }
+if ($StoreDriver) { $environment['STORE_DRIVER'] = $StoreDriver }
 $previousEnvironment = @{}
 $broker = $null
 

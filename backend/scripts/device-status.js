@@ -25,7 +25,14 @@ async function deviceStatus({ waitMs = 0, waitReadyMs = 0 } = {}) {
   const deadline = Date.now() + waitMs;
   let device;
   do {
-    device = (await get('/devices')).items.find(value => value.device_id === id);
+    if (health.account_mode) {
+      const scoped = (await get(`/health?device_id=${encodeURIComponent(id)}`)).device;
+      if (!scoped.linked) {
+        console.log(`Device ${id}: link this device to an account in the dashboard after setup.`);
+        return { online: false, simulated: false, needsPairing: true };
+      }
+      device = { connection: scoped.connection, state: { simulated: scoped.simulated } };
+    } else device = (await get('/devices')).items.find(value => value.device_id === id);
     if (device?.connection === 'online' && device.state?.simulated !== true) break;
     if (Date.now() >= deadline) break;
     await delay(1000);
@@ -46,7 +53,7 @@ async function deviceStatus({ waitMs = 0, waitReadyMs = 0 } = {}) {
 if (require.main === module) {
   deviceStatus({ waitMs: process.argv.includes('--wait') ? 45000 : 0,
     waitReadyMs: process.argv.includes('--wait-ready') ? 30000 : 0 })
-    .then(result => { if (process.argv.includes('--wait') && (!result.online || result.simulated)) process.exitCode = 2; })
+    .then(result => { if (process.argv.includes('--wait') && !result.needsPairing && (!result.online || result.simulated)) process.exitCode = 2; })
     .catch(error => { console.error(error.message); process.exitCode = 1; });
 }
 module.exports = { deviceStatus };

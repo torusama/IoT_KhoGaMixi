@@ -20,6 +20,7 @@ test('real dashboard rebuilds/restarts only when needed, recovers from build err
     }
   }
   copy(source,target);
+  copy(path.join(root,'frontend/assets/js'),path.join(fixture,'frontend/assets/js'));
   copy(path.join(root,'shared'),path.join(fixture,'shared'));
   // The dashboard now bundles the shared Demo recorder and loads AI/History
   // modules at startup. Copy source only, keeping the fixture free of local env/secrets.

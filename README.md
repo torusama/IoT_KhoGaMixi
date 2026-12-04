@@ -39,6 +39,7 @@ Không có kết nối WebSocket trực tiếp từ ESP32 đến trình duyệt 
 | Nạp firmware, xem Serial, biết vì sao chưa có dữ liệu | [Firmware và kiểm tra mạch](hardware/README.md#4-nạp-firmware-và-kiểm-tra-mạch) |
 | Cho ESP32 truy cập broker LAN; hoàn thiện firmware/backend/dashboard | [Tích hợp thiết bị thật và trạng thái đường nhận](docs/device-integration.md) |
 | Chạy backend/simulator; cấu hình Firebase hoặc Internet | [Setup](docs/setup.md) |
+| Đăng nhập, ghép ESP32 theo tài khoản và cảnh báo email | [Tài khoản Firebase](docs/accounts.md) |
 | Xem payload, topic, ACK/state/session/revision v2 | [MQTT contract](docs/mqtt-contract.md) và [JSON mẫu](backend/integrations/mqtt/examples/) |
 | Kết nối frontend với backend | [API REST/SSE](docs/api.md) và [dashboard README](frontend/dashboard/README.md) |
 | Hiểu đo góc và dựng ba cung | [Giải thích từng bước](docs/F02.1-giai-thich.md), [contract F02.1](docs/F02.1.md) |

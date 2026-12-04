@@ -5,7 +5,7 @@ export class PostureApi {
   }
   async request(path, { method = 'GET', body, signal } = {}) {
     const response = await this.fetch(`${this.baseUrl}/api/v1${path}`, {
-      method, signal, headers: { Authorization: `Bearer ${this.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      method, signal, headers: { ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     const value = await response.json();
@@ -33,7 +33,8 @@ export class PostureApi {
   vibrate(id, durationMs = 200, commandId) { return this.send(id, 'TEST_VIBRATION', { duration_ms: durationMs }, commandId); }
   /** Authenticated fetch streaming; native EventSource cannot attach this Bearer header. */
   async *stream({ signal } = {}) {
-    const response = await this.fetch(`${this.baseUrl}/api/v1/stream`, { signal, headers: { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream' } });
+    const response = await this.fetch(`${this.baseUrl}/api/v1/stream`, { signal,
+      headers: { ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}), Accept: 'text/event-stream' } });
     if (!response.ok) throw new Error(`Realtime HTTP ${response.status}`);
     const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
     try {

@@ -1,4 +1,55 @@
 <template>
+<div v-if="accountMode" class="spt account-shell">
+  <p v-if="accountError" class="alert" role="alert">{{accountError}}</p>
+  <p v-if="accountNotice" class="notice" role="status">{{accountNotice}}</p>
+  <p v-if="accountLoading" role="status">Đang kiểm tra đăng nhập…</p>
+  <section v-else-if="!account" class="card account-auth">
+    <h1>{{{login:'Đăng nhập',register:'Tạo tài khoản',reset:'Đặt lại mật khẩu',verification:'Gửi lại email xác minh'}[accountAction]}}</h1>
+    <form class="account-form" @submit.prevent="submitAccount">
+      <label>Email<input v-model.trim="accountEmail" type="email" maxlength="254" autocomplete="username" required></label>
+      <label v-if="accountAction!=='reset'">Mật khẩu<input v-model="accountPassword" type="password" minlength="6" maxlength="128" :autocomplete="accountAction==='register'?'new-password':'current-password'" required></label>
+      <button type="submit" :disabled="accountBusy">{{accountBusy?'Đang xử lý…':({login:'Đăng nhập',register:'Tạo tài khoản',reset:'Gửi liên kết đặt lại',verification:'Gửi email xác minh'}[accountAction])}}</button>
+    </form>
+    <div class="actions account-auth-links">
+      <button v-if="accountAction!=='login'" type="button" class="secondary" @click="accountAction='login'">Về đăng nhập</button>
+      <template v-else>
+        <button type="button" class="secondary" @click="accountAction='register'">Tạo tài khoản</button>
+        <button type="button" class="secondary" @click="accountAction='reset'">Quên mật khẩu</button>
+        <button type="button" class="secondary" @click="accountAction='verification'">Gửi lại email xác minh</button>
+      </template>
+    </div>
+  </section>
+  <template v-else>
+    <div class="card account-bar">
+      <div><b>Tài khoản</b><div class="account-email">{{account.email}}</div></div>
+      <label v-if="account.devices.length">Thiết bị<select :value="accountDevice" @change="selectAccountDevice($event.target.value)"><option v-for="device in account.devices" :key="device" :value="device">{{device}}</option></select></label>
+      <button type="button" class="secondary" :disabled="accountBusy" @click="signOutAccount">Đăng xuất</button>
+    </div>
+    <section v-if="!accountDevice || page==='Settings'" class="card account-panel">
+      <h2>Ghép nối thiết bị</h2>
+      <p>Dùng mã ghép nối một lần do người quản lý thiết bị cung cấp.</p>
+      <form class="account-form" @submit.prevent="pairAccountDevice">
+        <label>Mã thiết bị<input v-model.trim="pairingDevice" type="text" maxlength="64" required></label>
+        <label>Mã ghép nối<input v-model.trim="pairingCode" type="text" maxlength="22" autocomplete="off" required></label>
+        <button type="submit" :disabled="accountBusy">Ghép nối</button>
+      </form>
+    </section>
+    <section v-if="page==='Settings' && alertPrefs" class="card account-panel">
+      <h2>Cảnh báo qua email</h2>
+      <p>Gửi đến {{account.email}} khi góc lưng trên lệch liên tục so với tư thế đã lưu trong một phiên đo thật.</p>
+      <p v-if="!account.mail_configured" class="muted">Máy chủ chưa cấu hình gửi email.</p>
+      <form class="account-form" @submit.prevent="saveAlertPreferences">
+        <label><input v-model="alertPrefs.enabled" type="checkbox" :disabled="!account.mail_configured && !alertPrefs.enabled"> Bật cảnh báo</label>
+        <label>Ngưỡng lệch (°)<input v-model.number="alertPrefs.threshold_deg" type="number" min="1" max="90" step="1" required></label>
+        <label>Thời gian liên tục (giây)<input v-model.number="alertPrefs.hold_seconds" type="number" min="30" max="3600" step="1" required></label>
+        <button type="submit" :disabled="accountBusy">Lưu cảnh báo</button>
+      </form>
+      <h3>Cảnh báo gần đây</h3>
+      <ul v-if="alertLog.length" class="account-alerts"><li v-for="alert in alertLog" :key="alert.alert_id"><span>{{date(alert.created_at_ms)}} · {{alert.device_id}}</span><b>{{alertStatus(alert.status)}}</b></li></ul>
+      <p v-else class="muted">Chưa có cảnh báo.</p>
+    </section>
+  </template>
+</div>
 <div class="spt" v-if="s">
   <div class="page-topline"><span class="brand-caption">SMART POSTURE TRACKER</span><span class="banner" :class="{prod:page!=='Demo' && !s.simulated && s.mode!=='demo'}">{{page==='Demo'?'Demo · dữ liệu giả lập':s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
   <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'TỔNG QUAN':'SMART POSTURE TRACKER'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Demo'?'Chỉnh thông số MPU để thử mô hình, không cần mạch.':page==='Dashboard'?'Tư thế và số đo hiện tại.':page==='Tracking'?'Biểu đồ và trạng thái cảm biến theo thời gian thực.':page==='History'?'Các phiên đã lưu.':page==='Progress'?'Theo dõi thay đổi theo thời gian.':'Cấu hình thiết bị.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:page!=='Demo' && s.connection!=='online'}"><i></i>{{page==='Demo'?'Giả lập trên trình duyệt':s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
@@ -218,12 +269,15 @@
   <div class="card"><span class="eyebrow">THIẾT LẬP KHOẢNG CÁCH · DEMO</span><h2>Vị trí cảm biến</h2><p>Đơn vị mm. Cấu hình dưới đây chỉ ảnh hưởng mô phỏng.</p><div class="form-grid"><label v-for="(name,i) in ['d12 · P1–P2','d23 · P2–P3','d34 · P3–P4']" :key="name">{{name}}<input type="number" min="1" v-model.number="form.distances[i]" :disabled="s.mode!=='demo'"></label></div></div>
   <div class="card"><span class="eyebrow">NHẮC NHỞ</span><h2>Chế độ rung</h2><p>Trạng thái: <b>{{s.reminder?'Đang bật':'Đang tắt'}}</b></p><div class="actions"><button @click="command('SET_REMINDER',{enabled:!s.reminder})" :disabled="!!s.pending">{{s.reminder?'Tắt':'Bật'}} nhắc rung</button><button class="secondary" @click="command('TEST_VIBRATION')" :disabled="!!s.pending">Kiểm tra rung</button></div><p>Các giá trị bên dưới là cấu hình demo, chưa gửi firmware.</p><label class="field">Chỉ số theo dõi<select v-model="form.metric" :disabled="s.mode!=='demo'"><option value="p1">Độ lệch Pitch P1 so với mốc</option><option value="q12">Thay đổi góc tương đối P1–P2</option><option value="q23">Thay đổi góc tương đối P2–P3</option><option value="q34">Thay đổi góc tương đối P3–P4</option></select></label><div class="form-grid"><label>Ngưỡng kích hoạt (°)<input type="number" min="1" v-model.number="form.trigger" :disabled="s.mode!=='demo'"></label><label>Ngưỡng kết thúc (°)<input type="number" min="0" v-model.number="form.release" :disabled="s.mode!=='demo'"></label><label>Thời gian duy trì (giây)<input type="number" min="0" v-model.number="form.hold" :disabled="s.mode!=='demo'"></label><label>Cooldown (giây)<input type="number" min="0" v-model.number="form.cooldown" :disabled="s.mode!=='demo'"></label></div><div class="info-row"><span>Chế độ viết bài · tạm dừng nhắc (demo)</span><button class="secondary small-button" @click="dispatch({kind:'writingMode',value:!s.writingMode})" :disabled="s.mode!=='demo'">{{s.writingMode?'Đang bật':'Đang tắt'}}</button></div><p class="muted">Chế độ viết chỉ là trạng thái minh họa, chưa điều khiển thiết bị.</p></div>
   <div class="card"><span class="eyebrow">THÔNG BÁO · DEMO</span><h2>Thông báo email</h2><p>Chỉ lưu lựa chọn mô phỏng, không gửi email.</p><label><input type="checkbox" v-model="form.emailEnabled" :disabled="s.mode!=='demo'"> Bật thông báo email</label><div class="form-grid"><label>Địa chỉ nhận<input type="email" placeholder="ban@example.com" v-model="form.email" :disabled="s.mode!=='demo'"></label><label>Lệch kéo dài (giây)<input type="number" min="1" v-model.number="form.emailHold" :disabled="s.mode!=='demo'"></label></div><p>Trạng thái gửi: chưa kết nối dịch vụ email.</p></div><div class="card"><h2>Lưu cấu hình demo</h2><p>Các thay đổi lưu trong bộ nhớ và mất khi khởi động lại. Cấu hình thiết bị thật đang chờ backend.</p><button @click="dispatch({kind:'demoSettings',value:form})" :disabled="s.mode!=='demo'">Lưu cấu hình demo</button></div></div></template>
-</div><div v-else class="spt empty">Đang tải dữ liệu…</div>
+</div><div v-else-if="!accountMode" class="spt empty">Đang tải dữ liệu…</div>
 </template>
 <script>
 export default {
   data() {
     return {
+      account: null, accountDevice: '', accountAdapter: null, accountState: null, accountVersion: 0,
+      accountLoading: true, accountBusy: false, accountError: '', accountNotice: '', accountAction: 'login',
+      accountEmail: '', accountPassword: '', pairingDevice: '', pairingCode: '', alertPrefs: null, alertLog: [],
       viewNotice: '',
       chartExpanded: false,
       viewMode: '2d',
@@ -278,6 +332,7 @@ export default {
   },
 
   watch: {
+    accountMode: { immediate: true, handler(active) { if (active) void this.loadAccount(); } },
     sessionReferenceKey(key) {
       if (key) {
         this.guideExpanded = false;
@@ -311,6 +366,7 @@ export default {
   },
 
   mounted() {
+    if (this.page !== 'Demo') this.startAccountTimers();
     this.$nextTick(()=>this.mountTrends());
     if (!globalThis.sptReloadClientLoaded) {
       globalThis.sptReloadClientLoaded = true;
@@ -322,11 +378,12 @@ export default {
       if (event.key === 'Escape') { if (this.demoControlsOpen) this.demoControlsOpen = false; else if (this.viewMode === '3d') this.setViewMode('2d'); else this.chartExpanded = false; }
     };
     window.addEventListener('keydown', this.chartKeyListener);
-    this.displayStorageListener = () => { if (this.s?.deviceId) this.loadViewConfig(this.s); };
+    this.displayStorageListener = () => { if (!this.accountMode && this.s?.deviceId) this.loadViewConfig(this.s); };
     window.addEventListener('spt-display-change', this.displayStorageListener);
     window.addEventListener('storage', this.displayStorageListener);
   },
   unmounted() {
+    this.stopAccountTimers();
     this.disposeTrends();
     clearInterval(this.demoTimer);
     this.releaseModal();
@@ -337,8 +394,9 @@ export default {
   },
 
   computed: {
+    accountMode() { return this.page !== 'Demo' && this.msg?.payload?.mode === 'account'; },
     s() {
-      if (this.page !== 'Demo') return this.msg?.payload;
+      if (this.page !== 'Demo') return this.accountMode ? this.accountState : this.msg?.payload;
       const sensorStatus = this.demoOnline ? this.demoSensorStatus : ['offline','offline','offline','offline'];
       return { mode:'demo', deviceId:'browser-dashboard-demo', connection:this.demoOnline?'online':'offline',
         valid:this.demoOnline && sensorStatus.every(value => value === 'ok'), sensorStatus,
@@ -458,16 +516,22 @@ export default {
   },
 
   methods: {
+    /* ACCOUNT_METHODS */,
     mountTrends() {
       // Dashboard contains the full saved-session analysis; Demo stays isolated.
       const host=this.$refs.trendsHost||this.$refs.demoTrendsHost;
       if(!host||host._trendsApp)return;
       const component=/* F04_COMPONENT */;
-      const root={render:()=>globalThis.Vue.h(component,this.page==='Demo'?{preview:{sessions:this.demoHistory,generating:this.demoHistoryGenerating,generation:this.demoHistoryGeneration},onGenerateHistory:()=>this.generateDemoHistory()}:{compact:this.page==='Progress'})};
+      const root={render:()=>globalThis.Vue.h(component,this.page==='Demo'?{preview:{sessions:this.demoHistory,generating:this.demoHistoryGenerating,generation:this.demoHistoryGeneration},onGenerateHistory:()=>this.generateDemoHistory()}:{compact:this.page==='Progress',accountUid:this.account?.uid,accountDevice:this.accountDevice})};
       host._trendsApp=globalThis.Vue.createApp(root);this.trendsApp=host._trendsApp;host._trendsApp.mount(host);
       if(this.page==='Dashboard'&&location.hash==='#posture-analysis')this.$nextTick(()=>document.getElementById('posture-analysis')?.scrollIntoView());
     },
-    disposeTrends() {this.trendsApp?.unmount();this.trendsApp=null;},
+    disposeTrends() {
+      this.trendsApp?.unmount();
+      const host = this.$refs.trendsHost || this.$refs.demoTrendsHost;
+      if (host) delete host._trendsApp;
+      this.trendsApp = null;
+    },
     releaseModal() {
       if (this.savedBodyOverflow !== undefined) { document.body.style.overflow = this.savedBodyOverflow; this.savedBodyOverflow = undefined; this.modalReturnFocus?.focus(); }
     },
@@ -581,6 +645,10 @@ export default {
       this.viewDeviceId = state.deviceId;
       this.displayDistances = null;
       this.localReference = null;
+      if (this.accountMode) {
+        this.distanceForm = [...(this.viewMath().validDistances(state.distances) ? state.distances : ['', '', ''])];
+        return;
+      }
       try {
         const saved = JSON.parse(localStorage.getItem('spt.display.v1.' + state.deviceId) || '{}');
         if (this.viewMath().validDistances(saved.distances)) this.displayDistances = saved.distances;
@@ -589,7 +657,7 @@ export default {
       this.distanceForm = [...(this.displayDistances || (this.viewMath().validDistances(state.distances) ? state.distances : ['', '', '']))];
     },
     persistViewConfig() {
-      if (this.page === 'Demo') return;
+      if (this.page === 'Demo' || this.accountMode) return;
       try {
         localStorage.setItem('spt.display.v1.' + this.s.deviceId, JSON.stringify({ distances: this.displayDistances, reference: this.localReference }));
         window.dispatchEvent(new Event('spt-display-change'));
@@ -599,7 +667,7 @@ export default {
     saveDisplayDistances() {
       if (!this.viewMath().validDistances(this.distanceForm)) { this.viewNotice = 'Nhập đủ ba khoảng cách từ 0 đến 1000 mm (lớn hơn 0).'; return; }
       this.displayDistances = [...this.distanceForm];
-      this.viewNotice = 'Đã lưu khoảng cách cho sơ đồ trên trình duyệt này.';
+      this.viewNotice = this.accountMode ? 'Đã áp dụng khoảng cách cho sơ đồ trên trang này.' : 'Đã lưu khoảng cách cho sơ đồ trên trình duyệt này.';
       this.persistViewConfig();
     },
     captureViewReference() {
@@ -608,7 +676,7 @@ export default {
       this.guideExpanded = false;
       this.showSavedCurve = true;
       if (this.page === 'Demo') this.comparisonMode = 'personal';
-      this.viewNotice = 'Đã lưu tư thế ngồi trên trình duyệt này.';
+      this.viewNotice = this.accountMode ? 'Đã lưu tư thế ngồi để so sánh trên trang này.' : 'Đã lưu tư thế ngồi trên trình duyệt này.';
       this.persistViewConfig();
     },
     clearViewReference() {
@@ -673,7 +741,8 @@ export default {
         }
         return;
       }
-      this.send({ payload: payload });
+      if (this.accountMode) void this.accountDispatch(payload);
+      else this.send({ payload: payload });
     },
     command(commandType, payload = {}) {
       this.dispatch({ kind: 'command', command: commandType, payload: payload });

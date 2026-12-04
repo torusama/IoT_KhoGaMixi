@@ -63,7 +63,7 @@ FIREBASE_DATABASE_URL=https://demo-spt-default-rtdb.firebaseio.com
 FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000
 ```
 
-Restart backend; broker/simulator giữ như trước. Host emulator không có tiền tố http. Cấu hình/rules ở `backend/integrations/firebase/`. Emulator mặc định không giữ dữ liệu sau khi tắt; cần export/import riêng nếu muốn giữ fixture qua các lần chạy.
+Khởi động lại backend. Host emulator không có tiền tố HTTP. Để thử đăng nhập và ghép ESP32, xem thêm [chế độ tài khoản](accounts.md). Cấu hình và rules nằm ở `backend/integrations/firebase/`. Dùng export/import nếu cần giữ dữ liệu Emulator qua các lần chạy.
 
 ## 3. Firebase RTDB thật
 
@@ -113,7 +113,7 @@ npm test
 npm run test:firebase
 ```
 
-`npm test` chạy logic và Node-RED/MQTT/REST/SSE thật, dùng port/temp directory riêng; test Firebase được skip nếu không chọn emulator. `test:firebase` tự khởi động RTDB Emulator với project demo, chạy test Firebase rồi tắt. Lần đầu cần Internet để tải binary emulator. Đã kiểm tra persistence, null round-trip và session/event với Firebase Admin SDK trên emulator; chưa dùng tài khoản cloud hoặc ESP32 thật.
+`npm test` chạy logic và Node-RED/MQTT/REST/SSE với cổng và thư mục tạm riêng. `npm run test:firebase` khởi động Auth và RTDB Emulator cho project demo, kiểm tra lưu trữ, xác minh email, đăng nhập và cách ly giữa hai tài khoản, rồi tắt emulator. Lần đầu cần Internet để tải Database Emulator.
 
 ## 7. Firmware
 

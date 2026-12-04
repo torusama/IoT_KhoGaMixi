@@ -87,6 +87,36 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+    if (process.env.SPT_DASHBOARD_MODE === 'account') {
+      const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);
+      const password = JSON.stringify(process.env.SPT_TEST_ACCOUNT_PASSWORD);
+      const device = JSON.stringify(process.env.SPT_TEST_ACCOUNT_DEVICE);
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
+      await waitFor("document.querySelector('.account-auth input[type=email]') !== null");
+      assert.equal(await evaluate("document.querySelector('.live-workspace, #tracking-chart, #posture-analysis') === null"), true);
+      await evaluate(`(() => {
+        for (const [type, value] of [['email', ${email}], ['password', ${password}]]) {
+          const field = document.querySelector('.account-auth input[type='+type+']');
+          field.value = value;
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        document.querySelector('.account-auth button[type=submit]').click();
+      })()`);
+      await waitFor(`document.querySelector('.account-email')?.textContent === ${email}`);
+      await waitFor("document.querySelector('.live-workspace') !== null");
+      assert.equal(await evaluate(`document.querySelector('.account-bar select')?.value === ${device}`), true);
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
+      await waitFor("document.querySelector('.account-alerts li') !== null");
+      assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
+      await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
+      assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+      await evaluate("document.querySelector('.account-bar button').click()");
+      await waitFor("document.querySelector('.account-auth') !== null");
+      assert.equal(await evaluate("document.querySelector('.account-email, .account-alerts') === null"), true);
+      assert.deepEqual(errors, []);
+      console.log('Firebase account UI: protected Dashboard, login, linked device, alert history, mobile layout and logout passed.');
+      return;
+    }
     if(process.env.SPT_DASHBOARD_MODE==='demo-sampling') {
       socket.addEventListener('message',event=>{
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;

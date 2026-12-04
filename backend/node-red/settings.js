@@ -34,7 +34,8 @@ module.exports = {
     if (req.method === 'OPTIONS') return res.status(204).end();
     const supplied = Buffer.from(req.headers.authorization || '');
     const expected = Buffer.from(`Bearer ${config.apiToken}`);
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } });
+    req.operator = supplied.length === expected.length && timingSafeEqual(supplied, expected);
+    if (!config.accounts && !req.operator) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } });
     if (req.method === 'POST' && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return res.status(415).json({ error: { code: 'JSON_REQUIRED', message: 'Use application/json' } });
     next();
   }

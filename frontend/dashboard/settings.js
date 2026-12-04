@@ -3,21 +3,25 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { parseEnv } = require('node:util');
 const { createBackendDashboard } = require('./backend-adapter');
+const { createAccountGateway } = require('./account-gateway');
+const envPath = path.resolve(__dirname, '../../backend/.env');
+const local = fs.existsSync(envPath) ? parseEnv(fs.readFileSync(envPath, 'utf8')) : {};
+const accountMode = (process.env.ACCOUNT_ENABLED ?? local.ACCOUNT_ENABLED) === 'true';
+const backendUrl = (process.env.SPT_BACKEND_URL || `http://127.0.0.1:${local.PORT || 1880}`).replace(/\/$/, '');
 // Keep the authenticated History compatibility gateway beside the dashboard.
 const trendsGateway = require('./trends-gateway').createTrendsGateway();
 // AI runs NVIDIA jobs with compact persistent memory, scoped retrieval and bounded retries.
-const insightsGateway = require('./trends-gateway').createInsightsGateway();
+const insightsGateway = require('./trends-gateway').createInsightsGateway({ previewOnly: accountMode });
+const accountGateway = accountMode ? createAccountGateway(backendUrl) : null;
 
-const functionGlobalContext = {};
+const functionGlobalContext = { accountMode };
 const devReload = process.env.SPT_DEV_RELOAD === '1';
 const devVersionFile = path.join(__dirname, '.runtime', `dev-reload-${process.env.SPT_PORT || 1881}.json`);
-if ((process.env.SPT_MODE || '').toLowerCase() === 'connected') {
-  const envPath = path.resolve(__dirname, '../../backend/.env');
-  const local = fs.existsSync(envPath) ? parseEnv(fs.readFileSync(envPath, 'utf8')) : {};
+if (!accountMode && (process.env.SPT_MODE || '').toLowerCase() === 'connected') {
   const token = process.env.SPT_API_TOKEN || process.env.API_TOKEN || local.API_TOKEN;
   if (!token) throw new Error('Run npm run configure in backend or set SPT_API_TOKEN.');
   functionGlobalContext.connectedDashboard = createBackendDashboard({
-    baseUrl: process.env.SPT_BACKEND_URL || `http://127.0.0.1:${local.PORT || 1880}`,
+    baseUrl: backendUrl,
     deviceId: process.env.SPT_DEVICE_ID || local.DEVICE_ID || 'esp32_01',
     token
   });
@@ -34,12 +38,16 @@ const manifest = {
 };
 
 function dashboardMiddleware(req, res, next) {
+  if (accountGateway && req.originalUrl.startsWith('/spt/account/api/v1/')) return accountGateway(req, res);
   if (req.method === 'POST' && req.originalUrl.split('?')[0] === '/spt/analytics/insights') return insightsGateway(req,res);
   // Demo analyzes completed local sessions independently of device History.
   if (req.method === 'POST' && req.originalUrl.split('?')[0] === '/spt/analytics/preview') return require('./trends-gateway').preview(req,res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   if (devReload) res.set('Cache-Control', 'no-store');
-  if (/^\/spt\/analytics\/(?:report|sessions\/[A-Za-z0-9_-]+)$/.test(req.path)) return trendsGateway(req,res);
+  if (/^\/spt\/analytics\/(?:report|sessions\/[A-Za-z0-9_-]+)$/.test(req.path)) {
+    if (accountMode) return res.status(403).json({ error: { code: 'ACCOUNT_REQUIRED', message: 'Đăng nhập để xem lịch sử.' } });
+    return trendsGateway(req,res);
+  }
   if (req.path === '/spt/dev/live-reload.js') {
     res.set('Cache-Control', 'no-store');
     if (!devReload) return res.status(204).end();

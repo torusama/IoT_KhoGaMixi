@@ -118,11 +118,15 @@ class FirebaseStore {
     await this.wait(this.root.update(Object.fromEntries(Object.entries(updates).map(([key, value]) => [key, value === null ? null : encode(value)]))));
   }
   async transaction(key, change) {
+    let applied = false;
     const result = await this.wait(this.ref(key).transaction(current => {
       const value = change(clone(decode(current)));
-      return value === undefined || value === null ? value : encode(value);
+      applied = value !== undefined;
+      // The SDK can invoke the callback with an empty or stale local cache first.
+      // A conditional no-op lets the server supply the current value before we decline.
+      return !applied ? current : value === null ? null : encode(value);
     }, undefined, false));
-    return { committed: result.committed, value: decode(result.snapshot.val()) };
+    return { committed: result.committed && applied, value: decode(result.snapshot.val()) };
   }
   async close() {
     if (this.database) this.database.goOffline();
@@ -132,4 +136,16 @@ class FirebaseStore {
 async function createStore(config) {
   return (config.driver === 'firebase' ? new FirebaseStore(config) : new FileStore(config.file)).init();
 }
-module.exports = { FileStore, FirebaseStore, createStore, encode, decode };
+function scopedStore(store, prefix) {
+  parts(prefix);
+  const scoped = key => `${prefix}/${key}`;
+  return {
+    kind: store.kind,
+    get: key => store.get(scoped(key)),
+    list: (key, options) => store.list(scoped(key), options),
+    update: updates => store.update(Object.fromEntries(Object.entries(updates).map(([key, value]) => [scoped(key), value]))),
+    transaction: (key, change) => store.transaction(scoped(key), change),
+    async close() {}
+  };
+}
+module.exports = { FileStore, FirebaseStore, createStore, scopedStore, encode, decode };

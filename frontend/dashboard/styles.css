@@ -883,3 +883,17 @@
   .sensor-mini-chart > div { flex-wrap:wrap; font-size:10px; }
   .posture-modal-stage { min-height:300px; }
 }
+.spt.account-shell {display:grid;gap:1rem;margin-bottom:1rem}
+.spt .account-auth {max-width:32rem;width:100%;margin:1rem auto}
+.spt .account-form {display:grid;gap:.75rem;margin-top:.8rem}
+.spt .account-form label,.spt .account-bar label {display:grid;gap:.3rem}
+.spt .account-form label:has(input[type=checkbox]) {display:flex;align-items:center;gap:.5rem}
+.spt .account-form input:not([type=checkbox]),.spt .account-bar select {width:100%;min-height:2.5rem}
+.spt .account-form button {justify-self:start}
+.spt .account-auth-links {margin-top:.85rem}
+.spt .account-bar {display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.spt .account-email {overflow-wrap:anywhere}
+.spt .account-panel {max-width:58rem}
+.spt .account-panel h3 {margin-top:1.2rem}
+.spt .account-alerts {display:grid;gap:.45rem;padding:0;list-style:none}
+.spt .account-alerts li {display:flex;flex-wrap:wrap;gap:.35rem .8rem;justify-content:space-between}

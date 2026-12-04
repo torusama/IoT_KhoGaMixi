@@ -12,9 +12,10 @@ function requestScope(input){
   return 'demo:'+hash(typeof token==='string'&&/^[A-Za-z0-9_-]{12,100}$/.test(token)?token:(input.preview.sessions||[]).map(item=>item.meta?.session_id).sort());
 }
 
-async function analyzeRequest(analytics,input,ai=aiInsights){
+async function analyzeRequest(analytics,input,ai=aiInsights,uid){
   if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('INVALID_QUERY','Yêu cầu nhận xét không hợp lệ.',400);
-  const scope=requestScope(input);
+  if(uid&&input.preview)throw new AppError('INVALID_QUERY','Dữ liệu Demo dùng đường dẫn riêng.',400);
+  const scope=uid?'account:'+uid+':'+requestScope(input):requestScope(input);
   if(input.jobId){if(typeof input.jobId!=='string')throw new AppError('INVALID_QUERY','Lượt đánh giá không hợp lệ.',400);return jobs.poll(input.jobId,scope);}
   const state=ai.status();if(state.status!=='available')return state;
   // Rebuild the selected report server-side; never accept arbitrary client claims as real history.

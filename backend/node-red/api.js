@@ -1,7 +1,8 @@
 'use strict';
 const { AppError } = require('../logic/errors');
+const { id } = require('../integrations/mqtt/protocol');
 
-function openStream(service, req, res, clients) {
+function openStream(service, req, res, clients, lifetimeMs) {
   if (clients.size >= 64) throw new AppError('TOO_MANY_STREAMS', 'At most 64 realtime connections', 429);
   res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
@@ -10,7 +11,8 @@ function openStream(service, req, res, clients) {
   };
   const listener = event => send(event);
   const heartbeat = setInterval(() => { if (!res.write(': heartbeat\n\n')) res.end(); }, 15000);
-  const cleanup = () => { clearInterval(heartbeat); service.off('realtime', listener); clients.delete(res); };
+  const expiry = lifetimeMs === undefined ? undefined : setTimeout(() => res.end(), lifetimeMs);
+  const cleanup = () => { clearInterval(heartbeat); clearTimeout(expiry); service.off('realtime', listener); clients.delete(res); };
   res.on('close', cleanup); clients.add(res); service.on('realtime', listener);
   send({ type: 'snapshot', data: service.listDevices(), received_at_ms: Date.now() });
   // No historical replay over SSE. Reconnect gets snapshot; use REST cursors for history.
@@ -20,7 +22,10 @@ async function route(service, req, res, clients) {
   const path = url.pathname.replace(/\/$/, ''); const query = Object.fromEntries(url.searchParams);
   const method = req.method.toUpperCase(); const body = req.body;
   if (method === 'GET' && path === '/api/v1/health') return { ready: !service.lastStorageError, storage: service.store.kind, mqtt_connected: service.transport.connected, protocol_version: 2, counters: service.stats };
-  if (method === 'GET' && path === '/api/v1/stream') { openStream(service, req, res, clients); return undefined; }
+  if (method === 'GET' && path === '/api/v1/stream') {
+    openStream(service, req, res, clients, req.account ? Math.max(1, Math.min(15000, req.account.expiresAt - Date.now())) : undefined);
+    return undefined;
+  }
   if (method === 'GET' && path === '/api/v1/devices') return { items: service.listDevices() };
   let match = /^\/api\/v1\/devices\/([^/]+)$/.exec(path);
   if (method === 'GET' && match) return service.device(match[1]);
@@ -45,9 +50,49 @@ async function route(service, req, res, clients) {
     throw new AppError(denied?'HISTORY_FORBIDDEN':'HISTORY_UNAVAILABLE',denied?'Không có quyền đọc kho lịch sử. Kiểm tra credential và quyền truy cập phía backend.':'Không đọc được kho lịch sử. Kiểm tra kết nối và dịch vụ lưu trữ phía backend.',denied?403:503);
   });
   if (method === 'GET' && path === '/api/v1/reports/trends') return historyRead(service.analytics.report(query));
-  if (method === 'POST' && path === '/api/v1/reports/trends/insights') return require('../analytics/ai-request').analyzeRequest(service.analytics,body);
+  if (method === 'POST' && path === '/api/v1/reports/trends/insights') {
+    return require('../analytics/ai-request').analyzeRequest(service.analytics, body, undefined, req.account?.uid);
+  }
   match = /^\/api\/v1\/reports\/trends\/sessions\/([^/]+)$/.exec(path);
   if (method === 'GET' && match) return historyRead(service.analytics.detail(match[1],query));
   throw new AppError('NOT_FOUND', 'Unknown API route', 404);
 }
-module.exports = { route, openStream };
+
+async function accountRoute(runtime, req, res, clients) {
+  const url = new URL(req.originalUrl || req.url, 'http://localhost');
+  const path = url.pathname.replace(/\/$/, '');
+  const method = req.method.toUpperCase();
+  const publicAction = /^\/api\/v1\/account\/(register|login|verification|reset|logout)$/.exec(path);
+  if (method === 'POST' && publicAction) return runtime.accounts.publicRequest(publicAction[1], req.body, req, res);
+  if (method === 'GET' && path === '/api/v1/health' && req.operator) {
+    const health = { ready: true, storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };
+    if (url.searchParams.has('device_id')) {
+      const deviceId = id(url.searchParams.get('device_id'), 'device_id');
+      const owner = runtime.owners.get(deviceId);
+      const service = owner ? (await runtime.forUser(owner)).service : null;
+      const device = service?.devices.has(deviceId) ? service.device(deviceId) : null;
+      health.device = { linked: !!owner, connection: device?.connection || 'offline', simulated: device?.state?.simulated === true };
+    }
+    return health;
+  }
+  const account = await runtime.accounts.authenticate(req);
+  if (req.headers['x-spt-account'] && req.headers['x-spt-account'] !== account.uid) {
+    throw new AppError('ACCOUNT_CHANGED', 'Tài khoản đăng nhập đã thay đổi.', 401);
+  }
+  req.account = account;
+  if (method === 'POST' && path === '/api/v1/account/claim') return runtime.claim(account.uid, req.body?.device_id, req.body?.code);
+  const devicePath = /^\/api\/v1\/devices\/([^/]+)/.exec(path);
+  const deviceId = devicePath?.[1] || url.searchParams.get('device_id');
+  if (deviceId && runtime.owners.get(deviceId) !== account.uid) throw new AppError('DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
+  const { service, alerts } = await runtime.forUser(account.uid);
+  if (method === 'GET' && path === '/api/v1/account/me') return {
+    uid: account.uid, email: account.email, devices: runtime.devices(account.uid), preferences: alerts.preferences, mail_configured: !!alerts.send
+  };
+  if (method === 'POST' && path === '/api/v1/account/preferences') return alerts.configure(req.body);
+  if (method === 'GET' && path === '/api/v1/account/alerts') {
+    const entries = Object.values(await service.store.list('email_alerts', { orderBy: 'created_at_ms', limit: 20 }));
+    return { items: entries.sort((a, b) => b.created_at_ms - a.created_at_ms) };
+  }
+  return route(service, req, res, clients);
+}
+module.exports = { route, accountRoute, openStream };
