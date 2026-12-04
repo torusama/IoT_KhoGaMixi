@@ -45,13 +45,12 @@
     const shoulderPath = `M ${top[0] + 45} ${top[1] + 13} C ${top[0] + 75} ${top[1] + 27} ${middle[0] + 81} ${middle[1] - 18} ${middle[0] + 69} ${middle[1] + 26}`;
     const xs = polyline.map(point => point[0]);
     const ys = polyline.map(point => point[1]);
-    const left = Math.min(-155, ...xs.map(x => x - 145));
-    const right = Math.max(175, ...xs.map(x => x + 140));
-    const upper = Math.min(-400, ...ys.map(y => y - 100));
-    const lower = Math.max(45, ...ys.map(y => y + 45));
+    const left = Math.min(...xs) - 40;
+    const right = Math.max(...xs) + 116;
+    const upper = Math.min(...ys) - 94;
+    const lower = Math.max(...ys) + 34;
     const p1 = result.points.P1;
     return { points, polyline, path, backRibbon, bodyPath, shoulderPath, lengths,
-      labelX: Math.min(...xs) - 20, uprightTop: -300,
       viewBox: [left, upper, right - left, lower - upper].join(' '),
       lean: Math.atan2(p1.x, p1.y) * 180 / Math.PI,
       offsetMm: lengths.measured ? p1.x : null,
@@ -59,6 +58,43 @@
   }
   function differences(pitch, reference = [0, 0, 0, 0]) {
     return [0, 1, 2, 3].map(i => finite(pitch?.[i]) && finite(reference?.[i]) ? core.wrapDegrees(pitch[i] - reference[i]) : null);
+  }
+  function profileComparison(current, reference) {
+    if (!current) return null;
+    const { measured, values } = current.lengths;
+    const totalLength = measured ? values.reduce((sum, length) => sum + length, 0) / 10 : 100;
+    const unitsPerDrawingPoint = totalLength / 300;
+    const points = reference ? [...current.polyline, ...reference.polyline] : current.polyline;
+    const maxOffset = Math.max(...points.map(([x]) => Math.abs(x))) * unitsPerDrawingPoint;
+    const minHeight = Math.min(0, ...points.map(([, y]) => -y)) * unitsPerDrawingPoint;
+    const desiredStep = Math.max(totalLength / 5, 0.01);
+    const magnitude = 10 ** Math.floor(Math.log10(desiredStep));
+    const step = [1, 2, 5, 10].map(value => value * magnitude).find(value => value >= desiredStep);
+    const horizontalSteps = Math.max(2, Math.ceil(maxOffset / step));
+    const bottomStep = Math.floor(minHeight / step);
+    const topStep = Math.ceil(totalLength / step);
+
+    const plot = { left: 53, right: 324, top: 14, bottom: 318 };
+    const width = plot.right - plot.left;
+    const height = plot.bottom - plot.top;
+    const heightRange = (topStep - bottomStep) * step;
+    // Use one scale for both axes and both curves, with the P4 origin shared.
+    const unitScale = Math.min((width - 12) / (2 * horizontalSteps * step), (height - 12) / heightRange);
+    const originX = plot.left + width / 2;
+    const originY = plot.bottom - (height - heightRange * unitScale) / 2 + bottomStep * step * unitScale;
+    const drawingScale = unitsPerDrawingPoint * unitScale;
+    const formatter = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+    const ticks = (first, last, position) => Array.from({ length: last - first + 1 }, (_, index) => {
+      const value = (first + index) * step;
+      return { label: formatter.format(value), position: position(value) };
+    });
+
+    return {
+      plot, unit: measured ? 'cm' : '%', markerRadius: 3.2 / drawingScale,
+      transform: `translate(${originX} ${originY}) scale(${drawingScale})`,
+      xTicks: ticks(-horizontalSteps, horizontalSteps, value => originX + value * unitScale),
+      yTicks: ticks(bottomStep, topStep, value => originY - value * unitScale)
+    };
   }
   function chart(samples, selected) {
     const last = [...samples].reverse().find(sample => finite(sample.t))?.t;
@@ -86,5 +122,5 @@
     }
     return path;
   }
-  return { validDistances, dimensions, posture, differences, chart, timeline };
+  return { validDistances, dimensions, posture, differences, profileComparison, chart, timeline };
 });

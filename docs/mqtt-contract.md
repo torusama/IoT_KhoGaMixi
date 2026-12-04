@@ -1,6 +1,6 @@
 # MQTT contract v2
 
-Validator thực thi nằm ở `backend/integrations/mqtt/protocol.js`. Ví dụ có thể kiểm tra ở `backend/integrations/mqtt/examples/`. Firmware ESP32 phát MQTT v2 cho `measurement_only`; các khả năng tùy thiết bị được công bố trong snapshot cấu hình.
+Validator thực thi nằm ở `backend/integrations/mqtt/protocol.js`. Ví dụ có thể kiểm tra ở `backend/integrations/mqtt/examples/`. Firmware ESP32 phát MQTT v2 cho `measurement_only` và hỗ trợ chế độ `reference` khi cấu hình lắp bốn cảm biến đã được xác nhận. Các khả năng được công bố trong snapshot cấu hình.
 
 ## Topic và QoS
 

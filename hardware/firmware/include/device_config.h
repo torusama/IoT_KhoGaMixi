@@ -16,6 +16,9 @@
 #ifndef SPT_MOUNTING_CONFIRMED
 #define SPT_MOUNTING_CONFIRMED false
 #endif
+#ifndef SPT_REFERENCE_SUPPORTED
+#define SPT_REFERENCE_SUPPORTED true
+#endif
 #ifndef SPT_DISTANCES_MM
 #define SPT_DISTANCES_MM {0, 0, 0}
 #endif

@@ -18,12 +18,63 @@ bool hasCompleteMeasurement(const SensorFrame &frame) {
     return true;
 }
 
-double relativeDegrees(const SensorFrame &frame, uint8_t index) {
-    if (!valid(frame, index) || !valid(frame, index + 1)) return NAN;
-    double angle = static_cast<double>(frame.pitch[index]) - frame.pitch[index + 1];
+double wrapDegrees(double angle) {
     if (angle >= 180) angle -= 360;
     if (angle < -180) angle += 360;
     return angle;
+}
+
+double relativeDegrees(const SensorFrame &frame, uint8_t index) {
+    if (!valid(frame, index) || !valid(frame, index + 1)) return NAN;
+    return wrapDegrees(static_cast<double>(frame.pitch[index]) - frame.pitch[index + 1]);
+}
+
+void ReferenceCapture::beginWindow(const SensorFrame &frame) {
+    tracking = true;
+    firstUs = frame.timeUs;
+    stableUs = 0;
+    for (uint8_t i = 0; i < 4; ++i) {
+        anchor[i] = frame.pitch[i];
+        minOffset[i] = maxOffset[i] = sumSin[i] = sumCos[i] = 0;
+    }
+}
+
+bool ReferenceCapture::add(const SensorFrame &frame, float (&result)[4]) {
+    if (!frame.sampleSeq || (lastSeq && (frame.sampleSeq <= lastSeq || frame.timeUs <= lastUs))) return false;
+    const bool gap = lastSeq && (frame.sampleSeq != lastSeq + 1 || frame.timeUs - lastUs > MaxSampleGapUs);
+    lastUs = frame.timeUs;
+    lastSeq = frame.sampleSeq;
+    if (!hasCompleteMeasurement(frame)) {
+        tracking = false;
+        stableUs = 0;
+        status = "invalid";
+        return false;
+    }
+    if (!tracking || gap) beginWindow(frame);
+    status = "stabilizing";
+    for (uint8_t i = 0; i < 4; ++i) {
+        const double offset = wrapDegrees(static_cast<double>(frame.pitch[i]) - anchor[i]);
+        minOffset[i] = fmin(minOffset[i], offset);
+        maxOffset[i] = fmax(maxOffset[i], offset);
+        if (maxOffset[i] - minOffset[i] > MaxSpreadDeg) {
+            beginWindow(frame);
+            status = "unstable";
+            break;
+        }
+    }
+    for (uint8_t i = 0; i < 4; ++i) {
+        const double radians = frame.pitch[i] * DegreesToRadians;
+        sumSin[i] += sin(radians);
+        sumCos[i] += cos(radians);
+    }
+    stableUs = frame.timeUs - firstUs;
+    if (stableUs < WindowUs) return false;
+    stableUs = WindowUs;
+    status = "ready";
+    for (uint8_t i = 0; i < 4; ++i) {
+        result[i] = wrapDegrees(static_cast<float>(atan2(sumSin[i], sumCos[i]) / DegreesToRadians));
+    }
+    return true;
 }
 
 bool buildSpineCurve(const SensorFrame &frame, const float distancesMm[3], SpineCurve &curve) {

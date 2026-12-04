@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include "angle_calculator.h"
 #include "measurement.h"
@@ -137,4 +138,36 @@ int main() {
     assert(std::isnan(relativeDegrees(frame, 0)) && !buildSpineCurve(frame, lengths, curve));
     assert(!coverage.record(frame, gap) && coverage.elapsedMs(frame.timeUs) == 63);
     std::puts("PASS: v2 counts complete sample intervals and preserves gaps");
+
+    ReferenceCapture capture;
+    SensorFrame sample{100000, 1, {179.5f, 20, 10, 0},
+        {SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok}};
+    float reference[4] = {};
+    const auto advance = [&]() { sample.timeUs += 100000; ++sample.sampleSeq; };
+    assert(!capture.add(sample, reference));
+    advance();
+    assert(!capture.add(sample, reference) && capture.stableUs == 100000);
+    advance();
+    sample.pitch[3] = 3;
+    assert(!capture.add(sample, reference) && std::strcmp(capture.status, "unstable") == 0 && capture.stableUs == 0);
+    advance();
+    sample.quality[2] = SensorQuality::Missing;
+    assert(!capture.add(sample, reference) && std::strcmp(capture.status, "invalid") == 0);
+    advance();
+    sample.quality[2] = SensorQuality::Ok;
+    assert(!capture.add(sample, reference));
+    advance();
+    assert(!capture.add(sample, reference) && capture.stableUs == 100000);
+    advance();
+    ++sample.sampleSeq;
+    assert(!capture.add(sample, reference) && capture.stableUs == 0);
+    for (int i = 1; i <= 50; ++i) {
+        advance();
+        sample.pitch[0] = i % 2 ? -179.5f : 179.5f;
+        assert(capture.add(sample, reference) == (i == 50));
+    }
+    assert(std::strcmp(capture.status, "ready") == 0 && capture.stableUs == ReferenceCapture::WindowUs);
+    assert(reference[0] > 179.9f && reference[0] < 180);
+    expectNear(reference[3], 3);
+    std::puts("PASS: reference holds five continuous seconds, resets on motion or gaps and averages through angle wrap");
 }

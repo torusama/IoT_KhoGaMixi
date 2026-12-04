@@ -2,6 +2,7 @@ param(
   [string]$WifiSsid,
   [string]$MqttHost,
   [string]$Port,
+  [ValidateRange(1, 65535)][ValidateScript({ $_ -notin @(1880, 1883) })][int]$DashboardPort = 1881,
   [switch]$SkipUpload,
   [switch]$PromptWifiPassword
 )
@@ -112,7 +113,7 @@ try {
   }
 
   & (Join-Path $root 'stop-web.ps1')
-  & (Join-Path $root 'run-web.ps1') -MqttHost $MqttHost
+  & (Join-Path $root 'run-web.ps1') -MqttHost $MqttHost -DashboardPort $DashboardPort
   if (-not $SkipUpload) {
     Write-Host 'Waiting up to 45 seconds for a physical ESP32 heartbeat...'
     & node backend/scripts/device-status.js --wait
@@ -123,6 +124,6 @@ try {
     }
     Assert-Exit 'Device status'
   }
-  Write-Host 'Dashboard: http://127.0.0.1:1881/spt/dashboard'
+  Write-Host "Dashboard: http://127.0.0.1:$DashboardPort/spt/dashboard"
 }
 finally { Pop-Location }

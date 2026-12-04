@@ -1,6 +1,7 @@
 param(
   [switch]$Simulator,
-  [string]$MqttHost
+  [string]$MqttHost,
+  [ValidateRange(1, 65535)][int]$DashboardPort = 1881
 )
 
 $ErrorActionPreference = 'Stop'
@@ -135,7 +136,10 @@ try {
     throw "MqttHost $MqttHost is not assigned to this computer."
   }
 
-  foreach ($port in @(1883, 1880, 1881)) {
+  if ($DashboardPort -in @(1880, 1883)) {
+    throw 'DashboardPort must differ from the backend (1880) and broker (1883) ports.'
+  }
+  foreach ($port in @(1883, 1880, $DashboardPort)) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
       throw "Port $port is already in use. Stop the existing service and run this script again."
     }
@@ -156,6 +160,7 @@ try {
   $env:MQTT_LISTEN_HOST = $MqttHost
   $env:MQTT_LISTEN_PORT = '1883'
   $env:MQTT_URL = "mqtt://${MqttHost}:1883"
+  $env:SPT_PORT = [string]$DashboardPort
 
   Start-LocalService -Directory $backend -Task 'broker' -Title 'SPT MQTT Broker'
   Wait-LocalPort -Port 1883 -Service 'MQTT broker'
@@ -169,12 +174,12 @@ try {
   }
 
   Start-LocalService -Directory $dashboard -Task 'connected' -Title 'SPT Dashboard'
-  Wait-LocalPort -Port 1881 -Service 'Dashboard'
-  & node (Join-Path $backend 'scripts\device-status.js')
+  Wait-LocalPort -Port $DashboardPort -Service 'Dashboard'
+  & node (Join-Path $backend 'scripts\device-status.js') --wait-ready
   if ($LASTEXITCODE -ne 0) { throw 'Backend health check failed. Check .runtime/services logs.' }
 
   Write-Host ''
-  Write-Host 'Web server is running: http://127.0.0.1:1881/spt/dashboard'
+  Write-Host "Web server is running: http://127.0.0.1:$DashboardPort/spt/dashboard"
   if ($Simulator) {
     Write-Host 'SIMULATOR mode: sensor data is simulated.'
   }

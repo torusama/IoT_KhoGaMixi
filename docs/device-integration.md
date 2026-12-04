@@ -50,7 +50,9 @@ npm ci
 npm run connected
 ```
 
-Mở [Dashboard connected](http://127.0.0.1:1881/spt/dashboard). Thiết bị thật hiện nhãn **Chẩn đoán cảm biến ESP32** khi dùng cấu hình chẩn đoán. Có thể nhìn giá trị của MPU hiện diện lúc IDLE, bấm **Bắt đầu thử cảm biến**, quan sát số đo, rồi kết thúc phiên. `npm run demo` chạy giao diện minh họa. Simulator chạy qua backend được gắn nhãn mô phỏng qua MQTT.
+Mở [Dashboard connected](http://127.0.0.1:1881/spt/dashboard). Thiết bị thật hiện nhãn **Chẩn đoán cảm biến ESP32** khi dùng cấu hình chẩn đoán. Có thể nhìn giá trị của MPU hiện diện lúc IDLE, bấm **Bắt đầu kiểm tra**, quan sát số đo, rồi kết thúc phiên. `npm run demo` chạy giao diện minh họa. Simulator chạy qua backend được gắn nhãn mô phỏng qua MQTT.
+
+Nếu Wokwi đang dùng Dashboard cổng `1881`, chạy `.\run-web.ps1 -DashboardPort 1882` từ gốc repo để mở [Dashboard mạch thật](http://127.0.0.1:1882/spt/dashboard). Bộ chạy mạch thật dùng backend cổng `1880` và MQTT cổng `1883` trên LAN. Bộ chạy Wokwi dùng backend cổng `18880` và MQTT cổng `18883` trên loopback. Nếu dùng script thiết lập và nạp mạch, truyền cùng cổng bằng `.\setup-device.ps1 -DashboardPort 1882`.
 
 Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` trong `backend/`, đặt `$env:MQTT_PUBLISHED_HOST = '192.168.1.37'` rồi chạy `docker compose up --build`. Backend trong Compose trỏ tới `mqtt://mqtt:1883`. Xem [cấu hình Docker](setup.md#4-mosquitto-bằng-docker-compose).
 
@@ -66,4 +68,10 @@ Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` tron
 
 Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng Dashboard connected. Khi chỉ có một MPU, thời gian hợp lệ của phép đo bốn điểm bằng 0 và phần còn lại nằm trong `invalid_ms`. Firmware vẫn ghi nhận được góc và lưu kết quả phiên chẩn đoán. Outbox RAM thử gửi lại bản tổng kết và sự kiện khoảng thiếu dữ liệu trong cùng boot đến khi backend nhận lưu. Mất nguồn sẽ mất phần còn trong hàng đợi.
 
-Với đủ bốn MPU hợp lệ và cấu hình lắp đã xác nhận, firmware hỗ trợ hình học cung cho `measurement_only`. Kiểm tra LAN dùng broker có xác thực, FileStore và mạch một MPU. Capture mốc cá nhân, độ lệch theo mốc, motor rung và gửi email cần triển khai thêm. Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
+## Lấy mốc với bốn MPU trên mạch thật
+
+1. Gắn và xác nhận đúng bốn kênh P1–P4. Dùng số đo thật d12/d23/d34, bật `SPT_MOUNTING_CONFIRMED` rồi nạp firmware đã build cho `esp32dev`.
+2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
+3. Bấm **Bắt đầu kiểm tra**. Firmware gửi hình học cung và độ lệch Pitch P1, cùng phân bố thời gian theo độ lệch ở bản tổng kết. Backend chỉ chấp nhận dữ liệu khớp mốc và cấu hình đã chốt lúc bắt đầu phiên. Mốc đang dùng được lưu trong RAM của ESP32. Hãy lấy lại mốc sau khi khởi động lại thiết bị.
+
+Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ. Triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
