@@ -36,6 +36,23 @@ test('missing or invalid sensor data clears the figure instead of retaining a pr
 test('display references compare signed angles with wraparound and preserve unavailable values', () => {
   assert.deepEqual(view.differences([10, -5, 179, null], [8, 0, -179, 0]), [2, -5, -2, null]);
 });
+test('profile comparison fits both curves on one scale from the P4 origin', () => {
+  const distances = [70, 85, 95];
+  const current = view.posture(state, [25, 20, 10, 5], distances);
+  const reference = view.posture(state, [-120, -115, -110, -105], distances);
+  const comparison = view.profileComparison(current, reference);
+  const [originX, originY, scale] = comparison.transform.match(/-?[\d.]+/g).map(Number);
+  assert.equal(comparison.unit, 'cm');
+  assert.equal(comparison.xTicks.find(tick => tick.label === '0').position, originX);
+  assert.equal(comparison.yTicks.find(tick => tick.label === '0').position, originY);
+  assert.ok(comparison.yTicks.some(tick => tick.label.startsWith('-')));
+  for (const [x, y] of [...current.polyline, ...reference.polyline]) {
+    assert.ok(originX + x * scale >= comparison.plot.left && originX + x * scale <= comparison.plot.right);
+    assert.ok(originY + y * scale >= comparison.plot.top && originY + y * scale <= comparison.plot.bottom);
+  }
+  assert.equal(view.profileComparison(view.posture(state, [15, 3, -7, 4])).unit, '%');
+  assert.equal(view.profileComparison(null, reference), null);
+});
 test('chart zero and paths use a fixed one-minute window', () => {
   const samples = [{t:1000, pitch:[-65]}, {t:1500,pitch:[0]}, {t:2000,pitch:[65]}];
   const scale = view.chart(samples, [0]);

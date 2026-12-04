@@ -253,7 +253,7 @@ void addConfigSnapshot(JsonObject config) {
     revisions(config);
     config["diagnostic_only"] = diagnostic;
     config["mounting_confirmed"] = !diagnostic;
-    config["reference_supported"] = !diagnostic;
+    config["reference_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["vibration_supported"] = SPT_VIBRATION_ENABLED != 0;
     if (diagnostic) config["distances_mm"] = nullptr;
     else {
@@ -590,6 +590,7 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         publishIntervalMs = interval;
         acknowledge(command, "applied");
     } else if (!strcmp(kind, "SET_REFERENCE")) {
+        if (!SPT_REFERENCE_SUPPORTED) return acknowledge(command, "rejected", "FEATURE_UNAVAILABLE");
         const char *revision = doc["reference_rev"] | "";
         const char *posture = doc["posture"] | "";
         if (phase != Phase::Idle) return acknowledge(command, "rejected", "SESSION_LOCKED");
@@ -872,7 +873,7 @@ void setupMQTT(const ProcessingQueues &queues) {
     snprintf(geometryRev, sizeof(geometryRev), "geometry_%08lx", static_cast<unsigned long>(geometryHash));
     snprintf(configRev, sizeof(configRev), "cfg_%s_%08lx", diagnostic ? "bench" : "mounted", static_cast<unsigned long>(geometryHash));
     referenceAvailable = false;
-    if (!diagnostic && loadReference(storedReference) && identifier(storedReference.referenceRev) &&
+    if (SPT_REFERENCE_SUPPORTED && !diagnostic && loadReference(storedReference) && identifier(storedReference.referenceRev) &&
         identifier(storedReference.configRev) &&
         (!strcmp(storedReference.posture, "seated") || !strcmp(storedReference.posture, "standing")) &&
         !strcmp(storedReference.calibrationRev, CalibrationRev) &&
