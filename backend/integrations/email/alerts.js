@@ -1,10 +1,27 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const { assert } = require('../../logic/errors');
+const { METRIC, MAX_SAMPLE_GAP_US, referenceMatches } = require('../../logic/reference');
 
 const DEFAULT_PREFERENCES = Object.freeze({ enabled: false, threshold_deg: 15, hold_seconds: 180 });
 const DELIVERY_LEASE_MS = 300000;
-const MAX_SAMPLE_GAP_US = 250000;
+const RETRY_DELAYS_MS = [15000, 60000];
+
+function deliveryFailure(error, attempts) {
+  const code = error.responseCode;
+  const beforeMessage = /^(?:GREETING|EHLO|HELO|STARTTLS|AUTH(?: |$)|MAIL FROM|RCPT TO)/.test(error.command || '');
+  // Nodemailer also labels socket errors during DATA as CONN. Only retry known connection setup failures.
+  const failedToConnect = error.code === 'EDNS' ||
+    ['CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT'].includes(error.timeoutType) ||
+    (error.command === 'CONN' && (error.originalCode ?? error.code) === 'ECONNREFUSED');
+  const temporary = (code >= 400 && code < 500) || code === 503 || failedToConnect ||
+    (beforeMessage && ['ECONNECTION', 'ESOCKET', 'ETIMEDOUT'].includes(error.code));
+  if (temporary && attempts <= RETRY_DELAYS_MS.length) {
+    return { status: 'pending', delay: RETRY_DELAYS_MS[attempts - 1] };
+  }
+  if (temporary || (code >= 500 && code < 600) || beforeMessage) return { status: 'failed' };
+  return { status: 'unknown' };
+}
 
 function alertPreferences(input) {
   const { enabled, threshold_deg, hold_seconds } = input || {};
@@ -23,8 +40,9 @@ function createMailSender(config) {
   });
   return async (email, alert) => {
     const result = await transport.sendMail({ from: config.from, to: { address: email, name: '' },
+      messageId: `<${alert.alert_id}@smart-posture-tracker.local>`,
       subject: 'Smart Posture Tracker · Nhắc điều chỉnh tư thế',
-      text: `Thiết bị ${alert.device_id} ghi nhận góc lưng trên lệch ít nhất ${alert.threshold_deg}° so với tư thế mẫu trong ${alert.duration_seconds} giây. Bạn có thể điều chỉnh lại cách ngồi và mở Dashboard để xem phiên đo.`
+      text: `Thiết bị ${alert.device_id} ghi nhận góc lưng trên lệch ít nhất ${alert.threshold_deg}° so với tư thế mẫu trong ${alert.duration_seconds} giây. Bạn có thể điều chỉnh lại cách ngồi và mở Dashboard để xem phiên đo. Đây là lời nhắc tư thế, không phải thông báo cấp cứu.`
     });
     if (!result.accepted.length) throw Object.assign(new Error('SMTP rejected the recipient'), { responseCode: 550 });
   };
@@ -53,9 +71,40 @@ class EmailAlerts {
 
   reset(deviceId) { this.episodes.delete(deviceId); }
 
+  deviceSettings() {
+    const { enabled, threshold_deg, hold_seconds } = this.preferences;
+    return this.send && enabled ? { threshold_deg, hold_seconds } : null;
+  }
+
+  pendingAlert(source, identity, threshold, duration) {
+    const alertId = createHash('sha256')
+      .update(`${source.device_id}/${source.session_id}/${source.boot_id}/${identity}`).digest('hex');
+    return {
+      alert_id: alertId, device_id: source.device_id, session_id: source.session_id, threshold_deg: threshold,
+      duration_seconds: duration, status: 'pending', created_at_ms: this.now(), attempts: 0
+    };
+  }
+
+  eventAlert(event, session) {
+    const settings = session.meta.email_alert;
+    const snapshot = session.config_snapshot;
+    if (!settings || snapshot.email_events_supported !== true || !this.preferences.enabled || session.meta.simulated || event.simulated ||
+        session.meta.mode !== 'reference' || !['running', 'stopped', 'interrupted'].includes(session.meta.status) ||
+        !event.notification_requested || event.type !== 'prolonged' || event.metric !== METRIC ||
+        !referenceMatches(snapshot) || event.reference_rev !== snapshot.reference_rev ||
+        event.threshold_deg !== settings.threshold_deg || event.peak_deg < settings.threshold_deg ||
+        !Number.isSafeInteger(session.meta.started_at_mono_us) || event.started_at_mono_us < session.meta.started_at_mono_us ||
+        event.ended_at_mono_us === null) return null;
+    const durationMs = Math.floor((event.ended_at_mono_us - event.started_at_mono_us) / 1000);
+    if (durationMs !== event.duration_ms || durationMs < settings.hold_seconds * 1000) return null;
+    return { ...this.pendingAlert(event, event.event_id, settings.threshold_deg, Math.floor(durationMs / 1000)),
+      event_id: event.event_id };
+  }
+
   async observe(frame, session) {
     const device = frame.device_id;
     const settings = this.preferences;
+    if (session.config_snapshot?.email_events_supported === true) return;
     if (!settings.enabled || !this.send || session.meta.simulated || frame.simulated || session.meta.mode !== 'reference' ||
         !frame.metric_valid || !(frame.deviation?.value_deg >= settings.threshold_deg)) {
       this.reset(device);
@@ -71,11 +120,8 @@ class EmailAlerts {
     const episode = continuous ? previous : { session: frame.session_id, boot: frame.boot_id, start: firstUs, queued: false };
     const duration = Math.floor((frame.t_mono_us - episode.start) / 1000000);
     if (!episode.queued && duration >= settings.hold_seconds) {
-      const alertId = createHash('sha256').update(`${device}/${episode.session}/${episode.boot}/${episode.start}`).digest('hex');
-      await this.store.transaction(`email_alerts/${alertId}`, old => old ? undefined : {
-        alert_id: alertId, device_id: device, session_id: episode.session, threshold_deg: settings.threshold_deg,
-        duration_seconds: duration, status: 'pending', created_at_ms: this.now(), attempts: 0
-      });
+      const alert = this.pendingAlert(frame, episode.start, settings.threshold_deg, duration);
+      await this.store.transaction(`email_alerts/${alert.alert_id}`, old => old ? undefined : alert);
       episode.queued = true;
     }
     Object.assign(episode, { time: frame.t_mono_us, sample: frame.sample_seq, telemetry: frame.telemetry_seq });
@@ -90,8 +136,9 @@ class EmailAlerts {
         current.attempted_at_ms === alert.attempted_at_ms ? { ...current, status: 'unknown', finished_at_ms: this.now() } : undefined);
     }
     if (!this.send) return;
-    const pending = await this.store.list('email_alerts', { orderBy: 'status', equalTo: 'pending', limit: 5 });
-    for (const id of Object.keys(pending)) await this.deliver(id);
+    const pending = await this.store.list('email_alerts', { orderBy: 'status', equalTo: 'pending', limit: 20 });
+    const due = Object.entries(pending).filter(([, alert]) => (alert.retry_at_ms ?? 0) <= this.now()).slice(0, 5);
+    for (const [id] of due) await this.deliver(id);
   }
 
   async deliver(id) {
@@ -99,17 +146,21 @@ class EmailAlerts {
     let user;
     try { user = await this.lookupUser(this.uid); }
     catch (error) { if (error.code !== 'auth/user-not-found') throw error; }
-    const claim = await this.store.transaction(key, alert => alert?.status === 'pending' ? {
-      ...alert, status: 'sending', attempted_at_ms: this.now(), attempts: alert.attempts + 1
+    const claim = await this.store.transaction(key, alert => alert?.status === 'pending' && (alert.retry_at_ms ?? 0) <= this.now() ? {
+      ...alert, status: 'sending', attempted_at_ms: this.now(), attempts: (alert.attempts ?? 0) + 1
     } : undefined);
     if (!claim.committed) return;
-    let status = 'skipped';
+    let outcome = { status: 'skipped' };
     if (this.preferences.enabled && user?.emailVerified && user.email && !user.disabled) {
-      try { await this.send(user.email, claim.value); status = 'accepted'; }
-      catch (error) { status = error.responseCode >= 400 ? 'failed' : 'unknown'; }
+      try { await this.send(user.email, claim.value); outcome = { status: 'accepted' }; }
+      catch (error) { outcome = deliveryFailure(error, claim.value.attempts); }
     }
-    await this.store.transaction(key, current => current?.status === 'sending' &&
-      current.attempted_at_ms === claim.value.attempted_at_ms ? { ...current, status, finished_at_ms: this.now() } : undefined);
+    await this.store.transaction(key, current => {
+      if (current?.status !== 'sending' || current.attempts !== claim.value.attempts) return undefined;
+      const { retry_at_ms, ...record } = current;
+      return outcome.delay ? { ...record, status: 'pending', retry_at_ms: this.now() + outcome.delay } :
+        { ...record, status: outcome.status, finished_at_ms: this.now() };
+    });
   }
 
   maintain(reportError) {

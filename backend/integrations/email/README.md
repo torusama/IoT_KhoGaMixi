@@ -1,3 +1,3 @@
 # Email
 
-`alerts.js` detects continuous reference deviation from validated ESP32 telemetry when account mode and email preferences are enabled. It stores delivery status under each Firebase UID and verifies the recipient against Firebase Auth before sending via SMTP over TLS. See the [account and SMTP configuration guide](../../../docs/accounts.md).
+`alerts.js` queues prolonged deviation events from compatible ESP32 firmware and supports validated telemetry from older firmware. It stores delivery status under each Firebase UID, checks the verified recipient in Firebase Auth, and uses TLS for SMTP. Delivery retries are limited to failures that occurred before message submission or explicit temporary SMTP refusals. See the [account and SMTP configuration guide](../../../docs/accounts.md).

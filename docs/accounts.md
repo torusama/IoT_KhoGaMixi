@@ -46,9 +46,9 @@ SMTP_PASSWORD=your-smtp-password
 SMTP_FROM=alerts@your-domain.example
 ```
 
-Cổng 587 dùng STARTTLS. Cổng 465 dùng TLS ngay khi kết nối. Mở **Cài đặt → Cảnh báo qua email**, chọn ngưỡng và thời gian liên tục rồi bật cảnh báo. Mặc định ngưỡng là 15° trong 180 giây. Cảnh báo dùng độ lệch P1 so với mốc của phiên đo thật. Mất mẫu, mẫu không hợp lệ hoặc góc giảm dưới ngưỡng làm bắt đầu lại khoảng thời gian theo dõi.
+Cổng 587 dùng STARTTLS. Cổng 465 dùng TLS ngay khi kết nối. Mở **Cài đặt → Cảnh báo qua email**, chọn ngưỡng và thời gian liên tục rồi bật cảnh báo. Mặc định ngưỡng là 15° trong 180 giây. Firmware F07 nhận ngưỡng và thời gian khi bắt đầu phiên dùng mốc, rồi phát một sự kiện khi độ lệch P1 duy trì đủ lâu. Mất mẫu, mẫu không hợp lệ hoặc góc giảm dưới ngưỡng làm bắt đầu lại khoảng thời gian theo dõi. Đổi ngưỡng hoặc thời gian áp dụng cho phiên mới trên firmware F07. Tắt cảnh báo được kiểm tra tại backend trước khi gửi. Firmware cũ vẫn dùng luồng theo dõi mẫu hợp lệ tại backend.
 
-Backend lưu cảnh báo trước khi gửi và kiểm tra lại email xác minh của chủ tài khoản. Một khoảng lệch liên tục tạo tối đa một cảnh báo. Nếu backend khởi động lại, hệ thống bắt đầu đo lại thời gian lệch và tiếp tục xử lý các cảnh báo đã lưu. Lịch sử trong **Cài đặt** hiển thị trạng thái gửi. **Máy chủ email đã nhận** là xác nhận SMTP. Kết quả không xác định được giữ lại để tránh gửi trùng khi kết nối bị gián đoạn.
+Backend lưu sự kiện và mục chờ gửi cùng một lần ghi Firebase, rồi mới gửi xác nhận lưu cho ESP32. Khi gửi, backend kiểm tra lại email đã xác minh của chủ tài khoản. Lỗi mạng xảy ra trước khi gửi nội dung hoặc mã SMTP 4xx được thử lại tối đa hai lần. SMTP từ chối vĩnh viễn được ghi là thất bại. Nếu mất kết nối lúc gửi nội dung hoặc kết quả còn dở khi backend khởi động lại, nhật ký giữ trạng thái chưa rõ và dừng thử lại để hạn chế gửi trùng. **Máy chủ email đã nhận** là xác nhận SMTP. Khi nghiệm thu, đối chiếu thêm thư trong hộp thư của tài khoản thử. Email chỉ dùng để nhắc tư thế.
 
 ## Kiểm thử cục bộ
 

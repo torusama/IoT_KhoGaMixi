@@ -95,7 +95,8 @@ class HistoryDataService {
           if(!contributions.length){excluded.push({id:s.id,reason:s.validSummary?'Thiếu dữ liệu để cắt chính xác phiên theo khoảng đã chọn.':'Chưa có summary hợp lệ.'});continue;}
           const segment=emptyTotals();for(const item of contributions)mergeTotals(segment,item.totals);
           const bouts=data.events.map(event=>savedBoutMs(event,s,ids?s.start:from,ids?s.end:to)).filter(finite);
-          const longestBoutMs=data.truncated?null:bouts.length?Math.max(...bouts):segment.metricMs>0&&s.totals.postureCount===0?0:null;
+          const hasPartialBout = data.events.some(event => event.ended_reason === 'hold_met');
+          const longestBoutMs=data.truncated?null:bouts.length?Math.max(...bouts):segment.metricMs>0&&!hasPartialBout&&s.totals.postureCount===0?0:null;
           sessionDurations.push({id:s.id,start:s.start,elapsedMs:segment.elapsedMs,validMs:segment.validMs,metricMs:segment.metricMs,
             aboveMs:segment.aboveKnown&&segment.metricMs>0?segment.aboveMs:null,invalidMs:segment.invalidMs,longestBoutMs,whole:!!whole});
           // Session totals always use the canonical cumulative summary once, never sum snapshots.

@@ -214,6 +214,13 @@ class PostureService extends EventEmitter {
           diagnostic_only: snapshot.diagnostic_only === true,
           command_id: commandId, created_at_ms: time, started_at_ms: null, ended_at_ms: null, simulated: state.simulated === true,
           storage_driver: this.store.kind, storage_status: 'awaiting_final', cloud_status: this.store.kind === 'firebase' ? 'awaiting_final' : 'not_configured' };
+        if (mode === 'reference' && !meta.simulated && snapshot.email_events_supported === true) {
+          const settings = this.alerts?.deviceSettings();
+          if (settings) {
+            meta.email_alert = settings;
+            payload.email_alert = settings;
+          }
+        }
         updates[`sessions/${sessionId}/meta`] = meta;
         updates[`sessions/${sessionId}/config_snapshot`] = clone(snapshot);
         updates[`session_index/${sessionId}`] = true;
@@ -458,6 +465,8 @@ class PostureService extends EventEmitter {
   async onEvent(message) {
     const session = await this.ownedSession(message); const digest = hash(message);
     assert(session.meta.status !== 'rejected', 'SESSION_CLOSED', 'Session was rejected');
+    assert(!this.alerts || !session.meta.email_alert || !message.notification_requested || session.meta.status !== 'pending',
+      'SESSION_NOT_STARTED', 'Wait for confirmation of the session before storing its email request');
     if (message.reference_rev !== undefined) assert(message.reference_rev === session.config_snapshot.reference_rev,
       'METRIC_MODE_MISMATCH', 'Event reference differs from session');
     const known = await this.store.get(`sessions/${message.session_id}/event_messages/${message.message_id}`);
@@ -478,7 +487,10 @@ class PostureService extends EventEmitter {
         assert(previous.ended_at_mono_us === null || (message.ended_at_mono_us !== null && message.ended_at_mono_us >= previous.ended_at_mono_us), 'EVENT_REGRESSION', 'Closed event cannot reopen');
       }
       updates[`sessions/${message.session_id}/events/${message.event_id}`] = { ...message, payload_hash: digest, received_at_ms: this.now() };
-      if (message.notification_requested && !await this.store.get(`sessions/${message.session_id}/notification_requests/${message.event_id}`)) {
+      const alert = this.alerts?.eventAlert(message, session);
+      if (alert && !await this.store.get(`email_alerts/${alert.alert_id}`)) {
+        updates[`email_alerts/${alert.alert_id}`] = alert;
+      } else if (!this.alerts && message.notification_requested && !await this.store.get(`sessions/${message.session_id}/notification_requests/${message.event_id}`)) {
         updates[`sessions/${message.session_id}/notification_requests/${message.event_id}`] = { event_id: message.event_id, status: 'pending', created_at_ms: this.now() };
       }
     }

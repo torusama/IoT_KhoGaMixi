@@ -37,6 +37,7 @@
     <section v-if="page==='Settings' && alertPrefs" class="card account-panel">
       <h2>Cảnh báo qua email</h2>
       <p>Gửi đến {{account.email}} khi góc lưng trên lệch liên tục so với tư thế đã lưu trong một phiên đo thật.</p>
+      <p class="muted">Với firmware F07, ngưỡng và thời gian mới áp dụng từ phiên sau. Email là lời nhắc tư thế, không phải thông báo cấp cứu.</p>
       <p v-if="!account.mail_configured" class="muted">Máy chủ chưa cấu hình gửi email.</p>
       <form class="account-form" @submit.prevent="saveAlertPreferences">
         <label><input v-model="alertPrefs.enabled" type="checkbox" :disabled="!account.mail_configured && !alertPrefs.enabled"> Bật cảnh báo</label>
@@ -45,7 +46,7 @@
         <button type="submit" :disabled="accountBusy">Lưu cảnh báo</button>
       </form>
       <h3>Cảnh báo gần đây</h3>
-      <ul v-if="alertLog.length" class="account-alerts"><li v-for="alert in alertLog" :key="alert.alert_id"><span>{{date(alert.created_at_ms)}} · {{alert.device_id}}</span><b>{{alertStatus(alert.status)}}</b></li></ul>
+      <ul v-if="alertLog.length" class="account-alerts"><li v-for="alert in alertLog" :key="alert.alert_id"><span>{{date(alert.created_at_ms)}} · {{alert.device_id}}<template v-if="alert.attempts"> · {{alert.attempts}} lần thử</template></span><b>{{alertStatus(alert.status, alert.retry_at_ms)}}</b></li></ul>
       <p v-else class="muted">Chưa có cảnh báo.</p>
     </section>
   </template>

@@ -39,6 +39,13 @@ test('longest saved bouts deduplicate revisions, ignore motor tests and preserve
   assert.equal(savedBoutMs({...event,ended_at_mono_us:31000000,duration_ms:30000},session,a.meta.started_at_ms+10000,a.meta.started_at_ms+20000),10000);
   assert.equal(savedBoutMs({...event,duration_ms:11000},session,0,Infinity),null);
   assert.equal(savedBoutMs({...event,ended_at_mono_us:null},session,0,Infinity),null);
+  assert.equal(savedBoutMs({...event,type:'prolonged',ended_reason:'hold_met'},session,0,Infinity),null);
+  const alertOnly = record('alert_only');
+  delete alertOnly.final.deviation_stats;
+  const alertHistory = await history([alertOnly], {alert_only: {events: {one: {...event, type:'prolonged', ended_reason:'hold_met'}}}});
+  const alertReport = (await alertHistory.api.report(query)).current;
+  assert.equal(alertReport.totals.eventCount, 1);
+  assert.equal(alertReport.habits.longestBoutMs, null);
 });
 test('histograms split at midnight and canonical summaries never double-count daily distributions',async()=>{
   const start=dayStart('2026-12-03')-60,r=record('cross',{start,validMs:100,aboveMs:100});r.final.histogram_ms=[0,0,0,0,100,0];

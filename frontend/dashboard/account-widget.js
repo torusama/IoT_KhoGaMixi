@@ -150,7 +150,8 @@ module.exports = {
     catch (error) { this.accountError = error.message; if (error.status === 401) this.clearAccount(); }
     finally { this.accountBusy = false; }
   },
-  alertStatus(value) {
+  alertStatus(value, retryAt) {
+    if (value === 'pending' && retryAt) return 'Chờ thử lại';
     return { pending: 'Chờ gửi', sending: 'Đang gửi', accepted: 'Máy chủ email đã nhận', failed: 'Gửi thất bại',
       unknown: 'Chưa rõ kết quả gửi', skipped: 'Đã bỏ qua' }[value] || value;
   }

@@ -1,12 +1,13 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { FileStore, scopedStore } = require('../../backend/integrations/firebase/store');
+const { randomUUID } = require('node:crypto');
+const { FileStore, createStore, scopedStore } = require('../../backend/integrations/firebase/store');
 const { AccountRuntime, issuePairingCode } = require('../../backend/logic/account-runtime');
 const { EmailAlerts } = require('../../backend/integrations/email/alerts');
 const { accountRoute } = require('../../backend/node-red/api');
 const { createAccountGateway } = require('../../frontend/dashboard/account-gateway');
-const { config, state, ack, clusterData, snapshot } = require('./helpers');
+const { config, state, ack, event, clusterData, snapshot } = require('./helpers');
 
 test('pairing is single-use and scoped devices, sessions, commands and telemetry belong only to their owner', async () => {
   const store = await new FileStore().init();
@@ -99,6 +100,87 @@ test('SMTP uncertainty is durable and workers do not retry an ambiguous or inter
   assert.equal(attempt, 1);
   assert.equal((await store.get('email_alerts/first')).status, 'unknown');
   assert.equal((await store.get('email_alerts/second')).status, 'unknown');
+});
+
+test('a prolonged device event is stored with one outbox entry before receipt and survives retransmission', async t => {
+  const emulator = process.env.SPT_TEST_FIREBASE_EMULATOR_HOST;
+  const store = /^(127\.0\.0\.1|localhost):\d+$/.test(emulator || '') ?
+    await createStore({ driver: 'firebase', emulator, projectId: 'demo-spt',
+      databaseURL: 'https://demo-spt-default-rtdb.firebaseio.com', root: `f07_${randomUUID()}` }) :
+    await new FileStore().init();
+  const published = [], sent = [];
+  const transport = { connected: true, async close() {}, async publish(topic, payload) { published.push({ topic, payload }); } };
+  const accounts = { auth: { async getUser() { return { emailVerified: true, email: 'alice@example.test' }; } } };
+  const runtime = await new AccountRuntime({ store, transport, config, accounts, send: async mail => sent.push(mail) }).init();
+  t.after(() => runtime.close());
+  const pairing = await issuePairingCode(store, 'esp32_01');
+  await runtime.claim('alice', 'esp32_01', pairing.code);
+  const { service, alerts } = await runtime.forUser('alice');
+  await alerts.configure({ enabled: true, threshold_deg: 15, hold_seconds: 30 });
+  const deviceConfig = { ...snapshot(true), email_events_supported: true };
+  await runtime.ingest('posture/esp32_01/state', state({ config: deviceConfig }), {});
+  const command = await service.command('esp32_01', { command: 'START', mode: 'reference', command_id: 'start_email' });
+  assert.deepEqual(command.payload.email_alert, { threshold_deg: 15, hold_seconds: 30 });
+  await runtime.ingest('posture/esp32_01/ack', ack(command), {});
+
+  const base = event(command, { type: 'prolonged', reference_rev: 'r_1', threshold_deg: 15, notification_requested: true,
+    started_at_mono_us: 2500000, ended_at_mono_us: 32500000, t_mono_us: 33000000, duration_ms: 30000 });
+  const receive = message => runtime.ingest('posture/esp32_01/event', message, {});
+  await receive({ ...base, event_id: 'too_short', message_id: 'short', ended_at_mono_us: 32499000, duration_ms: 29999 });
+  assert.equal(await service.store.get('email_alerts'), null);
+
+  const save = store.update.bind(store);
+  store.update = async updates => {
+    if (Object.keys(updates).some(key => key.includes('/email_alerts/'))) throw new Error('storage disconnected');
+    return save(updates);
+  };
+  await assert.rejects(receive(base), { code: 'STORAGE_UNAVAILABLE' });
+  assert.equal(await service.store.get(`sessions/${base.session_id}/events/${base.event_id}`), null);
+  assert.equal(published.some(({ payload }) => payload.message_id === base.message_id), false);
+  store.update = save;
+  await receive(base);
+  await receive(base);
+  await receive({ ...base, event_seq: 2, message_id: 'revision_2' });
+  assert.equal(published.filter(({ payload }) => payload.message_id === base.message_id).length, 2);
+  await alerts.sweep();
+  assert.deepEqual(sent, ['alice@example.test']);
+  const items = Object.values(await service.store.get('email_alerts'));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].event_id, base.event_id);
+  assert.equal(items[0].status, 'accepted');
+});
+
+test('SMTP safely retries pre-send network failures and temporary rejections, and records hard failures', async () => {
+  const store = new FileStore();
+  let time = 1000000, attempts = 0;
+  const alerts = await new EmailAlerts({ store, uid: 'alice', now: () => time,
+    lookupUser: async () => ({ email: 'alice@example.test', emailVerified: true }),
+    send: async (email, alert) => {
+      if (alert.alert_id === 'refused') throw Object.assign(new Error('recipient refused'), { responseCode: 550 });
+      if (alert.alert_id === 'ambiguous') throw Object.assign(new Error('connection lost after DATA'), { code: 'ESOCKET', command: 'CONN' });
+      attempts++;
+      if (attempts === 1) throw Object.assign(new Error('network offline'), { code: 'ETIMEDOUT', command: 'CONN', timeoutType: 'CONNECT_TIMEOUT' });
+      if (attempts === 2) throw Object.assign(new Error('try later'), { responseCode: 451, command: 'DATA' });
+    } }).init();
+  await alerts.configure({ enabled: true, threshold_deg: 15, hold_seconds: 30 });
+  for (const id of ['retry', 'refused', 'ambiguous']) {
+    await store.update({ [`email_alerts/${id}`]: { alert_id: id, status: 'pending', attempts: 0 } });
+  }
+  await alerts.sweep();
+  assert.equal((await store.get('email_alerts/refused')).status, 'failed');
+  assert.equal((await store.get('email_alerts/ambiguous')).status, 'unknown');
+  assert.equal((await store.get('email_alerts/retry')).retry_at_ms, time + 15000);
+  await alerts.sweep();
+  assert.equal(attempts, 1);
+  time += 15000;
+  await alerts.sweep();
+  assert.equal((await store.get('email_alerts/retry')).retry_at_ms, time + 60000);
+  time += 60000;
+  await alerts.sweep();
+  const retried = await store.get('email_alerts/retry');
+  assert.equal(retried.status, 'accepted');
+  assert.equal(retried.attempts, 3);
+  assert.equal(retried.retry_at_ms, undefined);
 });
 
 test('account gateway rejects cross-site POSTs and forwards only the Firebase session cookie', async () => {
