@@ -9,6 +9,7 @@ class DemoSession {
   constructor({ id, start, reference, distances = [100,100,100], simulateProlonged = false }) {
     const pitch=Array.isArray(reference)&&reference.length===4&&reference.every(Number.isFinite)?reference.slice():null;
     this.config={config_rev:'demo_cfg',geometry_rev:'demo_geometry',calibration_rev:'demo_calibration',algorithm_version:'arc2d_v1',
+      metric:'rms_reference_deviation',metric_version:1,
       reference_rev:pitch?'demo_reference':null,reference:pitch?{reference_rev:'demo_reference',pitch_deg:pitch}:null,distances_mm:distances.slice()};
     this.meta={session_id:id,device_id:'browser_demo',simulated:true,status:'running',time_quality:'device_utc',
       started_at_ms:start,started_at_mono_us:1000000,mode:pitch?'reference':'measurement_only'};

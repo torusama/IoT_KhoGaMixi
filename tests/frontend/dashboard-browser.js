@@ -737,7 +737,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await evaluate("document.querySelector('.history-row').click()");
       await waitFor("document.querySelector('.spt')?.textContent.includes('Đã lưu bản tổng hợp cuối')");
       await waitFor("document.querySelectorAll('.angle-summary').length === 7 && document.querySelectorAll('.bin').length === 6");
-      assert.match(await evaluate("document.querySelector('.spt').textContent"), /Mất dữ liệu.*Vượt ngưỡng P1|Vượt ngưỡng P1.*Mất dữ liệu/s);
+      assert.match(await evaluate("document.querySelector('.spt').textContent"), /Mất dữ liệu.*Vượt ngưỡng · RMS bốn cảm biến|Vượt ngưỡng · RMS bốn cảm biến.*Mất dữ liệu/s);
       await screenshot('connected-history.png');
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 1000, deviceScaleFactor: 1, mobile: false });
       await evaluate('new Promise(resolve=>setTimeout(resolve,300))');

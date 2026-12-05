@@ -11,6 +11,7 @@
 #include "device_config.h"
 #include "cluster_retry.h"
 #include "measurement.h"
+#include "reference_deviation.h"
 #include "reference_store.h"
 #include "sensor_setup.h"
 
@@ -428,6 +429,8 @@ void summary(uint64_t end, bool final) {
     doc["coverage_start_mono_us"] = measurement.startedUs;
     doc["coverage_end_mono_us"] = end;
     doc["elapsed_ms"] = elapsed;
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["valid_measurement_ms"] = measurement.validMs;
     doc["valid_metric_ms"] = measurement.validMetricMs;
     doc["invalid_ms"] = elapsed - measurement.validMs;
@@ -469,7 +472,8 @@ bool enqueueReminderEvent(const VibrationResult &result) {
     doc["event_id"] = eventId;
     doc["event_seq"] = 1;
     doc["type"] = "reminder";
-    doc["metric"] = "upper_reference_deviation";
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["started_at_mono_us"] = result.startedAtUs;
     doc["ended_at_mono_us"] = result.endedAtUs;
     doc["duration_ms"] = result.durationMs;
@@ -522,7 +526,8 @@ void sendTelemetry(uint64_t now) {
     doc["metric_valid"] = pendingTelemetryCluster.metricValid && measurementValid;
     if (pendingTelemetryCluster.metricValid && measurementValid) {
         JsonObject deviation = doc["deviation"].to<JsonObject>();
-        deviation["metric"] = "upper_reference_deviation";
+        deviation["metric"] = RmsReferenceDeviationMetric;
+        deviation["metric_version"] = RmsReferenceDeviationVersion;
         deviation["value_deg"] = pendingTelemetryCluster.deviation;
     } else doc["deviation"] = nullptr;
     if (!curveValid) doc["curve"] = nullptr;
@@ -965,14 +970,12 @@ void handleSensorCluster(const SensorCluster &cluster) {
     }
     if ((phase != Phase::Running && phase != Phase::Stopping) || frame.sessionGeneration != runningGeneration) return;
     SensorCluster processed = cluster;
-    processed.metricValid = referenceMode && !diagnostic && referenceAvailable && hasCompleteMeasurement(processed) &&
+    processed.metricValid = referenceMode && !diagnostic && referenceAvailable &&
         !strcmp(storedReference.calibrationRev, CalibrationRev) && !strcmp(storedReference.geometryRev, geometryRev);
     if (processed.metricValid) {
-        double delta = static_cast<double>(processed.pitch[0]) - storedReference.pitch[0];
-        while (delta >= 180) delta -= 360;
-        while (delta < -180) delta += 360;
-        processed.deviation = static_cast<float>(fabs(delta));
+        processed.metricValid = calculateRmsReferenceDeviation(processed, storedReference.pitch, processed.deviation);
     }
+    if (!processed.metricValid) processed.deviation = NAN;
     if (cluster.metricValid != processed.metricValid ||
         (processed.metricValid && fabs(cluster.deviation - processed.deviation) > 0.05f)) {
         Serial.println("Processor metric disagrees with active session reference");

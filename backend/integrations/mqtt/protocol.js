@@ -1,6 +1,6 @@
 'use strict';
 const { assert, AppError } = require('../../logic/errors');
-const { METRIC, POSTURES, relativeAngles } = require('../../logic/reference');
+const { METRIC, METRIC_VERSION, LEGACY_P1_METRIC, POSTURES, relativeAngles } = require('../../logic/reference');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
@@ -172,11 +172,13 @@ function validateMessage(topic, raw) {
       }
       if (message.deviation !== undefined) {
         const value = message.deviation;
-        assert(message.metric_valid ? value?.metric === METRIC && finite(value.value_deg) && value.value_deg >= 0 && value.value_deg <= 180 : value === null,
+        const metricMatches = value?.metric === METRIC && value.metric_version === METRIC_VERSION ||
+          value?.metric === LEGACY_P1_METRIC && value.metric_version === undefined;
+        assert(message.metric_valid ? metricMatches && finite(value.value_deg) && value.value_deg >= 0 && value.value_deg <= 180 : value === null,
           'INVALID_MESSAGE', 'Invalid deviation');
       }
-      if (message.message_id !== undefined) assert(message.metric_valid ? message.deviation != null : message.deviation === null,
-        'INVALID_MESSAGE', 'Cluster deviation must match metric validity');
+      assert(message.metric_valid ? message.deviation != null : message.deviation === null,
+        'INVALID_MESSAGE', 'Deviation must match metric validity');
       if (message.curve_valid) {
         assert(message.curve && same(message.curve.order, ['P4', 'P3', 'P2', 'P1']), 'INVALID_MESSAGE', 'Invalid curve order');
         array(message.curve.nodes_mm, 4, p => Array.isArray(p) && p.length === 2 && p.every(finite), 'curve nodes');
@@ -202,9 +204,18 @@ function validateMessage(topic, raw) {
           const stats = message.deviation_stats;
           id(stats.reference_rev, 'reference_rev');
           integer(stats.above_threshold_ms, 'above_threshold_ms'); integer(stats.posture_event_count, 'posture_event_count');
-          assert(stats.metric === METRIC && finite(stats.threshold_deg) && stats.threshold_deg > 0 && stats.threshold_deg <= 180 &&
+          const metricMatches = stats.metric === METRIC && stats.metric_version === METRIC_VERSION ||
+            stats.metric === LEGACY_P1_METRIC && stats.metric_version === undefined;
+          assert(metricMatches && finite(stats.threshold_deg) && stats.threshold_deg > 0 && stats.threshold_deg <= 180 &&
             stats.above_threshold_ms <= message.valid_metric_ms, 'INVALID_SUMMARY', 'Invalid deviation stats');
+          if (message.metric !== undefined) assert(stats.metric === message.metric &&
+            stats.metric_version === message.metric_version, 'INVALID_SUMMARY', 'Summary metric metadata disagrees');
         }
+        if (message.metric !== undefined) {
+          assert(message.metric === METRIC && message.metric_version === METRIC_VERSION ||
+            message.metric === LEGACY_P1_METRIC && message.metric_version === undefined,
+          'INVALID_SUMMARY', 'Unknown metric identifier or version');
+        } else assert(message.metric_version === undefined, 'INVALID_SUMMARY', 'Metric version requires an identifier');
       } else {
         id(message.event_id, 'event_id'); integer(message.event_seq, 'event_seq');
         assert(['posture', 'reminder', 'prolonged', 'data_gap'].includes(message.type), 'INVALID_EVENT', 'Invalid event type');
@@ -219,6 +230,8 @@ function validateMessage(topic, raw) {
           id(message.ended_reason, 'ended_reason');
         }
         if (message.reference_rev !== undefined) id(message.reference_rev, 'reference_rev');
+        if (message.metric === METRIC) assert(message.metric_version === METRIC_VERSION, 'INVALID_EVENT', 'Unknown RMS metric version');
+        else if (message.metric === LEGACY_P1_METRIC) assert(message.metric_version === undefined, 'INVALID_EVENT', 'Invalid legacy metric version');
         if (message.threshold_deg !== undefined) assert(finite(message.threshold_deg) && message.threshold_deg > 0 && message.threshold_deg <= 180, 'INVALID_EVENT', 'Invalid event threshold');
         for (const field of ['vibrated_at_mono_us','triggered_at_mono_us']) if (message[field] !== undefined) {
           integer(message[field],field,message.started_at_mono_us);

@@ -9,6 +9,7 @@
 #include "reference_capture.h"
 
 void runVibrationControllerTests();
+void runReferenceDeviationTests();
 
 static uint32_t testClockMicroseconds = 1000000;
 uint32_t micros() { return testClockMicroseconds; }
@@ -45,6 +46,7 @@ int main() {
     for (float relativeAngle : result.relative) expectNear(relativeAngle, -10);
     assert(result.timestamp == testClockMicroseconds);
     std::puts("PASS: four sensors, accelerometer initialization, legacy relative convention");
+    runReferenceDeviationTests();
 
     resetAngleFilter();
     for (auto &reading : readings) reading = readingAtAngle(-30, 1000000);

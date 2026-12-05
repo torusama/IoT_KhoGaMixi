@@ -93,7 +93,7 @@ function aggregatePeriods(rows,limit=30){
     const eventCount=eventsKnown?sum('eventCount'):null,aboveMs=aboveKnown&&metricMs>0?sum('aboveMs'):null;
     periods.push({period:index+1,firstPeriod:first+1,lastPeriod:end,rowsCombined:items.length,
       sessionCount:new Set(items.flatMap(row=>row.sessionIds||[])).size,elapsedMs:sum('elapsedMs'),validMs,metricMs,aboveMs,
-      aboveRate:aboveMs!==null?aboveMs/metricMs*100:null,eventCount,eventRate:eventsKnown&&validMs>0&&metricMs>0?eventCount/(validMs/3600000):null});
+      aboveRate:aboveMs!==null?aboveMs/metricMs*100:null,eventCount,eventRate:eventsKnown&&metricMs>0?eventCount/(metricMs/3600000):null});
   }
   return periods;
 }
@@ -117,7 +117,7 @@ function buildContext(report){
   add('sessions','Số phiên đã lưu',totals.sessionCount,'phiên');
   for(const [key,label] of Object.entries({elapsedMs:'Tổng thời gian theo dõi',validMs:'Thời gian ghi nhận đủ số đo',invalidMs:'Thời gian thiếu số đo',metricMs:'Thời gian có tư thế chuẩn đã lưu để so sánh',aboveMs:'Thời gian ngồi lệch khỏi tư thế chuẩn'}))add(key,label,totals[key],'ms');
   add('aboveRate','Tỷ lệ thời gian ngồi lệch khỏi tư thế chuẩn',totals.aboveRate,'%');if(totals.eventCountKnown!==false)add('eventCount','Số đợt ngồi lệch tư thế kéo dài',totals.eventCount,'lần');
-  add('eventRate','Số lần kéo dài, tính trung bình mỗi giờ theo dõi',totals.eventRate,'lần/giờ');
+  add('eventRate','Số lần kéo dài, tính trung bình mỗi giờ có metric hợp lệ',totals.eventRate,'lần/giờ');
   for(const [key,label] of Object.entries({averageSessionMs:'Thời gian trung bình mỗi lần theo dõi',longestSessionMs:'Lần theo dõi lâu nhất',longestBoutMs:'Đợt ngồi lệch tư thế lâu nhất'}))add(key,label,habits?.[key],'ms');
   const regions=['Lưng trên','Giữa lưng phía trên','Giữa lưng phía dưới','Lưng dưới','Chênh góc giữa lưng trên và giữa lưng phía trên','Chênh góc giữa hai phần giữa lưng','Chênh góc giữa giữa lưng phía dưới và lưng dưới'];
   totals.angles?.forEach((angle,i)=>{add('angleMean'+i,regions[i]+' · góc trung bình',angle.mean,'°');add('referenceDeviation'+i,regions[i]+' · mức lệch trung bình so với tư thế chuẩn đã lưu',angle.absoluteDeviation,'°');add('angleVariation'+i,regions[i]+' · mức thay đổi góc',angle.standardDeviation,'°');});

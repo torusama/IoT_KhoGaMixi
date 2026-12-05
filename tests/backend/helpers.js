@@ -42,7 +42,7 @@ function data(command, overrides = {}) {
   return { schema_version: 2, device_id: command.device_id, boot_id: command.payload.target_boot_id, session_id: command.payload.session_id,
     t_mono_us: 3000000, sample_seq: 10, telemetry_seq: 1, config_rev: cfg.config_rev, geometry_rev: cfg.geometry_rev,
     calibration_rev: cfg.calibration_rev, reference_rev: cfg.reference_rev, algorithm_version: cfg.algorithm_version,
-    pitch_deg: pitch, relative_deg: [10, 10, 7], sensor_quality: ['OK', 'OK', 'OK', 'OK'], curve_valid: true, metric_valid: false,
+    pitch_deg: pitch, relative_deg: [10, 10, 7], sensor_quality: ['OK', 'OK', 'OK', 'OK'], curve_valid: true, metric_valid: false, deviation: null,
     curve: demoCurve(pitch, cfg.distances_mm), ...overrides };
 }
 function clusterData(command, overrides = {}) {

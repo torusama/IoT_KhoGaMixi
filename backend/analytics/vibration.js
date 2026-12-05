@@ -1,6 +1,8 @@
 'use strict';
 const { normalizeFrames, validFrame, uniqueEvents } = require('./adapter');
-const { evaluateFrame, referenceMatches, MAX_SAMPLE_GAP_US } = require('../logic/reference');
+const {
+  evaluateFrame, evaluateLegacyP1Frame, LEGACY_P1_METRIC, referenceMatches, MAX_SAMPLE_GAP_US
+} = require('../logic/reference');
 const { finite } = require('./time');
 const DEFAULTS = {beforeMs:10000,afterMs:10000,motorExclusionMs:500,unchangedDeg:0.5,maxGapUs:MAX_SAMPLE_GAP_US};
 const REASONS = {
@@ -9,6 +11,11 @@ const REASONS = {
   overlap:'Cửa sổ chồng với một lần rung khác.',config_changed:'Mốc hoặc cấu hình trong cửa sổ đã thay đổi.',
   no_automatic_events:'Không có sự kiện rung tự động được lưu.',not_reference:'Phiên chỉ đo, không có chỉ số độ lệch so với mốc.'
 };
+function evaluateMetric(frame, session) {
+  return session.metric === LEGACY_P1_METRIC
+    ? evaluateLegacyP1Frame(frame, session.config, session.meta.mode)
+    : evaluateFrame(frame, session.config, session.meta.mode);
+}
 function isAutomatic(event) { return ['reminder','prolonged'].includes(event.type) && event.vibrated===true && !['manual','test'].includes(event.origin); }
 function eventAnchor(event) {
   if(finite(event.vibrated_at_mono_us))return {us:event.vibrated_at_mono_us,quality:'confirmed'};
@@ -21,7 +28,7 @@ function windowMean(frames,start,end,session,config) {
     const a=frames[i-1],b=frames[i],left=Math.max(start,a.t_mono_us),right=Math.min(end,b.t_mono_us);
     if(right<=left)continue;
     if(!validFrame(a,session)||!validFrame(b,session)||a.metric_valid!==true||b.metric_valid!==true||b.sample_gap_before||b.t_mono_us-a.t_mono_us>config.maxGapUs)return null;
-    const value=evaluateFrame(a,session.config,session.meta.mode).deviation?.value_deg;
+    const value=evaluateMetric(a,session).deviation?.value_deg;
     if(!finite(value))return null;
     weight+=right-left;sum+=value*(right-left);
   }
@@ -48,8 +55,12 @@ function analyzeVibrations(session,frames,events,options={}) {
       else {item.eligible=true;item.delta=item.after-item.before;item.direction=Math.abs(item.delta)<=config.unchangedDeg?'unchanged':item.delta<0?'decreased':'increased';}
     }
     item.reason=reason?REASONS[reason]:null;item.reasonCode=reason||null;
-    item.series=anchor?normalized.filter(frame=>frame.t_mono_us>=a&&frame.t_mono_us<=c).map(frame=>({seconds:(frame.t_mono_us-anchor.us)/1000000,gapBefore:frame.sample_gap_before===true,
-      deviation:validFrame(frame,session)&&frame.metric_valid===true?evaluateFrame(frame,session.config,session.meta.mode).deviation?.value_deg??null:null})):[];
+    item.series=anchor?normalized.filter(frame=>frame.t_mono_us>=a&&frame.t_mono_us<=c).map(frame=>({
+      seconds:(frame.t_mono_us-anchor.us)/1000000,
+      gapBefore:frame.sample_gap_before===true,
+      deviation:validFrame(frame,session)&&frame.metric_valid===true
+        ?evaluateMetric(frame,session).deviation?.value_deg??null:null
+    })):[];
     return item;
   });
   const eligible=items.filter(item=>item.eligible), average=key=>eligible.length?eligible.reduce((sum,item)=>sum+item[key],0)/eligible.length:null;

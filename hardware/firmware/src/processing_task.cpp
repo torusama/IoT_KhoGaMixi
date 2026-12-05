@@ -9,6 +9,7 @@
 #include "cluster_processor.h"
 #include "cluster_ring.h"
 #include "measurement.h"
+#include "reference_deviation.h"
 
 namespace {
 std::atomic<uint32_t> sensorDrops{0};
@@ -118,13 +119,8 @@ void processingTask(void *argument) {
         SensorCluster cluster;
         if (aggregator.add(frame, cluster)) {
             if (metricEnabled && cluster.sessionGeneration == metricGeneration) {
-                cluster.metricValid = hasCompleteMeasurement(cluster);
-                if (cluster.metricValid) {
-                    double delta = static_cast<double>(cluster.pitch[0]) - referencePitch[0];
-                    while (delta >= 180) delta -= 360;
-                    while (delta < -180) delta += 360;
-                    cluster.deviation = static_cast<float>(fabs(delta));
-                }
+                cluster.metricValid = calculateRmsReferenceDeviation(cluster, referencePitch, cluster.deviation);
+                if (!cluster.metricValid) cluster.deviation = NAN;
                 ReminderMetric metric = {};
                 metric.timeUs = cluster.timeUs;
                 metric.deviationDeg = cluster.deviation;

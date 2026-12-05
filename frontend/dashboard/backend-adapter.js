@@ -30,14 +30,28 @@ function referenceView(reference, deviceId) {
 }
 
 function sessionView(meta, summary) {
+  const metric = summary?.deviation_stats?.metric ?? summary?.metric ??
+    (summary?.valid_metric_ms > 0 ? 'upper_reference_deviation' : null);
+  const metricVersion = summary?.deviation_stats?.metric_version ?? summary?.metric_version ?? null;
+  const metricLabel = metric === 'rms_reference_deviation' && metricVersion === 1
+    ? 'RMS bốn cảm biến' : metric === 'upper_reference_deviation' && metricVersion === null
+      ? 'P1-only (lịch sử cũ)' : null;
   return {
     id: meta.session_id, started: meta.started_at_ms ?? meta.created_at_ms, ended: meta.ended_at_ms,
     elapsedMs: summary?.elapsed_ms, validMs: summary?.valid_measurement_ms, invalidMs: summary?.invalid_ms,
     histogram: summary?.histogram_ms, angleStats: summary?.angle_stats, deviationStats: summary?.deviation_stats,
+    metric, metricVersion, metricLabel,
     validMetricMs: summary?.valid_metric_ms, events: summary?.deviation_stats?.posture_event_count,
     status: LABELS[meta.status] || meta.status, saved: meta.storage_status === 'saved', diagnosticOnly: meta.diagnostic_only === true,
     simulated: meta.simulated === true || summary?.simulated === true
   };
+}
+function eventMetricLabel(event) {
+  const typeLabel = { posture: 'Vượt ngưỡng', reminder: 'Nhắc rung', prolonged: 'Lệch kéo dài' }[event.type] || event.type;
+  if (event.type === 'data_gap') return 'Mất dữ liệu';
+  if (event.metric === 'upper_reference_deviation') return `${typeLabel} · P1-only (lịch sử cũ)`;
+  if (event.metric === 'rms_reference_deviation' && event.metric_version === 1) return `${typeLabel} · RMS bốn cảm biến`;
+  return typeLabel;
 }
 
 function keyframe(frame, started, startUs) {
@@ -236,7 +250,7 @@ class BackendDashboard {
     const eventLog = events ? events.items.map(event => ({
       id: event.event_id, type: event.type, start: eventTime(event.started_at_mono_us),
       end: eventTime(event.ended_at_mono_us), durationMs: event.duration_ms, peak: event.type === 'data_gap' ? null : event.peak_deg,
-      metric: { data_gap: 'Mất dữ liệu', posture: 'Vượt ngưỡng P1', reminder: 'Nhắc rung', prolonged: 'Lệch kéo dài' }[event.type],
+      metric: eventMetricLabel(event),
       vibrated: event.vibrated, startMono: event.started_at_mono_us, endMono: event.ended_at_mono_us
     })) : [];
     const allEvents = events ? [...(more ? previous.eventLog : []), ...eventLog].sort((a,b) => b.start - a.start) : previous.eventLog;

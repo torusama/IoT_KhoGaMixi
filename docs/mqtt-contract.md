@@ -85,17 +85,17 @@ Timeout backend là `unknown`, không tự mở phiên khác. Retry nguyên enve
 
 ## Telemetry data
 
-Ngoài envelope/phiên: `sample_seq`, `telemetry_seq`, năm trường revision/version khớp snapshot; `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `curve_valid`, `metric_valid`, `curve`.
+Ngoài envelope/phiên: `sample_seq`, `telemetry_seq`, năm trường revision/version khớp snapshot; `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `curve_valid`, `metric_valid`, `deviation:{metric,metric_version,value_deg}`, `curve`. Metric mới dùng `rms_reference_deviation`, `metric_version:1`.
 
 Firmware ESP32 gửi một cluster cố định 5 mẫu (xấp xỉ 10 cluster/giây ở nhịp SensorTask 20 ms). `pitch_deg` là circular mean trong cluster; góc được chuẩn hóa [-180,180). Relative là `[wrap(θ1−θ2),wrap(θ2−θ3),wrap(θ3−θ4)]`; validator cho dung sai số học 0,05°. Đây là dung sai kiểm tra payload, không là sai số phần cứng đã chứng minh. Quality thuộc OK/MISSING/READ_ERROR/MOTION/STALE/WARMING_UP. Pitch null khi không đủ 5/5 mẫu tốt cho sensor đó; relative null khi một đầu không hợp lệ.
 
 Telemetry cluster có `message_id` bất biến, `sample_seq_first`, `sample_seq` (mẫu cuối), `telemetry_seq`, `cluster_start_mono_us`, `cluster_end_mono_us`, `sample_count:5`, `sensor_valid_count[4]` và `sample_gap_before`. Khoảng sequence phải đúng 5 mẫu liên tiếp. Gap hoặc thiếu mẫu không được trộn qua ranh giới cluster; cluster dở dang bị bỏ, cluster kế tiếp đánh dấu gap. Backend lưu từng cluster bền vững theo khóa xác định trước khi gửi receipt. Cùng message ID/nội dung được receipt lại; cùng ID khác nội dung bị từ chối.
 
-Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor, mode reference và reference/calibration/geometry khớp snapshot phiên. Firmware tính `deviation.value_deg = abs(wrap(P1-reference.P1))`; mode measurement_only luôn có `metric_valid:false`. Summary tính thời lượng/histogram metric từ các khoảng giữa cluster liên tiếp còn hợp lệ. Backend không tự dựng curve thay dữ liệu lỗi.
+Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor, mode reference và reference/calibration/geometry khớp snapshot phiên. Firmware tính từng `e_i = wrap(P_i - R_i)` rồi `D_RMS = sqrt((e_1² + e_2² + e_3² + e_4²) / 4)` độ; `wrap()` chuẩn hóa về `[-180°,180°)`. Cả bốn góc hiện tại và cả bốn góc reference phải hữu hạn; thiếu bất kỳ sensor/reference nào thì `metric_valid:false`, `deviation:null`, không tính RMS từng phần. mode measurement_only luôn có `metric_valid:false`. Summary tính thời lượng/histogram metric từ các khoảng giữa cluster liên tiếp còn hợp lệ. Backend không tự dựng curve thay dữ liệu lỗi.
 
 ## Summary/final
 
-Trường bắt buộc: `message_id`, `summary_seq`, `last_sample_seq`, `coverage_start_mono_us`, `coverage_end_mono_us`, `elapsed_ms`, `valid_measurement_ms`, `valid_metric_ms`, `invalid_ms`, `histogram_ms[6]`, `is_final`.
+Summary mới gắn `metric:"rms_reference_deviation"`, `metric_version:1` để định danh histogram. Bản cũ `upper_reference_deviation` không version là P1-only legacy; không đổi nhãn hay migration phá huỷ. Trường bắt buộc: `message_id`, `summary_seq`, `last_sample_seq`, `coverage_start_mono_us`, `coverage_end_mono_us`, `elapsed_ms`, `valid_measurement_ms`, `valid_metric_ms`, `invalid_ms`, `histogram_ms[6]`, `is_final`.
 
 `valid_measurement_ms + invalid_ms = elapsed_ms`; `valid_metric_ms ≤ valid_measurement_ms`; tổng histogram bằng valid metric time. Các bin là [0,5), [5,10), [10,15), [15,20), [20,25), [25,+∞). Thời lượng do ESP32 tính từ dt mẫu hợp lệ, không lấy số gói MQTT nhân publish interval.
 

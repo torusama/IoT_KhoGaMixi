@@ -3,7 +3,7 @@ const { EventEmitter } = require('node:events');
 const { randomUUID, createHash } = require('node:crypto');
 const { assert, AppError } = require('./errors');
 const { id, angle, integer, configSnapshot, validateReminderConfig, DEFAULT_REMINDER_CONFIG, validateMessage } = require('../integrations/mqtt/protocol');
-const { POSTURES, relativeAngles, referenceMatches, evaluateFrame } = require('./reference');
+const { POSTURES, relativeAngles, referenceMatches, evaluateFrame, evaluateLegacyP1Frame, LEGACY_P1_METRIC } = require('./reference');
 const { AnalyticsRecorder } = require('../analytics/recorder');
 const { HistoryDataService } = require('../analytics/history-service');
 const clone = value => structuredClone(value);
@@ -345,7 +345,9 @@ class PostureService extends EventEmitter {
     }
     assert(!snapshot.diagnostic_only || !message.curve_valid, 'CONFIG_MISMATCH', 'Diagnostic frame cannot claim geometry');
     assert(!message.metric_valid || session.meta.mode === 'reference', 'METRIC_MODE_MISMATCH', 'Measurement-only session cannot claim a reference metric');
-    const values = evaluateFrame(message, snapshot, session.meta.mode);
+    const values = message.deviation?.metric === LEGACY_P1_METRIC
+      ? evaluateLegacyP1Frame(message, snapshot, session.meta.mode)
+      : evaluateFrame(message, snapshot, session.meta.mode);
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');
     if (message.deviation) assert(Math.abs(message.deviation.value_deg - values.deviation.value_deg) < 0.05, 'METRIC_MISMATCH', 'Deviation differs from the frozen reference');
     const record = this.devices.get(message.device_id);
@@ -407,6 +409,10 @@ class PostureService extends EventEmitter {
     assert(message.valid_metric_ms === 0 || (session.meta.mode === 'reference' && session.config_snapshot.reference_rev !== null), 'METRIC_MODE_MISMATCH', 'Reference time requires reference session mode');
     if (message.deviation_stats) assert(session.meta.mode === 'reference' &&
       message.deviation_stats.reference_rev === session.config_snapshot.reference_rev, 'METRIC_MODE_MISMATCH', 'Summary reference differs from session');
+    if (message.deviation_stats && message.metric !== undefined) assert(
+      message.deviation_stats.metric === message.metric &&
+      message.deviation_stats.metric_version === message.metric_version,
+    'METRIC_MISMATCH', 'Summary metric metadata disagrees');
     const digest = hash(message);
     const summaryKey = `${message.boot_id}_${String(message.summary_seq).padStart(12, '0')}`;
     const old = await this.store.get(`sessions/${message.session_id}/summaries/${summaryKey}`);
@@ -422,6 +428,8 @@ class PostureService extends EventEmitter {
     const advances = !latest || message.summary_seq > latest.summary_seq;
     if (session.final) assert(message.summary_seq <= session.final.summary_seq, 'SESSION_CLOSED', 'Summary exceeds final cutoff');
     if (advances && latest) {
+      assert(message.metric === latest.metric && message.metric_version === latest.metric_version,
+        'SUMMARY_METRIC_CHANGED', 'Metric identifier or version changed within a session');
       for (const field of ['elapsed_ms', 'valid_measurement_ms', 'valid_metric_ms', 'invalid_ms', 'last_sample_seq']) {
         assert(message[field] >= latest[field], 'SUMMARY_REGRESSION', `${field} regressed`);
       }
