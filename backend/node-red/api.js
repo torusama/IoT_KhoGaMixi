@@ -107,7 +107,8 @@ async function accountRoute(runtime, req, res, clients) {
     if (!view.ready || view.capture && ['waiting', 'stabilizing', 'unstable', 'invalid', 'ready', 'saving'].includes(view.capture.status))
       throw new AppError('PERSONAL_REFERENCE_REQUIRED', 'Hiệu chỉnh tư thế chuẩn trước khi bắt đầu đo.', 409);
     res.status(202);
-    return service.command(commandPath[1], { ...req.body, mode: 'measurement_only' }, { personalReference: view.reference });
+    const supported = service.device(commandPath[1]).state?.config.personal_reference_supported === true;
+    return service.command(commandPath[1], { ...req.body, mode: supported ? 'reference' : 'measurement_only' }, { personalReference: view.reference });
   }
   if (method === 'GET' && path === '/api/v1/account/me') {
     const devices = runtime.devices(account.uid);

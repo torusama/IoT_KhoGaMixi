@@ -153,6 +153,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await openWizardPreview();
       assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"),true);
       assert.equal(await evaluate("document.querySelector('.calibration-modal').textContent.includes('Xem tư thế & lưu mốc')"),true);
+      await waitFor("document.querySelector('.calibration-readings strong')?.textContent==='12.0\u00b0'");
       assert.deepEqual(await evaluate("[...document.querySelectorAll('.calibration-readings strong')].map(e=>e.textContent)"),['12.0\u00b0','8.0\u00b0','-6.0\u00b0','2.0\u00b0']);
       const layoutFits="(()=>{const dialog=document.querySelector('.calibration-modal').getBoundingClientRect(),model=document.querySelector('.calibration-model-stage').getBoundingClientRect(),small=document.querySelector('.calibration-2d').getBoundingClientRect();return dialog.left>=0&&dialog.right<=innerWidth+1&&dialog.top>=0&&dialog.bottom<=innerHeight+1&&model.height>250&&small.top>=model.bottom&&small.width<model.width})()";
       assert.equal(await evaluate(layoutFits),true);
@@ -1134,7 +1135,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await openHistorySession();
       await waitFor("document.querySelector('.spt')?.textContent.includes('Đã lưu bản tổng hợp cuối')");
       await waitFor("document.querySelectorAll('.angle-summary').length === 7 && document.querySelectorAll('.bin').length === 6");
-      assert.match(await evaluate("document.querySelector('.spt').textContent"), /Mất dữ liệu.*Vượt ngưỡng P1|Vượt ngưỡng P1.*Mất dữ liệu/s);
+      assert.match(await evaluate("document.querySelector('.spt').textContent"), /Mất dữ liệu.*Vượt ngưỡng · RMS bốn cảm biến|Vượt ngưỡng · RMS bốn cảm biến.*Mất dữ liệu/s);
       await screenshot('connected-history.png');
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 1000, deviceScaleFactor: 1, mobile: false });
       await evaluate('new Promise(resolve=>setTimeout(resolve,300))');

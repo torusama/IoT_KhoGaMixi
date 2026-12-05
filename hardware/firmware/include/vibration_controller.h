@@ -19,9 +19,10 @@ struct ReminderMetric {
     bool gap;
 };
 
-constexpr ReminderConfig DefaultReminderConfig = {false, 15.0f, 10.0f, 30000, 1000, 200};
+// These values were calibrated for P1-only deviation; they are not validated RMS thresholds.
+constexpr ReminderConfig DefaultReminderConfig = {true, 0.1f, 0.005f, 0, 2000, 2000};
 constexpr uint32_t MinTestPulseMs = 20;
-constexpr uint32_t MaxTestPulseMs = 1000;
+constexpr uint32_t MaxTestPulseMs = 2000;
 
 bool validReminderConfig(const ReminderConfig &config);
 

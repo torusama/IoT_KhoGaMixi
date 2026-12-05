@@ -46,7 +46,7 @@ Khoảng cách >0, ≤1000 mm là giới hạn kiểm tra cấu hình bản đ�
 
 Snapshot có thể khai báo `diagnostic_only:true` với `mounting_confirmed:false`, `distances_mm:null`, `reference_rev:null` và `reference:null`. Backend cho START `measurement_only` dạng này, còn firmware yêu cầu ít nhất một kênh có mẫu mới hợp lệ qua preflight. `pitch_deg` và `sensor_quality` vẫn có bốn phần tử theo vị trí P1→P4. Các kênh thiếu ghi `null` và `MISSING`. Cấu hình có thể đặt `reference_supported:false` hoặc `vibration_supported:false` để công bố tính năng chưa hỗ trợ. Firmware ESP32 này quảng bá rung được hỗ trợ khi `SPT_VIBRATION_ENABLED=1`; cấu hình reminder hiện hành nằm ở `reminder_config` cấp state, tách khỏi snapshot hình học/reference.
 
-`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Mặc định firmware: 15°, 10°, 30000 ms, 1000 ms, 200 ms; cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`.
+`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Mặc định firmware: bật, 0.1°, 0.005°, 0 ms, 2000 ms, 2000 ms; cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`.
 
 Firmware ESP32 lưu reference hiện hành trong Preferences/NVS. Chỉ nạp lại reference khi revision hiệu chuẩn và hình học vẫn khớp cấu hình đang chạy. Trong lúc chụp, state IDLE có thể kèm `reference_capture:{command_id,status,stable_ms,required_ms}`; trạng thái phản ánh cửa sổ liên tục 5 giây, đủ bốn MPU, không gap và spread từng góc không quá 2°. `SET_REFERENCE` chỉ ACK applied sau khi blob reference mới được ghi và đọc xác nhận từ NVS; ACK applied và state kế tiếp cùng chứa config/reference mới.
 
@@ -61,11 +61,13 @@ Mọi lệnh có `schema_version`, `device_id`, `command_id`, `command`, `target
 | START | `session_id`, `mode:measurement_only/reference`, `preflight_timeout_ms:5000` | IDLE, đủ sensor/cấu hình/hướng lắp/tín hiệu; chế độ chẩn đoán cho phép một MPU; reference mode cần mốc |
 | STOP | `session_id` | Chỉ dừng đúng phiên RUNNING |
 | SET_REFERENCE | `reference_rev`, `capture:current_stable`, `posture:seated/standing` | IDLE; lấy mốc theo hướng dẫn, mặc định tư thế ngồi nếu request cũ bỏ qua |
-| SET_REMINDER | `enabled:boolean`; tùy chọn `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms` | Bật cần có reference; ngưỡng kích hoạt > ngưỡng nhả ≥0; `pulse_ms` 20–1000; `cooldown_ms` ≥ `pulse_ms`; thời gian tối đa 3600000 ms |
-| TEST_VIBRATION | `duration_ms`, 20–1000 | Xung hữu hạn; retry cùng command ID/nội dung không rung lặp |
+| SET_REMINDER | `enabled:boolean`; tùy chọn `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms` | Bật cần có reference; ngưỡng kích hoạt > ngưỡng nhả ≥0; `pulse_ms` 20–2000; `cooldown_ms` ≥ `pulse_ms`; thời gian tối đa 3600000 ms |
+| TEST_VIBRATION | `duration_ms`, 20–2000 | Xung hữu hạn; retry cùng command ID/nội dung không rung lặp |
 | CONFIG | `publish_interval_ms`, 50–5000 | Chỉ đổi nhịp truyền, không đổi thời gian tích lũy |
 
 Node-RED chỉ cho một command pending/device. Đổi geometry/calibration/reference/algorithm khi RUNNING bị từ chối; snapshot phiên bất biến. Chưa có API chỉnh geometry/calibration từ backend: firmware phải cung cấp config đã xác nhận qua state trước khi START.
+
+Firmware nhận mốc cá nhân công bố `config.personal_reference_supported:true`. Backend lấy mốc của chủ tài khoản từ Firebase, gắn `START.personal_reference` gồm `reference_rev`, `calibration_rev`, `geometry_rev`, `posture:"seated"`, `pitch_deg` (bốn góc), `relative_deg` và `source:"personal_calibration"`, với `mode:"reference"`. Firmware kiểm tra revision và các góc, yêu cầu đủ bốn MPU trong preflight, rồi dùng mốc đó cho RMS và nhắc rung trong đúng phiên. Mốc không ghi vào NVS. State/data của phiên công bố cùng `reference_rev`; state IDLE sau phiên trở lại cấu hình thiết bị. Khi `diagnostic_only:true`, vẫn giữ `mounting_confirmed:false` và `distances_mm:null`; chỉ cho reference góc nếu capability trên và `reference.source` đúng. Firmware cũ không có capability tiếp tục nhận phiên cá nhân ở chế độ `measurement_only`.
 
 ## ACK
 
@@ -85,17 +87,17 @@ Timeout backend là `unknown`, không tự mở phiên khác. Retry nguyên enve
 
 ## Telemetry data
 
-Ngoài envelope/phiên: `sample_seq`, `telemetry_seq`, năm trường revision/version khớp snapshot; `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `curve_valid`, `metric_valid`, `curve`.
+Ngoài envelope/phiên: `sample_seq`, `telemetry_seq`, năm trường revision/version khớp snapshot; `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `curve_valid`, `metric_valid`, `deviation:{metric,metric_version,value_deg}`, `curve`. Metric mới dùng `rms_reference_deviation`, `metric_version:1`.
 
 Firmware ESP32 gửi một cluster cố định 5 mẫu (xấp xỉ 10 cluster/giây ở nhịp SensorTask 20 ms). `pitch_deg` là circular mean trong cluster; góc được chuẩn hóa [-180,180). Relative là `[wrap(θ1−θ2),wrap(θ2−θ3),wrap(θ3−θ4)]`; validator cho dung sai số học 0,05°. Đây là dung sai kiểm tra payload, không là sai số phần cứng đã chứng minh. Quality thuộc OK/MISSING/READ_ERROR/MOTION/STALE/WARMING_UP. Pitch null khi không đủ 5/5 mẫu tốt cho sensor đó; relative null khi một đầu không hợp lệ.
 
 Telemetry cluster có `message_id` bất biến, `sample_seq_first`, `sample_seq` (mẫu cuối), `telemetry_seq`, `cluster_start_mono_us`, `cluster_end_mono_us`, `sample_count:5`, `sensor_valid_count[4]` và `sample_gap_before`. Khoảng sequence phải đúng 5 mẫu liên tiếp. Gap hoặc thiếu mẫu không được trộn qua ranh giới cluster; cluster dở dang bị bỏ, cluster kế tiếp đánh dấu gap. Backend lưu từng cluster bền vững theo khóa xác định trước khi gửi receipt. Cùng message ID/nội dung được receipt lại; cùng ID khác nội dung bị từ chối.
 
-Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor, mode reference và reference/calibration/geometry khớp snapshot phiên. Firmware tính `deviation.value_deg = abs(wrap(P1-reference.P1))`; mode measurement_only luôn có `metric_valid:false`. Summary tính thời lượng/histogram metric từ các khoảng giữa cluster liên tiếp còn hợp lệ. Backend không tự dựng curve thay dữ liệu lỗi.
+Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor, mode reference và reference/calibration/geometry khớp snapshot phiên. Firmware tính từng `e_i = wrap(P_i - R_i)` rồi `D_RMS = sqrt((e_1² + e_2² + e_3² + e_4²) / 4)` độ; `wrap()` chuẩn hóa về `[-180°,180°)`. Cả bốn góc hiện tại và cả bốn góc reference phải hữu hạn; thiếu bất kỳ sensor/reference nào thì `metric_valid:false`, `deviation:null`, không tính RMS từng phần. mode measurement_only luôn có `metric_valid:false`. Summary tính thời lượng/histogram metric từ các khoảng giữa cluster liên tiếp còn hợp lệ. Backend không tự dựng curve thay dữ liệu lỗi.
 
 ## Summary/final
 
-Trường bắt buộc: `message_id`, `summary_seq`, `last_sample_seq`, `coverage_start_mono_us`, `coverage_end_mono_us`, `elapsed_ms`, `valid_measurement_ms`, `valid_metric_ms`, `invalid_ms`, `histogram_ms[6]`, `is_final`.
+Summary mới gắn `metric:"rms_reference_deviation"`, `metric_version:1` để định danh histogram. Bản cũ `upper_reference_deviation` không version là P1-only legacy; không đổi nhãn hay migration phá huỷ. Trường bắt buộc: `message_id`, `summary_seq`, `last_sample_seq`, `coverage_start_mono_us`, `coverage_end_mono_us`, `elapsed_ms`, `valid_measurement_ms`, `valid_metric_ms`, `invalid_ms`, `histogram_ms[6]`, `is_final`.
 
 `valid_measurement_ms + invalid_ms = elapsed_ms`; `valid_metric_ms ≤ valid_measurement_ms`; tổng histogram bằng valid metric time. Các bin là [0,5), [5,10), [10,15), [15,20), [20,25), [25,+∞). Thời lượng do ESP32 tính từ dt mẫu hợp lệ, không lấy số gói MQTT nhân publish interval.
 

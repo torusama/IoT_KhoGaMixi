@@ -52,7 +52,9 @@ class HistoryDataService {
       const sessions=records.map(normalizeSession).filter(s=>s.id&&finite(s.start)&&finite(s.end)&&s.end>=s.start&&s.meta.status!=='rejected'&&s.simulated===(source==='simulated')&&
         (query.completed_only!=='1'||!s.incomplete)).sort((a,b)=>a.start-b.start);
       const candidates=sessions.filter(s=>range.preset==='all'||range.preset==='session'||(s.end>=range.previousFrom&&s.start<range.to));
-      const groups=[...new Map(candidates.map(s=>[this.groupId(s),{id:this.groupId(s),reference:s.config.reference_rev,calibration:s.config.calibration_rev,threshold:s.threshold,mode:s.meta.mode}])).values()];
+      const groups=[...new Map(candidates.map(s=>[this.groupId(s),{id:this.groupId(s),reference:s.config.reference_rev,
+        calibration:s.config.calibration_rev,threshold:s.threshold,mode:s.meta.mode,metric:s.metric,metricVersion:s.metricVersion,
+        metricLabel:s.metric==='rms_reference_deviation'?'RMS bốn cảm biến':s.metric==='upper_reference_deviation'?'P1-only (lịch sử cũ)':null}])).values()];
       const selected=candidates.filter(s=>!query.group||this.groupId(s)===query.group);
       if(range.preset==='all'&&selected.length){range.from=selected[0].start;range.previousFrom=0;range.previousTo=0;range.label=`${dayKey(range.from)} → ${dayKey(range.to-1)}`;}
       let currentIds,previousIds;
@@ -156,7 +158,10 @@ class HistoryDataService {
       return {version:1,updatedAt:this.service.now(),storage:this.store.kind,source,deviceId,range,grouping,groups,
         current,previous,comparison:compare,insights:notes,vibration,warnings,
         sessions:selected.map(s=>({id:s.id,start:s.start,end:s.end,group:this.groupId(s),incomplete:s.incomplete,validMs:s.totals.validMs})),
-        definitions:{metric:'upper_reference_deviation',ratioDenominator:'valid_metric_ms',eventRateDenominator:'valid_measurement_ms',event:'prolonged',posture:'posture = khoảng vượt ngưỡng, không đồng nghĩa lệch kéo dài',timezone:range.timezone,week:'Thứ Hai – Chủ nhật',angles:'Trung bình/độ lệch chuẩn tròn có trọng số thời gian; trung vị từ histogram 1° nếu có.'}};
+        definitions:{metric:'rms_reference_deviation',metricVersion:1,legacyMetric:'upper_reference_deviation',
+          ratioDenominator:'valid_metric_ms',eventRateDenominator:'valid_metric_ms',event:'prolonged',
+          posture:'posture = khoảng vượt ngưỡng, không đồng nghĩa lệch kéo dài',timezone:range.timezone,
+          week:'Thứ Hai – Chủ nhật',angles:'Trung bình/độ lệch chuẩn tròn có trọng số thời gian; trung vị từ histogram 1° nếu có.'}};
     },query.refresh==='1');
   }
   async detail(sessionId,query={}) {

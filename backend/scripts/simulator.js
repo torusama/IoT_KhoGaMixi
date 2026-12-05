@@ -44,8 +44,8 @@ function simulatedSample(scenario, state, seconds, posture) {
     if (scenario === 'exercise') {
       if (phase >= 7 && phase < 8) return null;
       if (phase >= 4 && phase < 5) quality[2] = 'MISSING';
-      pitch[0] += phase >= 2 && phase < 10 ? 20 : 0;
-      pitch[1] += phase >= 2 && phase < 10 ? 5 : 0;
+      pitch[0] += phase >= 2 && phase < 10 ? 30 : 0;
+      pitch[1] += phase >= 2 && phase < 10 ? 15 : 0;
     } else pitch[0] += 8 * Math.sin(seconds / 4);
   } else if (scenario === 'unstable') {
     pitch[3] += 8 * Math.sin(seconds * 6);
@@ -203,7 +203,7 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
       reminderConfig = next; badSinceUs = 0; automaticPulseUntilUs = 0;
     } else if (command.command === 'CONFIG') interval = command.publish_interval_ms;
     else if (command.command === 'TEST_VIBRATION') {
-      if (!Number.isSafeInteger(command.duration_ms) || command.duration_ms < 20 || command.duration_ms > 1000)
+      if (!Number.isSafeInteger(command.duration_ms) || command.duration_ms < 20 || command.duration_ms > 2000)
         return finish(command, 'rejected', 'INVALID_COMMAND');
       if (mono() < testPulseUntilUs || mono() < automaticPulseUntilUs) return finish(command, 'rejected', 'MOTOR_BUSY');
       testPulseUntilUs = mono() + command.duration_ms * 1000;

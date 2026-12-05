@@ -1,6 +1,8 @@
 'use strict';
 const { normalizeSession, intervalPieces, configurationKey } = require('./adapter');
-const { evaluateFrame, MAX_SAMPLE_GAP_US } = require('../logic/reference');
+const {
+  evaluateFrame, evaluateLegacyP1Frame, LEGACY_P1_METRIC, MAX_SAMPLE_GAP_US
+} = require('../logic/reference');
 const { emptyTotals, mergeTotals } = require('./statistics');
 const { isAutomatic, eventAnchor, DEFAULTS } = require('./vibration');
 
@@ -18,7 +20,8 @@ class AnalyticsRecorder {
     return this.sessions.get(id);
   }
   async record(record,frame,flush=false) {
-    const session=normalizeSession(record), state=await this.state(record);
+    const metricHint=frame.deviation??(frame.metric_valid===true?{metric:LEGACY_P1_METRIC}:undefined);
+    const session=normalizeSession(record,metricHint), state=await this.state(record);
     if(state.previous && frame.t_mono_us<=state.previous.t_mono_us){
       if(state.dirtyDays.size)await this.flush(session.id,state);
       return;
@@ -27,7 +30,8 @@ class AnalyticsRecorder {
       if(!state.days.has(piece.day)) state.days.set(piece.day,await this.store.get(`sessions/${session.id}/analytics_v1/days/${piece.day}`) || emptyTotals());
       mergeTotals(state.days.get(piece.day),piece.totals);
       if(piece.totals.metricMs>0 && !Number.isFinite(session.threshold)) {
-        const deviation=evaluateFrame(state.previous,session.config,session.meta.mode).deviation?.value_deg;
+        const evaluate=session.metric===LEGACY_P1_METRIC?evaluateLegacyP1Frame:evaluateFrame;
+        const deviation=evaluate(state.previous,session.config,session.meta.mode).deviation?.value_deg;
         if(state.unknownSegments.length<1000)state.unknownSegments.push({day:piece.day,ms:piece.ms,deviation});else state.unknownLost=true;
       }
       const day=state.days.get(piece.day);day.firstAt=Math.min(day.firstAt??piece.start,piece.start);day.lastAt=Math.max(day.lastAt??piece.end,piece.end);
@@ -62,13 +66,15 @@ class AnalyticsRecorder {
   }
   async summary(record,message) {
     if(!this.sessions.has(record.meta.session_id) && !await this.store.get(`sessions/${record.meta.session_id}/analytics_v1/state`))return;
+    const metricSession=normalizeSession({...record,final:message,latest_summary:message});
     const state=await this.state(record),threshold=message.deviation_stats?.threshold_deg;
     if(Number.isFinite(threshold)&&state.unknownSegments.length) {
       for(const segment of state.unknownSegments) {
         if(!state.days.has(segment.day))state.days.set(segment.day,await this.store.get(`sessions/${record.meta.session_id}/analytics_v1/days/${segment.day}`)||emptyTotals());
         const bucket=state.days.get(segment.day);
         if(segment.deviation>=threshold)bucket.aboveMs+=segment.ms;
-        bucket.aboveKnown=!state.unknownLost;bucket.groups=[configurationKey(record.config_snapshot,threshold,record.meta.mode)];
+        bucket.aboveKnown=!state.unknownLost;bucket.groups=[configurationKey(record.config_snapshot,threshold,record.meta.mode,
+          metricSession.metric,metricSession.metricVersion)];
         state.dirtyDays.add(segment.day);
       }
       state.unknownSegments=[];

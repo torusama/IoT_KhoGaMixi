@@ -1,6 +1,6 @@
 'use strict';
 const { assert, AppError } = require('../../logic/errors');
-const { METRIC, POSTURES, relativeAngles } = require('../../logic/reference');
+const { METRIC, METRIC_VERSION, LEGACY_P1_METRIC, POSTURES, relativeAngles } = require('../../logic/reference');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
@@ -19,7 +19,7 @@ function validateReminderConfig(value, code = 'INVALID_MESSAGE') {
     typeof value.enabled === 'boolean' && finite(value.trigger_deg) && value.trigger_deg > 0 && value.trigger_deg <= 180 &&
     finite(value.release_deg) && value.release_deg >= 0 && value.release_deg < value.trigger_deg &&
     Number.isSafeInteger(value.hold_ms) && value.hold_ms >= 0 && value.hold_ms <= 3600000 &&
-    Number.isSafeInteger(value.pulse_ms) && value.pulse_ms >= 20 && value.pulse_ms <= 1000 &&
+    Number.isSafeInteger(value.pulse_ms) && value.pulse_ms >= 20 && value.pulse_ms <= 2000 &&
     Number.isSafeInteger(value.cooldown_ms) && value.cooldown_ms >= value.pulse_ms && value.cooldown_ms <= 3600000,
   code, 'Invalid reminder configuration');
   return value;
@@ -51,12 +51,13 @@ function configSnapshot(value) {
   for (const key of ['config_rev', 'geometry_rev', 'calibration_rev', 'algorithm_version']) id(value[key], key);
   assert(value.reference_rev === null || (typeof value.reference_rev === 'string' && ID.test(value.reference_rev)), 'INVALID_CONFIG', 'Invalid reference revision');
   if (value.reference_rev !== null) id(value.reference_rev, 'reference_rev');
-  for (const key of ['diagnostic_only', 'reference_supported', 'vibration_supported', 'email_events_supported']) {
+  for (const key of ['diagnostic_only', 'reference_supported', 'personal_reference_supported', 'vibration_supported', 'email_events_supported']) {
     if (value[key] !== undefined) assert(typeof value[key] === 'boolean', 'INVALID_CONFIG', `Invalid ${key}`);
   }
   if (value.diagnostic_only === true) {
-    assert(value.distances_mm === null && value.mounting_confirmed === false && value.reference_rev === null,
-      'INVALID_CONFIG', 'Diagnostic configuration requires unconfirmed mounting and no geometry or reference');
+    assert(value.distances_mm === null && value.mounting_confirmed === false && (value.reference_rev === null ||
+      value.personal_reference_supported === true && value.reference?.source === 'personal_calibration'),
+      'INVALID_CONFIG', 'Diagnostic configuration requires unconfirmed geometry; only a personal angle reference is allowed');
   } else array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
   array(value.sensor_map, 4, n => Number.isInteger(n) && n >= 0 && n < 8, 'sensor_map');
   assert(new Set(value.sensor_map).size === 4, 'INVALID_CONFIG', 'Duplicate sensor channels');
@@ -172,11 +173,13 @@ function validateMessage(topic, raw) {
       }
       if (message.deviation !== undefined) {
         const value = message.deviation;
-        assert(message.metric_valid ? value?.metric === METRIC && finite(value.value_deg) && value.value_deg >= 0 && value.value_deg <= 180 : value === null,
+        const metricMatches = value?.metric === METRIC && value.metric_version === METRIC_VERSION ||
+          value?.metric === LEGACY_P1_METRIC && value.metric_version === undefined;
+        assert(message.metric_valid ? metricMatches && finite(value.value_deg) && value.value_deg >= 0 && value.value_deg <= 180 : value === null,
           'INVALID_MESSAGE', 'Invalid deviation');
       }
-      if (message.message_id !== undefined) assert(message.metric_valid ? message.deviation != null : message.deviation === null,
-        'INVALID_MESSAGE', 'Cluster deviation must match metric validity');
+      assert(message.metric_valid ? message.deviation != null : message.deviation === null,
+        'INVALID_MESSAGE', 'Deviation must match metric validity');
       if (message.curve_valid) {
         assert(message.curve && same(message.curve.order, ['P4', 'P3', 'P2', 'P1']), 'INVALID_MESSAGE', 'Invalid curve order');
         array(message.curve.nodes_mm, 4, p => Array.isArray(p) && p.length === 2 && p.every(finite), 'curve nodes');
@@ -202,9 +205,18 @@ function validateMessage(topic, raw) {
           const stats = message.deviation_stats;
           id(stats.reference_rev, 'reference_rev');
           integer(stats.above_threshold_ms, 'above_threshold_ms'); integer(stats.posture_event_count, 'posture_event_count');
-          assert(stats.metric === METRIC && finite(stats.threshold_deg) && stats.threshold_deg > 0 && stats.threshold_deg <= 180 &&
+          const metricMatches = stats.metric === METRIC && stats.metric_version === METRIC_VERSION ||
+            stats.metric === LEGACY_P1_METRIC && stats.metric_version === undefined;
+          assert(metricMatches && finite(stats.threshold_deg) && stats.threshold_deg > 0 && stats.threshold_deg <= 180 &&
             stats.above_threshold_ms <= message.valid_metric_ms, 'INVALID_SUMMARY', 'Invalid deviation stats');
+          if (message.metric !== undefined) assert(stats.metric === message.metric &&
+            stats.metric_version === message.metric_version, 'INVALID_SUMMARY', 'Summary metric metadata disagrees');
         }
+        if (message.metric !== undefined) {
+          assert(message.metric === METRIC && message.metric_version === METRIC_VERSION ||
+            message.metric === LEGACY_P1_METRIC && message.metric_version === undefined,
+          'INVALID_SUMMARY', 'Unknown metric identifier or version');
+        } else assert(message.metric_version === undefined, 'INVALID_SUMMARY', 'Metric version requires an identifier');
       } else {
         id(message.event_id, 'event_id'); integer(message.event_seq, 'event_seq');
         assert(['posture', 'reminder', 'prolonged', 'data_gap'].includes(message.type), 'INVALID_EVENT', 'Invalid event type');
@@ -219,6 +231,8 @@ function validateMessage(topic, raw) {
           id(message.ended_reason, 'ended_reason');
         }
         if (message.reference_rev !== undefined) id(message.reference_rev, 'reference_rev');
+        if (message.metric === METRIC) assert(message.metric_version === METRIC_VERSION, 'INVALID_EVENT', 'Unknown RMS metric version');
+        else if (message.metric === LEGACY_P1_METRIC) assert(message.metric_version === undefined, 'INVALID_EVENT', 'Invalid legacy metric version');
         if (message.threshold_deg !== undefined) assert(finite(message.threshold_deg) && message.threshold_deg > 0 && message.threshold_deg <= 180, 'INVALID_EVENT', 'Invalid event threshold');
         for (const field of ['vibrated_at_mono_us','triggered_at_mono_us']) if (message[field] !== undefined) {
           integer(message[field],field,message.started_at_mono_us);

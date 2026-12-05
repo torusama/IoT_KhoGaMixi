@@ -142,7 +142,7 @@
     </section>
     <section v-if="page==='Settings' && alertPrefs && !setupRequired" class="card account-panel">
       <h2>Cảnh báo qua email</h2>
-      <p>Gửi đến {{account.email}} khi góc lưng trên lệch liên tục so với tư thế đã lưu trong một phiên đo thật.</p>
+      <p>Gửi đến {{account.email}} khi độ lệch tư thế vượt ngưỡng liên tục trong một phiên đo thật.</p>
       <p class="muted">Với firmware F07, ngưỡng và thời gian mới áp dụng từ phiên sau. Email là lời nhắc tư thế, không phải thông báo cấp cứu.</p>
       <p v-if="!account.mail_configured" class="muted">Máy chủ chưa cấu hình gửi email.</p>
       <form class="account-form" @submit.prevent="saveAlertPreferences">
@@ -367,7 +367,7 @@
       <p v-if="s.mode==='connected'">Dữ liệu phiên: {{chosen.saved?'Đã lưu bản tổng hợp cuối':'Chưa có bản tổng hợp cuối'}}</p>
       <div class="grid metrics"><div class="card"><small>Thời gian phiên</small><strong>{{duration(elapsed(chosen))}}</strong></div><div class="card"><small>Đo hợp lệ</small><strong>{{duration(chosen.validMs)}}</strong></div><div v-if="s.mode==='connected'" class="card"><small>Thiếu dữ liệu</small><strong>{{duration(chosen.invalidMs)}}</strong></div><div class="card"><small>Sự kiện vượt ngưỡng</small><strong>{{chosen.events ?? '—'}}</strong><p v-if="chosen.deviationStats">Ngưỡng {{degrees(chosen.deviationStats.threshold_deg)}}</p></div><div v-if="s.mode==='demo'" class="card"><small>Nhắc rung</small><strong>{{chosen.vibrations || 0}}</strong><p>Số lần mô phỏng</p></div></div>
       <div class="grid two"><div class="card"><h2>Diễn biến góc trong phiên</h2><p>Pitch bốn cảm biến · dữ liệu đã lưu</p><svg class="timeline" viewBox="0 0 600 180" preserveAspectRatio="none"><line x1="0" y1="90" x2="600" y2="90" stroke="#dbe4ea"/><path v-for="i in 4" :key="i" :d="historyLine(chosen,i-1)" fill="none" :stroke="colors[i-1]" stroke-width="2.5"/></svg><div class="legend"><span v-for="i in 4" :key="i" :style="{color:colors[i-1]}">P{{i}}　</span></div><div class="chart-axis"><span>{{date(chosen.started)}}</span><span>{{date(chosen.ended)}}</span></div></div>
-      <div class="card"><h2>Phân bố độ lệch P1</h2><p>Thời lượng có độ lệch hợp lệ · {{duration(binTotal)}}</p><div v-if="!binTotal" class="empty">Chưa có thời lượng so với mốc.</div><div v-else v-for="(b,i) in bins" :key="i" class="bin"><span>{{['0–&lt;5°','5–&lt;10°','10–&lt;15°','15–&lt;20°','20–&lt;25°','≥25°'][i]}}</span><div><i :style="{width:(100*b/binTotal)+'%'}"></i></div><span>{{(b/60000).toFixed(2)}} phút · {{(100*b/binTotal).toFixed(1)}}%</span></div><p class="muted">Các nhóm góc chỉ để quan sát, không phải đánh giá y khoa.</p></div></div>
+      <div class="card"><h2>Phân bố độ lệch so với mốc</h2><p>{{chosen.metricLabel || 'Không rõ phiên bản metric'}} · đơn vị độ · thời lượng hợp lệ {{duration(binTotal)}}</p><div v-if="!chosen.metricLabel || !binTotal" class="empty">Không có phân bố được xác định metric cho phiên này.</div><div v-else v-for="(b,i) in bins" :key="i" class="bin"><span>{{['0–&lt;5°','5–&lt;10°','10–&lt;15°','15–&lt;20°','20–&lt;25°','≥25°'][i]}}</span><div><i :style="{width:(100*b/binTotal)+'%'}"></i></div><span>{{(b/60000).toFixed(2)}} phút · {{(100*b/binTotal).toFixed(1)}}%</span></div><p class="muted">Các nhóm góc chỉ để quan sát, không phải đánh giá y khoa.</p></div></div>
       <div v-if="chosen.cursors?.samples" class="actions"><button class="secondary" @click="loadOlder('samples')">Tải mẫu góc cũ hơn</button></div>
       <div v-if="s.mode==='connected'" class="card"><h2>Thống kê góc</h2><p>Trung bình theo thời lượng đo hợp lệ.</p><div class="grid pitch">
         <div v-for="(stat,i) in savedAngles" :key="names[i]" class="angle-summary"><small>{{names[i]}}</small><strong>{{degrees(stat?.mean_deg)}}</strong><span>Nhỏ nhất {{degrees(stat?.min_deg)}} · Lớn nhất {{degrees(stat?.max_deg)}}</span></div>
@@ -417,7 +417,7 @@
   <template v-if="page==='Settings' && s.mode!=='connected'"><div class="grid two"><div class="card"><span class="eyebrow">THÔNG TIN THIẾT BỊ</span><h2>Thiết bị & cảm biến</h2><div class="info-row"><span>Device ID</span><b>{{s.deviceId||'—'}}</b></div><div class="info-row"><span>Kết nối</span><b>{{s.connection}}</b></div><div class="info-row"><span>Cập nhật gần nhất</span><b>{{date(s.updated)}}</b></div><div class="info-row" v-for="n in 4" :key="n"><span>Cảm biến P{{n}}</span><b>{{s.sensorStatus?.[n-1]==='ok'?'Hoạt động':'Không có dữ liệu'}}</b></div><p class="muted">Firmware và hiệu chuẩn sẽ hiển thị khi backend cung cấp.</p></div>
   <div class="card" v-if="s.reference"><h2>Tư thế đã lưu gần nhất</h2><div class="reference-grid"><div v-for="(pitch,i) in s.reference.pitch" :key="i"><small>P{{i+1}}</small><strong>{{degrees(pitch)}}</strong></div></div><p>Lưu lúc {{date(s.reference.timestamp)}}</p></div>
   <div class="card"><span class="eyebrow">THIẾT LẬP KHOẢNG CÁCH · DEMO</span><h2>Vị trí cảm biến</h2><p>Đơn vị mm. Cấu hình dưới đây chỉ ảnh hưởng mô phỏng.</p><div class="form-grid"><label v-for="(name,i) in ['d12 · P1–P2','d23 · P2–P3','d34 · P3–P4']" :key="name">{{name}}<input type="number" min="1" v-model.number="form.distances[i]" :disabled="s.mode!=='demo'"></label></div></div>
-  <div class="card"><span class="eyebrow">NHẮC NHỞ</span><h2>Chế độ rung</h2><p>Trạng thái: <b>{{s.reminder?'Đang bật':'Đang tắt'}}</b></p><div class="actions"><button @click="command('SET_REMINDER',{enabled:!s.reminder})" :disabled="!!s.pending">{{s.reminder?'Tắt':'Bật'}} nhắc rung</button><button class="secondary" @click="command('TEST_VIBRATION')" :disabled="!!s.pending">Kiểm tra rung</button></div><p>Các giá trị bên dưới là cấu hình demo, chưa gửi firmware.</p><label class="field">Chỉ số theo dõi<select v-model="form.metric" :disabled="s.mode!=='demo'"><option value="p1">Độ lệch Pitch P1 so với mốc</option><option value="q12">Thay đổi góc tương đối P1–P2</option><option value="q23">Thay đổi góc tương đối P2–P3</option><option value="q34">Thay đổi góc tương đối P3–P4</option></select></label><div class="form-grid"><label>Ngưỡng kích hoạt (°)<input type="number" min="1" v-model.number="form.trigger" :disabled="s.mode!=='demo'"></label><label>Ngưỡng kết thúc (°)<input type="number" min="0" v-model.number="form.release" :disabled="s.mode!=='demo'"></label><label>Thời gian duy trì (giây)<input type="number" min="0" v-model.number="form.hold" :disabled="s.mode!=='demo'"></label><label>Cooldown (giây)<input type="number" min="0" v-model.number="form.cooldown" :disabled="s.mode!=='demo'"></label></div><div class="info-row"><span>Chế độ viết bài · tạm dừng nhắc (demo)</span><button class="secondary small-button" @click="dispatch({kind:'writingMode',value:!s.writingMode})" :disabled="s.mode!=='demo'">{{s.writingMode?'Đang bật':'Đang tắt'}}</button></div><p class="muted">Chế độ viết chỉ là trạng thái minh họa, chưa điều khiển thiết bị.</p></div>
+  <div class="card"><span class="eyebrow">NHẮC NHỞ</span><h2>Chế độ rung</h2><p>Trạng thái: <b>{{s.reminder?'Đang bật':'Đang tắt'}}</b></p><div class="actions"><button @click="command('SET_REMINDER',{enabled:!s.reminder})" :disabled="!!s.pending">{{s.reminder?'Tắt':'Bật'}} nhắc rung</button><button class="secondary" @click="command('TEST_VIBRATION')" :disabled="!!s.pending">Kiểm tra rung</button></div><p>Các giá trị bên dưới là cấu hình demo, chưa gửi firmware.</p><p>RMS (P1?P4)</p><div class="form-grid"><label>Ngưỡng kích hoạt (°)<input type="number" min="1" v-model.number="form.trigger" :disabled="s.mode!=='demo'"></label><label>Ngưỡng kết thúc (°)<input type="number" min="0" v-model.number="form.release" :disabled="s.mode!=='demo'"></label><label>Thời gian duy trì (giây)<input type="number" min="0" v-model.number="form.hold" :disabled="s.mode!=='demo'"></label><label>Cooldown (giây)<input type="number" min="0" v-model.number="form.cooldown" :disabled="s.mode!=='demo'"></label></div><div class="info-row"><span>Chế độ viết bài · tạm dừng nhắc (demo)</span><button class="secondary small-button" @click="dispatch({kind:'writingMode',value:!s.writingMode})" :disabled="s.mode!=='demo'">{{s.writingMode?'Đang bật':'Đang tắt'}}</button></div><p class="muted">Chế độ viết chỉ là trạng thái minh họa, chưa điều khiển thiết bị.</p></div>
   <div class="card"><span class="eyebrow">THÔNG BÁO · DEMO</span><h2>Thông báo email</h2><p>Chỉ lưu lựa chọn mô phỏng, không gửi email.</p><label><input type="checkbox" v-model="form.emailEnabled" :disabled="s.mode!=='demo'"><span class="checkbox-mark" aria-hidden="true"><v-icon icon="mdi-check" size="15"></v-icon></span> Bật thông báo email</label><div class="form-grid"><label>Địa chỉ nhận<input type="email" placeholder="ban@example.com" v-model="form.email" :disabled="s.mode!=='demo'"></label><label>Lệch kéo dài (giây)<input type="number" min="1" v-model.number="form.emailHold" :disabled="s.mode!=='demo'"></label></div><p>Trạng thái gửi: chưa kết nối dịch vụ email.</p></div><div class="card"><h2>Lưu cấu hình demo</h2><p>Các thay đổi lưu trong bộ nhớ và mất khi khởi động lại. Cấu hình thiết bị thật đang chờ backend.</p><button @click="dispatch({kind:'demoSettings',value:form})" :disabled="s.mode!=='demo'">Lưu cấu hình demo</button></div></div></template>
   </template>
 </div><div v-else-if="!accountMode" class="spt empty">Đang tải dữ liệu…</div>
@@ -476,7 +476,7 @@ export default {
       formLoaded: false,
       form: {
         distances: [70, 70, 70], trigger: 15, release: 10, hold: 30,
-        cooldown: 60, emailHold: 180, metric: 'p1', emailEnabled: false, email: ''
+        cooldown: 60, emailHold: 180, metric: 'rms_reference_deviation', emailEnabled: false, email: ''
       },
       demoRates: [25, 23, 21, 24, 18, 15, 14],
       demoEvents: [5.2, 4.8, 4.2, 4.5, 3.5, 3.0, 2.8],
@@ -682,14 +682,15 @@ export default {
     bins() {
       const histogram = [0, 0, 0, 0, 0, 0];
       const session = this.chosen;
-      if (this.s.mode === 'connected') return session?.histogram ?? histogram;
+      if (this.s.mode === 'connected') return session?.metricLabel ? session.histogram ?? histogram : histogram;
       if (!session?.reference) return histogram;
       for (let index = 1; index < session.samples.length; index++) {
         const previousSample = session.samples[index - 1];
         const currentSample = session.samples[index];
         const elapsedMilliseconds = currentSample.t - previousSample.t;
         if (previousSample.pitch && currentSample.pitch && elapsedMilliseconds > 0 && elapsedMilliseconds <= 2000) {
-          const deviationDegrees = Math.abs(previousSample.pitch[0] - session.reference.pitch[0]);
+          const deviationDegrees = this.rmsReferenceDeviation(previousSample.pitch, session.reference.pitch);
+          if (deviationDegrees === null) continue;
           const binIndex = Math.min(5, Math.floor(deviationDegrees / 5));
           histogram[binIndex] += elapsedMilliseconds;
         }
@@ -701,6 +702,15 @@ export default {
 
   methods: {
     /* ACCOUNT_METHODS */,
+    rmsReferenceDeviation(pitch, reference) {
+      if (!Array.isArray(pitch) || pitch.length !== 4 || !Array.isArray(reference) || reference.length !== 4 ||
+        !pitch.every(Number.isFinite) || !reference.every(Number.isFinite)) return null;
+      const wrap = angle => ((angle + 180) % 360 + 360) % 360 - 180;
+      return Math.sqrt(pitch.reduce((sum, value, index) => {
+        const error = wrap(value - reference[index]);
+        return sum + error * error;
+      }, 0) / 4);
+    },
     mountTrends() {
       if (this.setupRequired) return;
       // Dashboard contains the full saved-session analysis; Demo stays isolated.
@@ -771,7 +781,7 @@ export default {
         const day=weekStart+(i-14)*86400000,start=day+Math.round((8+Math.random()*10)*3600000);
         const recorder=new Recorder({id:'demo_seed_'+day,start,reference:[0,0,0,0],simulateProlonged:true});
         const fraction=0.12+Math.random()*0.46,offset=Math.random()*(1-fraction),phase=Math.random()*6.28,boutCount=1+Math.floor(Math.random()*4);
-        const highAngle=18+Math.random()*14,lowAngle=2+Math.random()*8,direction=Math.random()<0.2?-1:1;
+        const highAngle=30+Math.random()*14,lowAngle=2+Math.random()*8,direction=Math.random()<0.2?-1:1;
         const ratios=[0.45+Math.random()*0.35,0.18+Math.random()*0.25,0.03+Math.random()*0.15];
         const duration=(18+Math.floor(Math.random()*25))*60000,count=duration/250;
         for(let n=0;n<=count;n++) {

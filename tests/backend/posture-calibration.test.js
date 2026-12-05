@@ -5,7 +5,7 @@ const { FileStore } = require('../../backend/integrations/firebase/store');
 const { AccountRuntime } = require('../../backend/logic/account-runtime');
 const { PostureCalibration } = require('../../backend/logic/posture-calibration');
 const { accountRoute } = require('../../backend/node-red/api');
-const { config, state, snapshot } = require('./helpers');
+const { config, state, snapshot, ack, data } = require('./helpers');
 const { relativeAngles } = require('../../backend/logic/reference');
 
 async function fixture() {
@@ -63,6 +63,50 @@ test('a new account starts without a baseline, captures actual MPU angles and fr
   assert.equal(command.payload.email_alert, undefined);
   assert.deepEqual((await f.service.sessionInfo(command.payload.session_id)).personal_reference, result.reference);
   assert.ok(f.published.every(item => !['SET_REMINDER', 'TEST_VIBRATION', 'SET_REFERENCE'].includes(item.command)));
+  await f.runtime.close();
+});
+
+test('personal-capable firmware gets the Firebase baseline frozen into START and evaluates all four MPU angles', async () => {
+  const f = await fixture();
+  const capable = { ...snapshot(), diagnostic_only:true, mounting_confirmed:false, distances_mm:null,
+    reference_supported:false, personal_reference_supported:true };
+  await f.feed(undefined,{config:capable});
+  await f.request('alice',undefined,'POST',{guided_confirmation:true});
+  for(let index=0;index<6;index++)await f.feed(undefined,{config:capable});
+  const baseline=(await f.request('alice')).reference;
+  assert.deepEqual(f.published,[],'Setup still does not send motor or reference commands');
+  const command=await f.request('alice','/devices/esp32_01/commands','POST',{
+    command:'START',command_id:'start_personal_rms',personal_calibration:true,
+    personal_reference:{pitch_deg:[0,0,0,0]},mode:'measurement_only'
+  });
+  assert.equal(command.payload.mode,'reference');
+  assert.equal(f.service.device('esp32_01').state.config.reference_rev,null,'Preparing START must not replace the device-global reference');
+  assert.deepEqual(command.payload.personal_reference.pitch_deg,baseline.pitch_deg,'The browser cannot choose the reference angles');
+  const session=await f.service.sessionInfo(command.payload.session_id);
+  assert.deepEqual(session.personal_reference,baseline);
+  assert.equal(session.config_snapshot.reference_rev,baseline.reference_rev);
+  assert.equal(session.config_snapshot.mounting_confirmed,false,'An angle reference does not invent physical geometry');
+  assert.equal(session.config_snapshot.distances_mm,null);
+  await f.runtime.ingest('posture/esp32_01/ack',ack(command,{config:session.config_snapshot}),{});
+  await f.feed(undefined,{config:session.config_snapshot,wire:{state:'RUNNING',session_id:command.payload.session_id,idle_sample:null}});
+  const pitch=baseline.pitch_deg.map((angle,index)=>angle+(index===2?20:0));
+  const frame=data(command,{t_mono_us:10000000,curve_valid:false,curve:null,reference_rev:baseline.reference_rev,
+    pitch_deg:pitch,relative_deg:relativeAngles(pitch),metric_valid:true,
+    deviation:{metric:'rms_reference_deviation',metric_version:1,value_deg:10}});
+  await f.runtime.ingest('posture/esp32_01/data',frame,{});
+  assert.equal(f.service.device('esp32_01').telemetry.deviation.value_deg,10);
+  await assert.rejects(f.runtime.ingest('posture/esp32_01/data',{
+    ...frame,telemetry_seq:2,sample_seq:11,reference_rev:'old_wearer_reference'
+  },{}),{code:'CONFIG_MISMATCH'});
+  await f.runtime.close();
+});
+
+test('a personal session cannot use a baseline for another sensor configuration', async () => {
+  const f=await fixture();
+  await f.feed(undefined,{config:{...snapshot(),personal_reference_supported:true}});
+  await assert.rejects(f.service.command('esp32_01',{command:'START',mode:'reference'},{personalReference:{
+    device_id:'esp32_01',reference_rev:'personal_stale',calibration_rev:'old_calibration',geometry_rev:'g_1',pitch_deg:[0,0,0,0]
+  }}),{code:'REFERENCE_STALE'});
   await f.runtime.close();
 });
 

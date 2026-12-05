@@ -11,6 +11,7 @@
 #include "device_config.h"
 #include "cluster_retry.h"
 #include "measurement.h"
+#include "reference_deviation.h"
 #include "reference_store.h"
 #include "sensor_setup.h"
 
@@ -38,8 +39,8 @@ constexpr uint64_t HeartbeatUs = 1000000;
 constexpr uint64_t RetryUs = 5000000;
 constexpr uint64_t ReceiptRetryUs = ClusterReceiptRetryUs;
 constexpr uint64_t PreflightStableUs = 200000;
-constexpr size_t CommandSize = 640;
-constexpr size_t MessageSize = 1400;
+constexpr size_t CommandSize = 1536;
+constexpr size_t MessageSize = 2048;
 constexpr size_t IdSize = 65;
 
 enum class Phase { Idle, Preflight, Running, Stopping };
@@ -101,6 +102,8 @@ uint64_t lastLiveAt = 0;
 uint64_t lastLiveSequence = 0;
 SensorCluster pendingTelemetryCluster;
 StoredReference storedReference = {};
+StoredReference personalSessionReference = {};
+bool personalSessionReferenceActive = false;
 ReminderConfig reminderConfig = DefaultReminderConfig;
 ProcessingResult referenceProgress = {};
 Phase phase = Phase::Idle;
@@ -186,11 +189,22 @@ void envelope(JsonDocument &doc, uint64_t time) {
 #endif
 }
 
+const StoredReference *activeReference() {
+    if (personalSessionReferenceActive && phase != Phase::Idle) return &personalSessionReference;
+    return referenceAvailable ? &storedReference : nullptr;
+}
+
+bool activeReferenceMatches() {
+    const StoredReference *reference = activeReference();
+    return reference && (personalSessionReferenceActive || !diagnostic) &&
+        !strcmp(reference->calibrationRev, CalibrationRev) && !strcmp(reference->geometryRev, geometryRev);
+}
+
 void revisions(JsonObject object) {
     object["config_rev"] = configRev;
     object["geometry_rev"] = geometryRev;
     object["calibration_rev"] = CalibrationRev;
-    if (referenceAvailable) object["reference_rev"] = storedReference.referenceRev;
+    if (activeReference()) object["reference_rev"] = activeReference()->referenceRev;
     else object["reference_rev"] = nullptr;
     object["algorithm_version"] = AlgorithmVersion;
 }
@@ -213,9 +227,19 @@ void angles(JsonObject object, const SensorFrame &frame) {
 
 bool publish(const char *topic, const JsonDocument &doc, bool retained = false) {
     char payload[MessageSize];
+    const size_t expectedSize = measureJson(doc);
+    if (doc.overflowed() || expectedSize == 0 || expectedSize >= sizeof(payload)) {
+        Serial.printf("MQTT payload too large for %s: %u bytes (capacity %u)\n",
+            topic, static_cast<unsigned>(expectedSize), static_cast<unsigned>(sizeof(payload)));
+        return false;
+    }
     const size_t size = serializeJson(doc, payload, sizeof(payload));
-    return !doc.overflowed() && size > 0 && size < sizeof(payload) &&
-        mqtt.publish(topic, reinterpret_cast<const uint8_t *>(payload), size, retained);
+    if (size != expectedSize) {
+        Serial.printf("MQTT payload serialization truncated for %s: expected %u bytes, wrote %u\n",
+            topic, static_cast<unsigned>(expectedSize), static_cast<unsigned>(size));
+        return false;
+    }
+    return mqtt.publish(topic, reinterpret_cast<const uint8_t *>(payload), size, retained);
 }
 
 bool fresh(const SensorFrame &frame, uint64_t now) {
@@ -262,6 +286,7 @@ void addConfigSnapshot(JsonObject config) {
     config["diagnostic_only"] = diagnostic;
     config["mounting_confirmed"] = !diagnostic;
     config["reference_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
+    config["personal_reference_supported"] = true;
     config["email_events_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["vibration_supported"] = SPT_VIBRATION_ENABLED != 0;
     if (diagnostic) config["distances_mm"] = nullptr;
@@ -271,24 +296,26 @@ void addConfigSnapshot(JsonObject config) {
     }
     JsonArray sensorMap = config["sensor_map"].to<JsonArray>();
     for (uint8_t channel : SensorChannels) sensorMap.add(channel);
-    if (!referenceAvailable) {
+    const StoredReference *active = activeReference();
+    if (!active) {
         config["reference"] = nullptr;
         return;
     }
     JsonObject reference = config["reference"].to<JsonObject>();
-    reference["reference_rev"] = storedReference.referenceRev;
+    reference["reference_rev"] = active->referenceRev;
+    if (personalSessionReferenceActive && phase != Phase::Idle) reference["source"] = "personal_calibration";
     JsonArray pitch = reference["pitch_deg"].to<JsonArray>();
-    for (float value : storedReference.pitch) pitch.add(value);
+    for (float value : active->pitch) pitch.add(value);
     JsonArray relative = reference["relative_deg"].to<JsonArray>();
     for (uint8_t i = 0; i < 3; ++i) {
-        double delta = static_cast<double>(storedReference.pitch[i]) - storedReference.pitch[i + 1];
+        double delta = static_cast<double>(active->pitch[i]) - active->pitch[i + 1];
         if (delta >= 180) delta -= 360;
         if (delta < -180) delta += 360;
         relative.add(delta);
     }
-    reference["posture"] = storedReference.posture;
-    reference["calibration_rev"] = storedReference.calibrationRev;
-    reference["geometry_rev"] = storedReference.geometryRev;
+    reference["posture"] = active->posture;
+    reference["calibration_rev"] = active->calibrationRev;
+    reference["geometry_rev"] = active->geometryRev;
     JsonObject calibration = reference["calibration"].to<JsonObject>();
     calibration["profile"] = "imu_pitch_v1";
     JsonArray offsets = calibration["pitch_offsets_deg"].to<JsonArray>();
@@ -448,6 +475,8 @@ void summary(uint64_t end, bool final) {
     doc["coverage_start_mono_us"] = measurement.startedUs;
     doc["coverage_end_mono_us"] = end;
     doc["elapsed_ms"] = elapsed;
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["valid_measurement_ms"] = measurement.validMs;
     doc["valid_metric_ms"] = measurement.validMetricMs;
     doc["invalid_ms"] = elapsed - measurement.validMs;
@@ -489,7 +518,8 @@ void queuePendingEmailEvent() {
     doc["event_id"] = eventId;
     doc["event_seq"] = 1;
     doc["type"] = "prolonged";
-    doc["metric"] = "upper_reference_deviation";
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["started_at_mono_us"] = pendingEmailEvent.startedUs;
     doc["ended_at_mono_us"] = pendingEmailEvent.qualifiedUs;
     doc["ended_reason"] = "hold_met";
@@ -498,7 +528,7 @@ void queuePendingEmailEvent() {
     doc["vibrated"] = false;
     doc["notification_requested"] = true;
     doc["origin"] = "automatic";
-    doc["reference_rev"] = storedReference.referenceRev;
+    doc["reference_rev"] = activeReference()->referenceRev;
     doc["threshold_deg"] = emailThresholdDeg;
     if (enqueue(EventTopic, doc)) pendingEmailEvent = {};
 }
@@ -513,7 +543,8 @@ bool enqueueReminderEvent(const VibrationResult &result) {
     doc["event_id"] = eventId;
     doc["event_seq"] = 1;
     doc["type"] = "reminder";
-    doc["metric"] = "upper_reference_deviation";
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["started_at_mono_us"] = result.startedAtUs;
     doc["ended_at_mono_us"] = result.endedAtUs;
     doc["duration_ms"] = result.durationMs;
@@ -522,7 +553,7 @@ bool enqueueReminderEvent(const VibrationResult &result) {
     doc["vibrated_at_mono_us"] = result.startedAtUs;
     doc["notification_requested"] = false;
     doc["origin"] = "automatic";
-    doc["reference_rev"] = storedReference.referenceRev;
+    doc["reference_rev"] = activeReference()->referenceRev;
     doc["threshold_deg"] = result.thresholdDeg;
     if (!enqueue(EventTopic, doc)) return false;
     return true;
@@ -566,7 +597,8 @@ void sendTelemetry(uint64_t now) {
     doc["metric_valid"] = pendingTelemetryCluster.metricValid && measurementValid;
     if (pendingTelemetryCluster.metricValid && measurementValid) {
         JsonObject deviation = doc["deviation"].to<JsonObject>();
-        deviation["metric"] = "upper_reference_deviation";
+        deviation["metric"] = RmsReferenceDeviationMetric;
+        deviation["metric_version"] = RmsReferenceDeviationVersion;
         deviation["value_deg"] = pendingTelemetryCluster.deviation;
     } else doc["deviation"] = nullptr;
     if (!curveValid) doc["curve"] = nullptr;
@@ -601,7 +633,31 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         const char *mode = doc["mode"] | "";
         if (strcmp(mode, "measurement_only") && strcmp(mode, "reference"))
             return acknowledge(command, "rejected", "INVALID_COMMAND");
-        if (!strcmp(mode, "reference") && (!referenceAvailable || diagnostic ||
+        StoredReference personal = {};
+        const JsonVariantConst personalInput = doc["personal_reference"];
+        const bool usePersonal = !personalInput.isNull();
+        if (usePersonal) {
+            const char *revision = personalInput["reference_rev"] | "";
+            if (strcmp(mode, "reference") || !identifier(revision) ||
+                strcmp(personalInput["calibration_rev"] | "", CalibrationRev) ||
+                strcmp(personalInput["geometry_rev"] | "", geometryRev) ||
+                strcmp(personalInput["posture"] | "", "seated") ||
+                strcmp(personalInput["source"] | "", "personal_calibration"))
+                return acknowledge(command, "rejected", "REFERENCE_STALE");
+            const JsonArrayConst pitch = personalInput["pitch_deg"].as<JsonArrayConst>();
+            if (pitch.size() != 4) return acknowledge(command, "rejected", "INVALID_COMMAND");
+            for (uint8_t index = 0; index < 4; ++index) {
+                if (!pitch[index].is<float>()) return acknowledge(command, "rejected", "INVALID_COMMAND");
+                const float value = pitch[index].as<float>();
+                if (!isfinite(value) || value < -180 || value >= 180) return acknowledge(command, "rejected", "INVALID_COMMAND");
+                personal.pitch[index] = value;
+            }
+            strcpy(personal.referenceRev, revision);
+            strcpy(personal.calibrationRev, CalibrationRev);
+            strcpy(personal.geometryRev, geometryRev);
+            strcpy(personal.posture, "seated");
+        }
+        if (!strcmp(mode, "reference") && !usePersonal && (!referenceAvailable || diagnostic ||
             strcmp(storedReference.calibrationRev, CalibrationRev) || strcmp(storedReference.geometryRev, geometryRev)))
             return acknowledge(command, "rejected", "REFERENCE_REQUIRED");
         if (pendingTelemetry || !outboxFree()) return acknowledge(command, "rejected", "OUTBOX_FULL");
@@ -614,6 +670,8 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
             return acknowledge(command, "rejected", "INVALID_COMMAND");
 
         strcpy(sessionId, command.session);
+        personalSessionReference = personal;
+        personalSessionReferenceActive = usePersonal;
         referenceMode = !strcmp(mode, "reference");
         emailThresholdDeg = threshold;
         emailHoldSeconds = hold;
@@ -679,7 +737,7 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         if (!doc["enabled"].is<bool>()) return acknowledge(command, "rejected", "INVALID_COMMAND");
         ReminderConfig next = {};
         if (!readReminderConfig(doc, next)) return acknowledge(command, "rejected", "INVALID_CONFIG");
-        if (next.enabled && (!referenceAvailable || diagnostic))
+        if (next.enabled && !activeReferenceMatches())
             return acknowledge(command, "rejected", "REFERENCE_REQUIRED");
         if (actuatorCommand) return acknowledge(command, "rejected", "COMMAND_PENDING");
         VibrationCommand request = {};
@@ -981,7 +1039,7 @@ void handleSensorCluster(const SensorCluster &cluster) {
     if (phase == Phase::Preflight) {
         const uint64_t now = monoUs();
         if (cluster.startUs < commandAt || now >= preflightEnd || !fresh(frame, now)) return;
-        const bool valid = diagnostic ? hasValidSensor(frame) : hasCompleteMeasurement(frame);
+        const bool valid = diagnostic && !referenceMode ? hasValidSensor(frame) : hasCompleteMeasurement(frame);
         if (!valid) {
             stableSince = 0;
             return;
@@ -1002,12 +1060,10 @@ void handleSensorCluster(const SensorCluster &cluster) {
         ProcessingControl activate = {};
         activate.type = ProcessingControlType::SetSessionMetric;
         activate.sessionGeneration = nextGeneration;
-        activate.metricEnabled = referenceMode && !diagnostic && referenceAvailable &&
-            !strcmp(storedReference.calibrationRev, CalibrationRev) &&
-            !strcmp(storedReference.geometryRev, geometryRev);
+        activate.metricEnabled = referenceMode && activeReferenceMatches();
         activate.emailThresholdDeg = emailThresholdDeg;
         activate.emailHoldSeconds = emailHoldSeconds;
-        if (activate.metricEnabled) memcpy(activate.referencePitch, storedReference.pitch, sizeof(activate.referencePitch));
+        if (activate.metricEnabled) memcpy(activate.referencePitch, activeReference()->pitch, sizeof(activate.referencePitch));
         if (xQueueSend(processingQueues.controls, &activate, 0) != pdTRUE) {
             phase = Phase::Idle;
             *sessionId = '\0';
@@ -1026,14 +1082,11 @@ void handleSensorCluster(const SensorCluster &cluster) {
     }
     if ((phase != Phase::Running && phase != Phase::Stopping) || frame.sessionGeneration != runningGeneration) return;
     SensorCluster processed = cluster;
-    processed.metricValid = referenceMode && !diagnostic && referenceAvailable && hasCompleteMeasurement(processed) &&
-        !strcmp(storedReference.calibrationRev, CalibrationRev) && !strcmp(storedReference.geometryRev, geometryRev);
+    processed.metricValid = referenceMode && activeReferenceMatches();
     if (processed.metricValid) {
-        double delta = static_cast<double>(processed.pitch[0]) - storedReference.pitch[0];
-        while (delta >= 180) delta -= 360;
-        while (delta < -180) delta += 360;
-        processed.deviation = static_cast<float>(fabs(delta));
+        processed.metricValid = calculateRmsReferenceDeviation(processed, activeReference()->pitch, processed.deviation);
     }
+    if (!processed.metricValid) processed.deviation = NAN;
     if (cluster.metricValid != processed.metricValid ||
         (processed.metricValid && fabs(cluster.deviation - processed.deviation) > 0.05f)) {
         Serial.println("Processor metric disagrees with active session reference");

@@ -1,5 +1,5 @@
 'use strict';
-const { angleMean, evaluateFrame, MAX_SAMPLE_GAP_US, METRIC } = require('./reference');
+const { angleMean, evaluateFrame, MAX_SAMPLE_GAP_US, METRIC, METRIC_VERSION } = require('./reference');
 
 const EVENT_THRESHOLD_DEG = 15;
 
@@ -72,6 +72,7 @@ class SessionStats {
     const event = { number: ++this.nextEvent, event_seq: 1, type: kind === 'gap' ? 'data_gap' : kind,
       metric: kind === 'gap' ? 'measurement_quality' : METRIC, started_at_mono_us: timeUs, ended_at_mono_us: null,
       duration_ms: 0, peak_deg: peak, vibrated: false, notification_requested: false };
+    if (kind === 'posture') event.metric_version = METRIC_VERSION;
     if (kind === 'posture') {
       this.eventCount++;
       Object.assign(event, { threshold_deg: this.thresholdDeg, reference_rev: this.snapshot.reference_rev });
@@ -111,7 +112,7 @@ class SessionStats {
       histogram_ms: [...this.histogram],
       angle_stats: { pitch: angles.slice(0, 4), relative: angles.slice(4) },
       deviation_stats: this.mode === 'reference' ? {
-        metric: METRIC, reference_rev: this.snapshot.reference_rev, threshold_deg: this.thresholdDeg,
+        metric: METRIC, metric_version: METRIC_VERSION, reference_rev: this.snapshot.reference_rev, threshold_deg: this.thresholdDeg,
         above_threshold_ms: this.aboveMs, posture_event_count: this.eventCount
       } : null
     };

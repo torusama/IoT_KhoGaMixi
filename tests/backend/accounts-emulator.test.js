@@ -38,9 +38,9 @@ test('Firebase keeps personal calibration private and restores the measured angl
   await store.update({'device_owners/esp32_01':{uid:'alice',linked_at_ms:1}});
   let now=1000000;
   const runtime=await new AccountRuntime({store,config:testConfig,now:()=>now,accounts:{auth:{}},transport:{connected:true,async publish(){},async close(){}}}).init();
-  const {calibration}=await runtime.forUser('alice');
+  const {calibration,service}=await runtime.forUser('alice');
   const pitch=[15,10,-5,3];
-  const feed=async index=>{now+=1000;const time=1000000+index*1000000;await runtime.ingest('posture/esp32_01/state',testState({state_seq:index+1,t_mono_us:time,config:testSnapshot(),idle_sample:{t_mono_us:time,pitch_deg:pitch,relative_deg:relativeAngles(pitch),sensor_quality:['OK','OK','OK','OK']}}),{});};
+  const feed=async index=>{now+=1000;const time=1000000+index*1000000;await runtime.ingest('posture/esp32_01/state',testState({state_seq:index+1,t_mono_us:time,config:{...testSnapshot(),personal_reference_supported:true},idle_sample:{t_mono_us:time,pitch_deg:pitch,relative_deg:relativeAngles(pitch),sensor_quality:['OK','OK','OK','OK']}}),{});};
   await feed(0);
   await calibration.start('esp32_01',true);
   for(let index=1;index<=6;index++)await feed(index);
@@ -49,6 +49,11 @@ test('Firebase keeps personal calibration private and restores the measured angl
   const saved=await store.get('users/alice/posture_calibrations/esp32_01/current');
   saved.pitch_deg.forEach((angle,index)=>assert.ok(Math.abs(angle-pitch[index])<1e-8));
   assert.equal(await store.get('users/bob/posture_calibrations'),null);
+  const command=await service.command('esp32_01',{command:'START',mode:'reference'},{personalReference:saved});
+  const frozen=await store.get(`users/alice/sessions/${command.payload.session_id}`);
+  assert.deepEqual(frozen.personal_reference,saved);
+  assert.equal(frozen.config_snapshot.reference_rev,saved.reference_rev);
+  assert.deepEqual(command.payload.personal_reference.pitch_deg,saved.pitch_deg);
   const another=await new AccountRuntime({store,config:testConfig,accounts:{auth:{}},transport:{connected:true,async close(){}}}).init();
   assert.deepEqual(await (await another.forUser('alice')).calibration.current('esp32_01'),saved);
 });
