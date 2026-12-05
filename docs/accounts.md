@@ -44,6 +44,32 @@ Mã có hiệu lực 15 phút và chỉ dùng được một lần. Người v�
 
 Phiên đo cũ dưới `spt/sessions` vẫn nằm ở đường dẫn cũ. Account mode bắt đầu ghi dữ liệu mới từ lúc ghép và yêu cầu mở phiên đo mới cho ESP32 đã có phiên chạy trước đó.
 
+## Hiệu chỉnh tư thế chuẩn cá nhân
+
+Hướng dẫn chuẩn bị hiển thị lần lượt **Chân & ghế → Vai & cổ → Đai cảm biến**. Sau bước cuối, popup mở mô hình **3D lớn** để xoay/xem tư thế, kèm **2D thu nhỏ bên dưới**, số đo P1–P4 và nút **Hiệu chỉnh & lưu mốc**. Cả hai hình dùng cùng số đo MPU. Có thể đóng bằng nút X hoặc Escape rồi mở lại; lưu thành công hiển thị xác nhận trong popup và nút **Hoàn tất**. Các dấu tick hoàn tất và checkbox dùng chung icon `mdi-check`.
+
+Sau khi đăng nhập, tài khoản chưa có mốc được đưa vào màn hình thiết lập gồm **Đăng nhập → Kết nối thiết bị → Hiệu chỉnh mốc**. Menu điều hướng, nút đo, biểu đồ, nhật ký và tiến trình chưa hiển thị và chưa tải lịch sử. Mở trực tiếp đường dẫn Nhật ký/Tiến trình/Cài đặt cũng hiển thị thiết lập khi chưa hoàn tất. Lưu mốc thành công tự mở các tab; trạng thái hoàn tất được khôi phục từ mốc trong Firebase khi đăng nhập hoặc tải lại. Với tài khoản đã thiết lập, lịch sử vẫn dùng được khi thiết bị offline; cấu hình cảm biến thay đổi thì yêu cầu lấy lại mốc.
+
+Tài khoản chưa có mốc sẽ thấy hướng dẫn chỉnh ghế, đặt chân, đỡ lưng dưới và thả lỏng theo [OSHA](https://www.osha.gov/etools/computer-workstations/positions). Hình người và các góc P1–P4 cập nhật từ `idle_sample` của ESP32, không dùng dữ liệu giả. Người dùng xác nhận đã chỉnh cách ngồi rồi bấm **Hiệu chỉnh tư thế chuẩn** và giữ yên khoảng 5 giây. Mất mẫu, thiếu MPU hoặc góc biến động quá 2° làm cửa sổ ổn định bắt đầu lại; hệ thống chỉ ghi mốc khi đủ bốn cảm biến hợp lệ. Hình lưng dùng tỷ lệ tương đối nếu chưa có khoảng cách lắp đo thực tế.
+
+Backend lấy trung bình góc theo vòng tròn từ các mẫu sau thời điểm bấm, không nhận góc do trình duyệt gửi. Mốc hiện tại và lịch sử lưu tại `spt/users/<uid>/posture_calibrations/<device_id>/{current,history}` trong Firebase. Mỗi tài khoản tự hiệu chỉnh mốc; mốc lưu sẵn trên ESP32 của người trước không tự trở thành mốc của tài khoản mới. Mở **Cài đặt → Hiệu chỉnh lại** để đổi mốc. Có thể chọn dung sai hiển thị 1–45°, mặc định 10°; đây là ngưỡng so sánh do ứng dụng chọn, không phải ngưỡng y khoa. Mốc mới chỉ thay thế mốc cũ sau khi lưu thành công.
+
+Khi bấm **Bắt đầu kiểm tra**, các góc mốc được sao chép vào `sessions/<session_id>/personal_reference` để phiên cũ luôn giữ đúng mốc đã dùng. Giao diện so sánh độ lệch có wrap ±180° của từng P1–P4, hiển thị gần mốc hoặc lệch khỏi mốc theo dung sai. Giai đoạn này chạy phiên `measurement_only`, không gửi `SET_REFERENCE`, `SET_REMINDER` hay `TEST_VIBRATION`; hình và so sánh cá nhân trên Dashboard độc lập với bộ thống kê mốc/rung của firmware. Nếu thiếu dữ liệu thì hiển thị trạng thái chờ, không đánh giá là gần mốc. Người dùng vẫn cần [thay đổi tư thế và vận động thường xuyên](https://www.hse.gov.uk/msd/dse/work-routine.htm).
+
+Kiểm thử giao diện hiệu chỉnh: với Dashboard đang chạy, đặt `SPT_DASHBOARD_MODE=calibration` rồi chạy `node tests/frontend/dashboard-browser.js` từ thư mục gốc. Chế độ kiểm thử chặn API bằng dữ liệu giả trong Chrome headless; không hiệu chỉnh hoặc gửi lệnh tới ESP32 thật.
+
+## Chuyển động trực tiếp
+
+Firmware lấy góc MPU ở 50 Hz và gửi mẫu mới nhất lên topic MQTT `posture/<device_id>/live` tối đa 20 Hz (50 ms), QoS 0, không retain, không xếp hàng gửi lại. Mẫu này được chụp riêng từ sensor task nên không phải chờ cụm telemetry nhận xác nhận ghi Firebase. Heartbeat, phiên đo, mốc hiệu chỉnh và lịch sử vẫn giữ đường ghi bền vững hiện có.
+
+Dashboard xem trước 2D/3D qua SSE được xác thực cookie tại `GET /spt/account/api/v1/devices/<device_id>/live`. Backend chỉ phát các trường góc/cảm biến cho chủ thiết bị, kiểm tra boot và revision, loại mẫu cũ; gateway chuyển từng chunk ngay thay vì đợi JSON hoàn tất. Luồng tự nối lại để kiểm tra phiên đăng nhập và quyền sở hữu. Trình duyệt gộp cập nhật theo animation frame, không phát lại hàng đợi chuyển động cũ. Mẫu trực tiếp quá 800 ms không được giữ như số đo hiện tại; REST 1 giây vẫn cập nhật trạng thái lệnh/mốc và làm đường dự phòng cho firmware cũ.
+
+Luồng preview không ghi mọi khung hình vào Firebase và không phát receipt. Khi dùng Mosquitto riêng, tạo lại ACL bằng `npm run broker:config` để backend được đọc và từng thiết bị chỉ được ghi topic `/live` của chính nó. Không thay đổi thuật toán lọc MPU hoặc chức năng rung.
+
+## Thông báo trong Dashboard
+
+Chuông bên cạnh tài khoản hiển thị thông báo ghép ESP32 và ngắt USB. Mỗi tài khoản giữ tối đa 100 thông báo mới nhất tại `spt/users/<uid>/notifications` trong Firebase Realtime Database (tiền tố theo `FIREBASE_ROOT`). Thông báo được tạo ở backend, không tạo lại khi Dashboard kiểm tra USB định kỳ. Bấm một thông báo hoặc **Đọc tất cả** để lưu trạng thái đã đọc; trạng thái này giữ nguyên khi tải lại trang hoặc đăng nhập trên máy khác. Danh sách chỉ đọc và cập nhật qua API xác thực của chính tài khoản.
+
 ## Gửi cảnh báo
 
 Cấu hình tài khoản gửi mã đăng ký và cảnh báo ở `backend/.env` rồi khởi động lại backend.

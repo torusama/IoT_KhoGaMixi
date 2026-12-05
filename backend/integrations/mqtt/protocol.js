@@ -230,4 +230,4 @@ function validateMessage(topic, raw) {
   }
   return { type, message };
 }
-module.exports = { ID, TYPES, STATES, DEFAULT_REMINDER_CONFIG, id, integer, finite, angle, configSnapshot, validateReminderConfig, validateMessage };
+module.exports = { ID, TYPES, STATES, DEFAULT_REMINDER_CONFIG, id, integer, finite, angle, frameAngles, configSnapshot, validateReminderConfig, validateMessage };

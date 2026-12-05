@@ -6,6 +6,7 @@ const { id, angle, integer, configSnapshot, validateReminderConfig, DEFAULT_REMI
 const { POSTURES, relativeAngles, referenceMatches, evaluateFrame } = require('./reference');
 const { AnalyticsRecorder } = require('../analytics/recorder');
 const { HistoryDataService } = require('../analytics/history-service');
+const { LivePose } = require('./live-pose');
 const clone = value => structuredClone(value);
 const terminal = status => ['applied', 'rejected', 'cancelled'].includes(status);
 const key = prefix => `${prefix}_${Date.now()}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
@@ -17,6 +18,7 @@ class PostureService extends EventEmitter {
   constructor({ store, transport, config, clock = Date.now, alerts }) {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
     this.alerts = alerts;
+    this.livePose = new LivePose(clock);
     this.devices = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
@@ -75,8 +77,8 @@ class PostureService extends EventEmitter {
     if (this.sessionCache.has(sessionId)) return clone(this.sessionCache.get(sessionId));
     const meta = await this.store.get(`sessions/${sessionId}/meta`);
     assert(meta, 'SESSION_NOT_FOUND', 'Unknown session', 404);
-    const [config_snapshot, latest_summary, final] = await Promise.all(['config_snapshot', 'latest_summary', 'final'].map(field => this.store.get(`sessions/${sessionId}/${field}`)));
-    const value = { meta, config_snapshot, latest_summary, final };
+    const [config_snapshot, latest_summary, final, personal_reference] = await Promise.all(['config_snapshot', 'latest_summary', 'final', 'personal_reference'].map(field => this.store.get(`sessions/${sessionId}/${field}`)));
+    const value = { meta, config_snapshot, latest_summary, final, personal_reference };
     if (this.sessionCache.size >= 256) this.sessionCache.delete(this.sessionCache.keys().next().value);
     this.sessionCache.set(sessionId, clone(value));
     return value;
@@ -99,6 +101,8 @@ class PostureService extends EventEmitter {
     } };
   }
   async ingest(topic, raw, { retained = false } = {}) {
+    const live = /^posture\/([A-Za-z0-9_-]+)\/live$/.exec(topic);
+    if (live) return this.livePose.accept(topic, raw, retained, this.devices.get(live[1]));
     this.stats.received++;
     let parsed;
     try { parsed = validateMessage(topic, raw); }
@@ -178,7 +182,7 @@ class PostureService extends EventEmitter {
     }
     this.emitLive('state', deviceId, this.device(deviceId));
   }
-  async command(deviceId, request) {
+  async command(deviceId, request, { personalReference } = {}) {
     id(deviceId, 'device_id');
     return this.serial(deviceId, async () => {
       assert(request && typeof request === 'object', 'INVALID_COMMAND', 'Expected command object');
@@ -223,6 +227,7 @@ class PostureService extends EventEmitter {
         }
         updates[`sessions/${sessionId}/meta`] = meta;
         updates[`sessions/${sessionId}/config_snapshot`] = clone(snapshot);
+        if (personalReference) updates[`sessions/${sessionId}/personal_reference`] = clone(personalReference);
         updates[`session_index/${sessionId}`] = true;
         updates[`device_sessions/${deviceId}/${sessionId}`] = true;
       } else if (request.command === 'STOP') {

@@ -1,5 +1,60 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {step}=require('./model');
 const { BackendDashboard } = require('./backend-adapter');
+test('account calibration uses personal MPU baselines and requests measurement-only sessions without vibration commands', async () => {
+  const firmwareReference = { reference_rev: 'device_old', pitch_deg: [90,90,90,90] };
+  let reference = null;
+  let pitches = [12,8,-6,2];
+  const sent = [];
+  const dashboard = new BackendDashboard({ deviceId:'esp32_01', personalCalibration:true, api: {
+    async device() { return {connection:'online',state:{state:'IDLE',boot_id:'boot_1',t_mono_us:1000000,config:{reference:firmwareReference,reference_rev:'device_old',calibration_rev:'c1',geometry_rev:'g1'},idle_sample:{t_mono_us:1000000,pitch_deg:pitches,relative_deg:[4,14,-8],sensor_quality:['OK','OK','OK','OK']}}}; },
+    async request(path) { assert.equal(path,'/devices/esp32_01/calibration');return {reference,ready:!!reference,capture:null}; },
+    async sessions() { return {items:[]}; }, async references() { return {items:[]}; },
+    async send(_device,command,fields) {sent.push({command,fields});},
+    async command() { return {status:'applied',payload:{command:'START'}}; }
+  }});
+  let result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.personalReference,null);
+  assert.equal(result.personalReferenceReady,false);
+  assert.deepEqual(result.pitch,pitches);
+  reference={reference_rev:'personal_1',pitch_deg:[12,8,-6,2],relative_deg:[4,14,-8],captured_at_unix_ms:1234};
+  pitches=[25,8,-6,2];
+  result=await dashboard.handle({kind:'tick'});
+  assert.deepEqual(result.personalReference.pitch,[12,8,-6,2]);
+  assert.deepEqual(result.pitch,[25,8,-6,2]);
+  await dashboard.handle({kind:'command',command:'START_SESSION',payload:{mode:'reference'}});
+  assert.deepEqual(sent,[{command:'START',fields:{mode:'measurement_only',personal_calibration:true}}]);
+});
+
+test('setup gates history, reference lists and commands until a personal baseline is ready', async () => {
+  let ready=false, historyReads=0, referenceReads=0, commandWrites=0;
+  const device={connection:'online',state:{state:'IDLE',boot_id:'boot_1',t_mono_us:1000000,config:{calibration_rev:'c1',geometry_rev:'g1',reference_rev:null},idle_sample:{t_mono_us:1000000,pitch_deg:[12,8,-6,2],relative_deg:[4,14,-8],sensor_quality:['OK','OK','OK','OK']}}};
+  const dashboard=new BackendDashboard({deviceId:'esp32_01',personalCalibration:true,allHistory:true,api:{
+    async device(){return device;},
+    async request(){return {ready,reference:ready?{reference_rev:'personal_1',pitch_deg:[12,8,-6,2]}:null,capture:null};},
+    async sessions(query){historyReads++;assert.equal(query.device_id,undefined);return {items:[]};},
+    async references(){referenceReads++;return {items:[]};},
+    async send(){commandWrites++;}
+  }});
+  let result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.setupChecked,true);
+  assert.equal(result.personalReferenceReady,false);
+  assert.deepEqual([historyReads,referenceReads,commandWrites],[0,0,0]);
+  await dashboard.handle({kind:'command',command:'START_SESSION'});
+  await dashboard.handle({kind:'historyRefresh'});
+  assert.deepEqual([historyReads,referenceReads,commandWrites],[0,0,0]);
+  ready=true;
+  result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.personalReferenceReady,true);
+  assert.deepEqual([historyReads,referenceReads],[1,1]);
+});
+
+test('an account with no device stays in setup without requesting history', async()=>{
+  const dashboard=new BackendDashboard({personalCalibration:true,api:{async sessions(){assert.fail('No history before setup');}}});
+  const result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.setupChecked,true);
+  assert.equal(result.deviceId,undefined);
+  assert.deepEqual(result.history,[]);
+});
 const tick=(s,t)=>step(s,{kind:'tick'},t,'demo').state;
 test('demo angles and missing sensor gaps',()=>{let s=tick(null,100000);assert.equal(s.pitch.length,4);assert.equal(s.relative[0],s.pitch[0]-s.pitch[1]);s=step(s,{kind:'scenario',value:'missing'},100001,'demo').state;s=tick(s,101000);assert.equal(s.pitch[2],null);assert.equal(s.pitch.length,4);assert.equal(s.samples.at(-1).pitch,null)});
 test('session waits for matching applied acknowledgement',()=>{let s=tick(null,100000);s=step(s,{kind:'command',command:'START_SESSION'},100001,'demo').state;assert.equal(s.session,'idle');let c=s.pending;s=step(s,{kind:'ack',requestId:'wrong',deviceId:c.deviceId,commandType:c.commandType,status:'applied'},100002,'demo').state;assert.equal(s.session,'idle');s=step(s,{kind:'ack',requestId:c.requestId,deviceId:c.deviceId,commandType:c.commandType,status:'applied'},100003,'demo').state;assert.equal(s.session,'active')});

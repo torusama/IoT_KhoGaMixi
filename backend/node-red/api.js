@@ -1,6 +1,7 @@
 'use strict';
 const { AppError } = require('../logic/errors');
 const { id } = require('../integrations/mqtt/protocol');
+const { openLivePose } = require('../logic/live-pose');
 
 function openStream(service, req, res, clients, lifetimeMs) {
   if (clients.size >= 64) throw new AppError('TOO_MANY_STREAMS', 'At most 64 realtime connections', 429);
@@ -41,7 +42,8 @@ async function route(service, req, res, clients) {
   match = /^\/api\/v1\/sessions\/([^/]+)$/.exec(path);
   if (method === 'GET' && match) {
     const session = await service.sessionInfo(match[1]);
-    return { meta: session.meta, config_snapshot: session.config_snapshot, summary: session.final || session.latest_summary || null, final: session.final || null };
+    return { meta: session.meta, config_snapshot: session.config_snapshot, summary: session.final || session.latest_summary || null, final: session.final || null,
+      ...(session.personal_reference ? { personal_reference: session.personal_reference } : {}) };
   }
   if (method === 'GET' && path === '/api/v1/reports/daily') return service.reports(query);
   const historyRead = promise => promise.catch(error => {
@@ -80,6 +82,8 @@ async function accountRoute(runtime, req, res, clients) {
     throw new AppError('ACCOUNT_CHANGED', 'Tài khoản đăng nhập đã thay đổi.', 401);
   }
   req.account = account;
+  if (method === 'GET' && path === '/api/v1/account/notifications') return runtime.listNotifications(account.uid);
+  if (method === 'POST' && path === '/api/v1/account/notifications/read') return runtime.notifications(account.uid).markRead(req.body?.ids);
   if (method === 'POST' && path === '/api/v1/account/claim') return runtime.claim(account.uid, req.body?.device_id, req.body?.code);
   if (method === 'POST' && path === '/api/v1/account/claim-usb') {
     if (!req.operator || !runtime.config.accounts?.usbPairing) throw new AppError('NOT_FOUND', 'Không tìm thấy đường dẫn.', 404);
@@ -88,7 +92,23 @@ async function accountRoute(runtime, req, res, clients) {
   const devicePath = /^\/api\/v1\/devices\/([^/]+)/.exec(path);
   const deviceId = devicePath?.[1] || url.searchParams.get('device_id');
   if (deviceId && runtime.ownerOf(deviceId) !== account.uid) throw new AppError('DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
-  const { service, alerts } = await runtime.forUser(account.uid);
+  const { service, alerts, calibration } = await runtime.forUser(account.uid);
+  const livePath = /^\/api\/v1\/devices\/([^/]+)\/live$/.exec(path);
+  if (method==='GET' && livePath) {
+    openLivePose(service,livePath[1],req,res,clients,()=>runtime.ownerOf(livePath[1])===account.uid);
+    return undefined;
+  }
+  const calibrationPath = /^\/api\/v1\/devices\/([^/]+)\/calibration$/.exec(path);
+  if (calibrationPath && method === 'GET') return calibration.view(calibrationPath[1]);
+  if (calibrationPath && method === 'POST') return calibration.start(calibrationPath[1], req.body?.guided_confirmation, req.body?.tolerance_deg);
+  const commandPath = /^\/api\/v1\/devices\/([^/]+)\/commands$/.exec(path);
+  if (commandPath && method === 'POST' && req.body?.command === 'START' && req.body.personal_calibration === true) {
+    const view = await calibration.view(commandPath[1]);
+    if (!view.ready || view.capture && ['waiting', 'stabilizing', 'unstable', 'invalid', 'ready', 'saving'].includes(view.capture.status))
+      throw new AppError('PERSONAL_REFERENCE_REQUIRED', 'Hiệu chỉnh tư thế chuẩn trước khi bắt đầu đo.', 409);
+    res.status(202);
+    return service.command(commandPath[1], { ...req.body, mode: 'measurement_only' }, { personalReference: view.reference });
+  }
   if (method === 'GET' && path === '/api/v1/account/me') {
     const devices = runtime.devices(account.uid);
     return {

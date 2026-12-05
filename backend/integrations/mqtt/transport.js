@@ -15,7 +15,7 @@ class MqttTransport extends EventEmitter {
       resubscribe: true, reconnectOnConnackError: true
     });
     this.client.on('connect', () => {
-      this.client.subscribe(['state', 'ack', 'data', 'summary', 'event'].map(type => `posture/+/${type}`), { qos: 1 }, error => {
+      this.client.subscribe(['state', 'ack', 'data', 'summary', 'event', 'live'].map(type => `posture/+/${type}`), { qos: 1 }, error => {
         if (error) this.emit('fault', error);
         else { this.connected = true; this.emit('connection', true); }
       });

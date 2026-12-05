@@ -25,6 +25,7 @@
 namespace {
 constexpr char DeviceId[] = SPT_DEVICE_ID;
 constexpr char StateTopic[] = "posture/" SPT_DEVICE_ID "/state";
+constexpr char LiveTopic[] = "posture/" SPT_DEVICE_ID "/live";
 constexpr char CommandTopic[] = "posture/" SPT_DEVICE_ID "/cmd";
 constexpr char AckTopic[] = "posture/" SPT_DEVICE_ID "/ack";
 constexpr char DataTopic[] = "posture/" SPT_DEVICE_ID "/data";
@@ -94,6 +95,10 @@ ProlongedDeviationEvent pendingEmailEvent;
 uint16_t emailThresholdDeg = 0;
 uint32_t emailHoldSeconds = 0;
 SensorFrame latestFrame;
+SensorFrame liveFrame;
+portMUX_TYPE liveFrameMux = portMUX_INITIALIZER_UNLOCKED;
+uint64_t lastLiveAt = 0;
+uint64_t lastLiveSequence = 0;
 SensorCluster pendingTelemetryCluster;
 StoredReference storedReference = {};
 ReminderConfig reminderConfig = DefaultReminderConfig;
@@ -331,6 +336,27 @@ void publishState(uint64_t now) {
         stateDirty = false;
         lastStateAt = now;
     }
+}
+
+void publishLivePose(uint64_t now) {
+    if (now - lastLiveAt < 50000) return;
+    SensorFrame frame;
+    portENTER_CRITICAL(&liveFrameMux);
+    frame = liveFrame;
+    portEXIT_CRITICAL(&liveFrameMux);
+    if (!fresh(frame, now) || frame.sampleSeq == lastLiveSequence) return;
+    JsonDocument doc;
+    envelope(doc, frame.timeUs);
+    doc["sample_seq"] = frame.sampleSeq;
+    doc["state"] = phaseName(phase);
+    if (phase == Phase::Idle) doc["session_id"] = nullptr;
+    else doc["session_id"] = sessionId;
+    doc["config_rev"] = configRev;
+    doc["geometry_rev"] = geometryRev;
+    doc["calibration_rev"] = CalibrationRev;
+    angles(doc.as<JsonObject>(), frame);
+    // Preview is QoS 0, never retained or retried: slow readers must see the latest sample.
+    if (publish(LiveTopic, doc)) { lastLiveAt = now; lastLiveSequence = frame.sampleSeq; }
 }
 
 void publishAck(const CommandRecord &command) {
@@ -886,11 +912,17 @@ void connectMQTT(uint64_t now) {
         return;
     }
     stateDirty = true;
+    network.setNoDelay(true);
     Serial.println("MQTT connected (v2)");
 }
 } // namespace
 
 uint32_t currentSessionGeneration() { return sampleGeneration.load(); }
+void noteLiveSensorFrame(const SensorFrame &frame) {
+    portENTER_CRITICAL(&liveFrameMux);
+    liveFrame = frame;
+    portEXIT_CRITICAL(&liveFrameMux);
+}
 
 void setupMQTT(const ProcessingQueues &queues) {
     processingQueues = queues;
@@ -937,6 +969,7 @@ void setupMQTT(const ProcessingQueues &queues) {
     mqtt.setKeepAlive(15);
     mqtt.setSocketTimeout(2);
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     WiFi.begin(SPT_WIFI_SSID, SPT_WIFI_PASSWORD);
     nextWifi = monoUs() + RetryUs;
@@ -1090,6 +1123,7 @@ void loopMQTT() {
         summary(measurement.previousUs, false);
     if (!mqtt.connected()) return;
     if (stateDirty || now - lastStateAt >= HeartbeatUs) publishState(now);
+    publishLivePose(now);
     if (pendingTelemetry) sendTelemetry(now);
     sendOutbox(now);
 }

@@ -1,9 +1,11 @@
 const fs=require('node:fs');
-const model=fs.readFileSync('model.js','utf8').replace(/if \(typeof module !== 'undefined'\)[\s\S]*$/, '');
+// Embedded source must not depend on the checkout line endings.
+const readText=file=>fs.readFileSync(file,'utf8').replace(/\r\n/g,'\n');
+const model=readText('model.js').replace(/if \(typeof module !== 'undefined'\)[\s\S]*$/, '');
 // Embed the same UMD core used by Node tests and the standalone geometry demo.
 // Shadow module so Node-RED's widget compiler always takes the browser branch.
-const geometry=fs.readFileSync('../../shared/geometry/spine2d.js','utf8');
-const trends=fs.readFileSync('trends-panel.vue','utf8');
+const geometry=readText('../../shared/geometry/spine2d.js');
+const trends=readText('trends-panel.vue');
 const trendsTemplate=trends.match(/<template>([\s\S]*)<\/template>\s*<script>/)[1];
 const trendsScript=trends.match(/<script>([\s\S]*)<\/script>/)[1].replace('export default','return');
 const trendsComponent='Object.assign((function(){'+trendsScript+'})(),{template:'+JSON.stringify(trendsTemplate)+'})';
@@ -13,7 +15,7 @@ function bundleDemoRecorder() {
  function visit(file) {
   file=path.resolve(file);if(modules.has(file))return modules.get(file).id;
   const entry={id:modules.size,code:''};modules.set(file,entry);
-  entry.code=fs.readFileSync(file,'utf8').replace(/require\(['"]([^'"]+)['"]\)/g,(_,name)=>{
+  entry.code=readText(file).replace(/require\(['"]([^'"]+)['"]\)/g,(_,name)=>{
    if(!name.startsWith('.'))throw Error('Demo recorder must have local dependencies only');
    return 'require('+visit(path.resolve(path.dirname(file),name+(path.extname(name)?'':'.js')))+')';
   });return entry.id;
@@ -21,18 +23,19 @@ function bundleDemoRecorder() {
  const entry=visit('../../backend/analytics/demo-session.js');
  return '(function(){const modules={'+[...modules.values()].map(m=>m.id+':function(module,exports,require){'+m.code+'\n}').join(',')+'},cache={};function load(id){if(!cache[id]){const m=cache[id]={exports:{}};modules[id](m,m.exports,load);}return cache[id].exports;}globalThis.DemoSession=load('+entry+').DemoSession;})();';
 }
-const apiClient=fs.readFileSync('../assets/js/posture-api.js','utf8').replace('export class PostureApi', 'class PostureApi');
-const accountAdapter=fs.readFileSync('backend-adapter.js','utf8').replace("const { randomUUID } = require('node:crypto');", 'const randomUUID = () => globalThis.crypto.randomUUID();')
+const apiClient=readText('../assets/js/posture-api.js').replace('export class PostureApi', 'class PostureApi');
+const accountAdapter=readText('backend-adapter.js').replace("const { randomUUID } = require('node:crypto');", 'const randomUUID = () => globalThis.crypto.randomUUID();')
   .split('\nfunction createBackendDashboard(')[0];
-const accountClient='(function(){'+apiClient+'\n'+accountAdapter+'\nreturn {PostureApi, BackendDashboard};})()';
+const liveClient=require('./live-client').LiveClient.toString();
+const accountClient='(function(){'+apiClient+'\n'+accountAdapter+'\n'+liveClient+'\nreturn {PostureApi, BackendDashboard, LiveClient};})()';
 // FlowFuse reads methods from the top-level component instead of applying Vue mixins.
-const accountMethods=Object.values(require('./account-widget')).map(method=>method.toString()).join(',\n')
+const accountMethods=Object.values(require('./account-widget')).map(method=>method.toString().replace(/\r\n/g,'\n')).join(',\n')
   .replace('/* ACCOUNT_CLIENT */',()=>accountClient);
-const widget=fs.readFileSync('widget.vue','utf8').replace('/* ACCOUNT_METHODS */',()=>accountMethods).replace('/* F04_COMPONENT */',trendsComponent).replace('/* F04_DEMO_CORE */',bundleDemoRecorder()).replace('/* F02.1_CORE */',
+const widget=readText('widget.vue').replace('/* ACCOUNT_METHODS */',()=>accountMethods).replace('/* F04_COMPONENT */',trendsComponent).replace('/* F04_DEMO_CORE */',bundleDemoRecorder()).replace('/* F02.1_CORE */',
   '(function(){const module=undefined;\n'+geometry+'\n})();').replace('/* POSTURE_VIEW_CORE */',
-  '(function(){const module=undefined;\n'+fs.readFileSync('view-math.js','utf8')+'\n})();');
+  '(function(){const module=undefined;\n'+readText('view-math.js')+'\n})();');
 const fonts=[['BeVietnamPro-Regular.ttf',400],['BeVietnamPro-SemiBold.ttf',600]].map(([file,weight])=>`@font-face{font-family:'Be Vietnam Pro';font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/ttf;base64,${fs.readFileSync('fonts/'+file).toString('base64')}) format('truetype');}`).join('\n');
-const styles=fonts+'\n'+fs.readFileSync('styles.css','utf8')+'\n'+fs.readFileSync('trends.css','utf8');
+const styles=fonts+'\n'+readText('styles.css')+'\n'+readText('trends.css');
 const nodes=[
 {id:'f062',type:'tab',label:'F06.2 Smart Posture frontend',disabled:false,info:'Isolated demo and explicit F06.1 integration links.'},
 {id:'base062',type:'ui-base',name:'Smart Posture Tracker',path:'/spt',appIcon:'',includeClientData:true,acceptsClientConfig:['ui-control','ui-notification'],showPathInSidebar:false,headerContent:'dashboard',navigationStyle:'fixed',titleBarStyle:'default'},

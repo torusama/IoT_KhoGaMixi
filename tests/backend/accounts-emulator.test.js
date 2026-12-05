@@ -11,7 +11,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { FirebaseStore } = require('../../backend/integrations/firebase/store');
 const { AccountRegistration } = require('../../backend/integrations/firebase/registration');
-const { issuePairingCode } = require('../../backend/logic/account-runtime');
+const { issuePairingCode, AccountRuntime } = require('../../backend/logic/account-runtime');
+const { config: testConfig, state: testState, snapshot: testSnapshot } = require('./helpers');
+const { relativeAngles } = require('../../backend/logic/reference');
 const { removeTestDir } = require('./helpers');
 
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -26,6 +28,30 @@ async function freePort() {
   await new Promise(resolve => server.close(resolve));
   return port;
 }
+
+test('Firebase keeps personal calibration private and restores the measured angles after runtime restart', {
+  skip: !loopback.test(authHost || '') || !loopback.test(dbHost || ''), timeout: 30000
+}, async t => {
+  const root = 'spt_calibration_' + randomUUID().replaceAll('-', '');
+  const store = await new FirebaseStore({projectId,databaseURL:`https://${projectId}-default-rtdb.firebaseio.com`,root,emulator:dbHost}).init();
+  t.after(async()=>{await store.wait(store.root.remove());await store.close();});
+  await store.update({'device_owners/esp32_01':{uid:'alice',linked_at_ms:1}});
+  let now=1000000;
+  const runtime=await new AccountRuntime({store,config:testConfig,now:()=>now,accounts:{auth:{}},transport:{connected:true,async publish(){},async close(){}}}).init();
+  const {calibration}=await runtime.forUser('alice');
+  const pitch=[15,10,-5,3];
+  const feed=async index=>{now+=1000;const time=1000000+index*1000000;await runtime.ingest('posture/esp32_01/state',testState({state_seq:index+1,t_mono_us:time,config:testSnapshot(),idle_sample:{t_mono_us:time,pitch_deg:pitch,relative_deg:relativeAngles(pitch),sensor_quality:['OK','OK','OK','OK']}}),{});};
+  await feed(0);
+  await calibration.start('esp32_01',true);
+  for(let index=1;index<=6;index++)await feed(index);
+  const result=await calibration.view('esp32_01');
+  assert.equal(result.capture.status,'saved');
+  const saved=await store.get('users/alice/posture_calibrations/esp32_01/current');
+  saved.pitch_deg.forEach((angle,index)=>assert.ok(Math.abs(angle-pitch[index])<1e-8));
+  assert.equal(await store.get('users/bob/posture_calibrations'),null);
+  const another=await new AccountRuntime({store,config:testConfig,accounts:{auth:{}},transport:{connected:true,async close(){}}}).init();
+  assert.deepEqual(await (await another.forUser('alice')).calibration.current('esp32_01'),saved);
+});
 
 async function startRed(t, directory, userDir, env, ready, preload) {
   const child = spawn(process.execPath, [...(preload ? ['--require', preload] : []), 'node_modules/node-red/red.js', '--userDir', userDir, '--settings',
@@ -132,6 +158,23 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   assert.deepEqual(await claim.json(), { device_id: deviceId });
   assert.equal((await request('/account/claim', { code: pairing.code }, bob.cookie)).status, 409);
   assert.deepEqual((await (await request('/account/me', undefined, alice.cookie)).json()).devices, [deviceId]);
+  const stream=await request(`/devices/${deviceId}/live`,undefined,alice.cookie);
+  assert.equal(stream.status,200);assert.match(stream.headers.get('content-type'),/text\/event-stream/);
+  await stream.body.cancel();
+  assert.equal((await request(`/devices/${deviceId}/live`,undefined,bob.cookie)).status,404);
+  assert.equal((await request(`/devices/${deviceId}/live`,undefined,alice.cookie,{'X-SPT-Account':bob.profile.uid})).status,401);
+  const notifications = await (await request('/account/notifications', undefined, alice.cookie)).json();
+  assert.equal(notifications.items.length, 1);
+  assert.equal(notifications.unread_count, 1);
+  const notification = notifications.items[0];
+  assert.equal((await firebase.get(`users/${alice.profile.uid}/notifications/${notification.id}`)).device_id, deviceId);
+  assert.deepEqual(await (await request('/account/notifications', undefined, bob.cookie)).json(), { items: [], unread_count: 0 });
+  await request('/account/notifications/read', { ids: [notification.id] }, bob.cookie);
+  assert.equal((await (await request('/account/notifications', undefined, alice.cookie)).json()).unread_count, 1);
+  const read = await (await request('/account/notifications/read', { ids: [notification.id] }, alice.cookie)).json();
+  assert.equal(read.unread_count, 0);
+  assert.ok((await firebase.get(`users/${alice.profile.uid}/notifications/${notification.id}`)).read_at_ms);
+  assert.deepEqual(await (await request('/account/notifications', undefined, alice.cookie)).json(), read);
   await firebase.update({ [`users/${alice.profile.uid}/sessions/session_alice/meta`]: { session_id: 'session_alice', device_id: deviceId },
     [`users/${alice.profile.uid}/email_alerts/alert_a`]: { alert_id: 'alert_a', status: 'accepted', created_at_ms: Date.now() } });
   assert.equal((await request('/sessions/session_alice', undefined, alice.cookie)).status, 200);
@@ -143,6 +186,11 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   const logout = await request('/account/logout', {}, alice.cookie);
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   if (browserEnabled) {
+    // This test covers an already configured account; first-use setup is exercised by the calibration browser scenario.
+    await firebase.update({[`users/${alice.profile.uid}/posture_calibrations/${deviceId}/current`]:{
+      reference_rev:'personal_test',device_id:deviceId,posture:'seated',pitch_deg:[12,8,-6,2],relative_deg:[4,14,-8],
+      calibration_rev:'c_1',geometry_rev:'g_1',captured_at_unix_ms:Date.now(),tolerance_deg:10
+    }});
     const enrollmentEmail = `enroll-${suffix}@example.test`;
     const secondDeviceId = 'esp32_browser';
     const secondPairing = usbDevice ? null : await issuePairingCode(firebase, secondDeviceId);

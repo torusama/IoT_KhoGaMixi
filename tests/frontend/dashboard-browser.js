@@ -64,9 +64,10 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       return response.result.value;
     };
     const waitFor = async expression => {
-      await evaluate(`new Promise((resolve,reject)=>{const deadline=Date.now()+15000;const interval=setInterval(()=>{if(${expression}){clearInterval(interval);resolve(true)}else if(Date.now()>deadline){clearInterval(interval);reject(Error('Condition timed out: '+${JSON.stringify(expression)}))}},100)})`);
+      await evaluate(`new Promise((resolve,reject)=>{const deadline=Date.now()+15000;const interval=setInterval(()=>{let ready=false;try{ready=!!(${expression})}catch(_){}if(ready){clearInterval(interval);resolve(true)}else if(Date.now()>deadline){clearInterval(interval);reject(Error('Condition timed out: '+${JSON.stringify(expression)}))}},100)})`);
     };
     const screenshot = async filename => {
+      await evaluate("Promise.all(document.getAnimations().filter(animation=>animation.effect?.getTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{})))");
       const response = await send('Page.captureScreenshot', { format: 'png' });
       await fs.writeFile(path.join(screenshotDirectory, filename), Buffer.from(response.data, 'base64'));
     };
@@ -87,6 +88,151 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+    if (process.env.SPT_DASHBOARD_MODE === 'calibration') {
+      const deviceId='esp32_calibration_ui', commands=[], captures=[];
+      let linked=false, historyReads=0;
+      let livePitch=[12,8,-6,2], quality=['OK','OK','OK','OK'], reference=null, capturingAt=null, liveOnlyPitch=null;
+      const calibration=()=>{
+        const elapsed=capturingAt===null?0:Date.now()-capturingAt;
+        if(capturingAt!==null&&elapsed>=5000){reference={reference_rev:'personal_'+captures.length,device_id:deviceId,posture:'seated',pitch_deg:[...livePitch],relative_deg:[4,14,-8],captured_at_unix_ms:Date.now(),calibration_rev:'c1',geometry_rev:'g1',tolerance_deg:10};capturingAt=null;}
+        return {reference,ready:!!reference,capture:capturingAt===null?(reference?{status:'saved',stable_ms:5000,required_ms:5000}:null):{status:'stabilizing',stable_ms:elapsed,required_ms:5000}};
+      };
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
+        const {requestId,request}=message.params,path=new URL(request.url).pathname.split('/api/v1')[1];let body;
+        if(path===`/devices/${deviceId}/live`){
+          const pitch=liveOnlyPitch||livePitch;
+          const frame={device_id:deviceId,boot_id:'boot1',config_rev:'cfg1',geometry_rev:'g1',calibration_rev:'c1',sample_seq:Date.now(),pitch_deg:pitch,
+            relative_deg:pitch.slice(0,3).map((v,i)=>Number.isFinite(v)&&Number.isFinite(pitch[i+1])?v-pitch[i+1]:null),sensor_quality:quality,received_at_ms:Date.now()};
+          void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/event-stream'}],body:Buffer.from('event: pose\ndata: '+JSON.stringify(frame)+'\n\n').toString('base64')}).catch(()=>{});return;
+        }
+        if(path==='/account/me')body={uid:'calibration_ui',email:'calibration@example.test',devices:linked?[deviceId]:[],preferences:{enabled:false,threshold_deg:15,hold_seconds:180},mail_configured:false,usb_pairing:false,usb_paired:false};
+        else if(path==='/account/claim'){linked=true;body={device_id:deviceId};}
+        else if(path==='/account/notifications')body={items:[],unread_count:0};
+        else if(path===`/devices/${deviceId}`){const time=Date.now()*1000;body={device_id:deviceId,connection:'online',last_state_at_ms:Date.now(),state:{state:'IDLE',boot_id:'boot1',t_mono_us:time,config:{config_rev:'cfg1',calibration_rev:'c1',geometry_rev:'g1',diagnostic_only:true,mounting_confirmed:false,reference_supported:false,reference_rev:null,reference:null,distances_mm:null},idle_sample:{t_mono_us:time,pitch_deg:livePitch,relative_deg:[4,14,-8],sensor_quality:quality}},pending_command_id:null};}
+        else if(path===`/devices/${deviceId}/calibration`){if(request.method==='POST'){captures.push(JSON.parse(request.postData));capturingAt=Date.now();}body=calibration();}
+        else if(path===`/devices/${deviceId}/commands`){const input=JSON.parse(request.postData);commands.push(input);body={command_id:input.command_id,status:'applied',payload:{command:input.command}};}
+        else if(path.startsWith('/commands/'))body={status:'applied',payload:{command:'START'}};
+        else if(path==='/sessions'||path.endsWith('/references')||path==='/account/alerts'){if(path==='/sessions')historyReads++;body={items:[],next_cursor:null};}
+        else {body={error:{message:'Unexpected mock route: '+path}};}
+        void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/account/api/v1/*',requestStage:'Request'}]});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor("document.querySelector('.setup-intro')!==null");
+      const setupOnly = "document.querySelector('.live-workspace, .live-summary, .personal-comparison, .trends-panel, .history-row, .account-alerts')===null && getComputedStyle(document.querySelector('.v-navigation-drawer')).display==='none'";
+      assert.equal(await evaluate(setupOnly),true);
+      await screenshot('setup-pairing-desktop.png');
+      await evaluate("(()=>{const input=document.querySelector('.account-form input');input.value='test-pairing-code';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.account-form button[type=submit]').click()})()");
+      const wizardVisible="document.querySelector('.calibration-step-panel')!==null";
+      const openWizardPreview=async()=>{
+        await waitFor(wizardVisible);
+        for(let step=0;step<3;step++){
+          await waitFor(`document.querySelector('.calibration-step-panel')?.dataset.step==='${step}'`);
+          await evaluate("document.querySelector('.calibration-next').click()");
+        }
+        await waitFor("document.querySelector('.calibration-modal')!==null");
+        await waitFor("document.querySelector('.calibration-model-stage canvas')!==null || document.querySelector('.posture-3d-error')!==null");
+        assert.equal(await evaluate("document.querySelector('.posture-3d-error')===null"),true,'3D should render successfully');
+      };
+      assert.equal(await evaluate(setupOnly),true);
+      for(const page of ['history','progress','settings']){
+        await send('Page.navigate',{url:dashboardOrigin+'/spt/'+page});
+        await waitFor(wizardVisible);
+        assert.equal(await evaluate(setupOnly),true);
+      }
+      assert.equal(historyReads,0,'Setup must not fetch measurement history');
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+      await screenshot('setup-calibration-mobile.png');
+      assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+      await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1150,deviceScaleFactor:1,mobile:false});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor(wizardVisible);
+      await screenshot('calibration-step-one-desktop.png');
+      assert.equal(await evaluate("document.querySelectorAll('.setup-step-done .mdi-check').length"),2,'All completed steps use the same tick');
+      await openWizardPreview();
+      assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"),true);
+      assert.equal(await evaluate("document.querySelector('.calibration-modal').textContent.includes('Xem tư thế & lưu mốc')"),true);
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('.calibration-readings strong')].map(e=>e.textContent)"),['12.0\u00b0','8.0\u00b0','-6.0\u00b0','2.0\u00b0']);
+      const layoutFits="(()=>{const dialog=document.querySelector('.calibration-modal').getBoundingClientRect(),model=document.querySelector('.calibration-model-stage').getBoundingClientRect(),small=document.querySelector('.calibration-2d').getBoundingClientRect();return dialog.left>=0&&dialog.right<=innerWidth+1&&dialog.top>=0&&dialog.bottom<=innerHeight+1&&model.height>250&&small.top>=model.bottom&&small.width<model.width})()";
+      assert.equal(await evaluate(layoutFits),true);
+      await screenshot('calibration-3d-desktop.png');
+      const initialPath=await evaluate("document.querySelector('.calibration-2d .livepath').getAttribute('d')");
+      const liveStarted=Date.now();liveOnlyPitch=[28,8,-6,2];
+      await waitFor("document.querySelector('.calibration-readings strong').textContent==='28.0\u00b0'");
+      assert.ok(Date.now()-liveStarted<800,'Stream must update the model without waiting for a REST poll');
+      liveOnlyPitch=null;
+      livePitch=[22,8,-6,2];
+      await waitFor("document.querySelector('.calibration-readings strong').textContent==='22.0\u00b0'");
+      assert.notEqual(await evaluate("document.querySelector('.calibration-2d .livepath').getAttribute('d')"),initialPath);
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab'});
+      assert.equal(await evaluate("document.querySelector('.calibration-modal').contains(document.activeElement)"),true);
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+      await waitFor("document.querySelector('.calibration-modal')===null");
+      assert.notEqual(await evaluate("document.body.style.overflow"),'hidden');
+      await evaluate("document.querySelector('.calibration-open').click()");
+      await waitFor("document.querySelector('.calibration-model-stage canvas')!==null");
+      livePitch=[12,8,-6,2];
+      await waitFor("document.querySelector('.calibration-readings strong').textContent==='12.0\u00b0'");
+      await saveTargetPosture();
+      await waitFor("document.querySelector('.seated-capture-progress progress')!==null");
+      assert.equal(await evaluate("document.querySelector('.calibration-confirm .mdi-check')!==null"),true);
+      await screenshot('calibration-capturing-desktop.png');
+      await waitFor("document.querySelector('.calibration-save-success')!==null");
+      assert.deepEqual(captures,[{guided_confirmation:true,tolerance_deg:10}]);
+      await screenshot('calibration-3d-saved-desktop.png');
+      await evaluate("document.querySelector('.calibration-finish').click()");
+      await waitFor("document.querySelector('.calibration-modal')===null");
+      assert.equal(await evaluate("document.querySelector('.setup-intro')===null"),true);
+      assert.notEqual(await evaluate("getComputedStyle(document.querySelector('.v-navigation-drawer')).display"),'none');
+      assert.equal(await evaluate("document.querySelector('.live-workspace')!==null"),true);
+      await send('Page.reload');
+      await waitFor("document.querySelector('.personal-comparison')!==null");
+      await evaluate("[...document.querySelectorAll('.posture-view-tabs button')].find(button=>button.textContent.includes('3D')).click()");
+      await waitFor("document.querySelectorAll('.sensor-mini-chart').length===4 && [...document.querySelectorAll('.sensor-mini-chart path')].every(path=>path.getAttribute('d').includes('L'))");
+      assert.equal(commands.length,0,'Idle preview charts must not require starting a measurement session');
+      const idleSensorPath=await evaluate("document.querySelector('.sensor-mini-chart path').getAttribute('d')");
+      liveOnlyPitch=[28,18,-16,12];
+      await waitFor("document.querySelector('.sensor-mini-chart strong').textContent==='28.0\u00b0'");
+      assert.notEqual(await evaluate("document.querySelector('.sensor-mini-chart path').getAttribute('d')"),idleSensorPath);
+      assert.equal(await evaluate("[...document.querySelectorAll('.sensor-mini-chart path')].every(path=>path.getAttribute('d').includes('L') && !/NaN|Infinity/.test(path.getAttribute('d')))"),true);
+      await screenshot('live-mpu-charts-idle-desktop.png');
+      await evaluate("document.querySelector('.posture-modal .modal-close').click()");
+      liveOnlyPitch=null;
+      livePitch=[34,8,-6,2];
+      await waitFor("document.querySelector('.personal-comparison--away')!==null");
+      assert.equal(await evaluate("document.querySelector('.personal-deltas strong').textContent"),'22.0\u00b0');
+      await evaluate("document.querySelector('.live-session .start-session').click()");
+      await waitFor('true');
+      assert.equal(commands.at(-1)?.mode,'measurement_only');
+      assert.ok(commands.every(command=>command.command==='START'));
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/settings'});
+      await waitFor("document.querySelector('.calibration-edit')!==null");
+      await evaluate("document.querySelector('.calibration-edit').click()");
+      await openWizardPreview();
+      quality=['OK','OK','OK','MISSING'];livePitch=[34,8,-6,null];
+      await waitFor("document.querySelector('.calibration-readings>div:last-child strong').textContent==='\u2014'");
+      assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"),true);
+      assert.equal(await evaluate("document.querySelector('.calibration-model-stage canvas')===null"),true);
+      quality=['OK','OK','OK','OK'];livePitch=[20,12,-5,4];
+      await waitFor("document.querySelector('.calibration-model-stage canvas')!==null");
+      await saveTargetPosture();
+      await waitFor("document.querySelector('.calibration-save-success')!==null");
+      await evaluate("document.querySelector('.calibration-finish').click()");
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/settings'});
+      await waitFor("document.querySelector('.calibration-edit')!==null");
+      await evaluate("document.querySelector('.calibration-edit').click()");
+      await openWizardPreview();
+      assert.equal(await evaluate(layoutFits),true);
+      await screenshot('calibration-3d-mobile.png');
+      await evaluate("document.querySelector('.calibration-close').click()");
+      await waitFor("document.querySelector('.calibration-modal')===null");
+      assert.notEqual(await evaluate("document.body.style.overflow"),'hidden');
+      assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+      assert.deepEqual(errors,[]);
+      console.log('Personal calibration UI: first-use guidance, live MPU body, five-second capture, per-sensor comparison, recalibration, missing data and no vibration commands passed.');return;
+    }
     if (process.env.SPT_DASHBOARD_MODE === 'account') {
       const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);
       const signupEmail = process.env.SPT_TEST_REGISTRATION_EMAIL || process.env.SPT_TEST_ACCOUNT_EMAIL;
@@ -171,11 +317,26 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         document.querySelector('.account-auth button[type=submit]').click();
       })()`);
       await waitFor("document.querySelector('#app-bar-actions .account-menu-trigger') !== null");
+      await waitFor("document.querySelector('#app-bar-actions .notification-trigger') !== null");
       await waitFor("document.querySelector('.live-workspace') !== null");
       assert.equal(await evaluate("document.querySelector('.account-shell--guest') === null"), true);
       assert.equal(await evaluate("document.querySelector('.v-app-bar').getBoundingClientRect().height > 0 && document.querySelector('.v-navigation-drawer').getBoundingClientRect().width > 0"), true);
       assert.equal(await evaluate("document.querySelector('.account-bar, .account-email') === null"), true);
       const openAccountMenu = () => evaluate("document.querySelector('.account-menu-trigger').click()");
+      const openNotifications = () => evaluate("document.querySelector('.notification-trigger').click()");
+      const notificationFits = `(() => {
+        const element = document.querySelector('.notification-panel');
+        const panel = element?.getBoundingClientRect();
+        const trigger = document.querySelector('.notification-trigger')?.getBoundingClientRect();
+        const account = document.querySelector('.account-menu-trigger')?.getBoundingClientRect();
+        return panel && Number(getComputedStyle(element.closest('.v-overlay__content')).opacity) >= .99 &&
+          panel.width > 0 && panel.left >= 0 && panel.right <= innerWidth + 1 && trigger.right <= account.left + 1;
+      })()`;
+      await openNotifications();
+      await waitFor("document.querySelector('.notification-item') !== null");
+      await waitFor(notificationFits);
+      await screenshot('notifications-desktop.png');
+      await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
       const accountMenuFits = `(() => {
         const panelElement = document.querySelector('.account-menu-panel');
         if (!panelElement) return false;
@@ -192,16 +353,31 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor(accountMenuFits);
       await screenshot('account-menu-desktop.png');
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
-      await waitFor("document.querySelector('.account-alerts li') !== null");
-      assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
       let expectedDevice = device;
       if (process.env.SPT_TEST_USB_DEVICE) {
         const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
-        assert.equal(await evaluate("document.querySelector('.account-panel h2').textContent"), 'Ghép nối thiết bị');
-        assert.equal(await evaluate("document.querySelector('.account-panel').querySelector('.account-form') === null"), true);
-        await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${usbDevice})`);
-        expectedDevice = usbDevice;
+        await waitFor("document.querySelector('.setup-intro')!==null && document.querySelector('.personal-calibration')!==null");
+        assert.equal(await evaluate("document.querySelector('.account-alerts, .live-workspace, .live-summary')===null"),true,'Newly paired devices must complete their own setup');
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('.v-navigation-drawer')).display"),'none');
+        await openNotifications();
+        await waitFor(`document.querySelector('.notification-list')?.textContent.includes(${usbDevice})`);
+        assert.equal(await evaluate("document.querySelector('.account-shell .notice') === null"), true);
+        await evaluate("document.querySelector('.notification-heading button').click()");
+        await waitFor("document.querySelector('.notification-badge') === null");
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+        await openAccountMenu();
+        await waitFor(`document.querySelector('.account-menu-panel select')?.value === ${usbDevice}`);
+        await send('Page.reload');
+        await waitFor("document.querySelector('.notification-trigger') !== null");
+        await openNotifications();
+        await waitFor(`document.querySelector('.notification-list')?.textContent.includes(${usbDevice})`);
+        assert.equal(await evaluate("document.querySelector('.notification-badge') === null"), true);
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+        // Reload selects the first account device; notification read state is server-persisted.
+        expectedDevice = device;
       } else if (process.env.SPT_TEST_PAIRING_CODE) {
+        await waitFor("document.querySelector('.account-alerts li') !== null");
+        assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
         assert.equal(await evaluate("document.querySelector('.account-panel .account-form').querySelectorAll('input').length"), 1);
         const pairingCode = JSON.stringify(process.env.SPT_TEST_PAIRING_CODE);
         const pairingDevice = JSON.stringify(process.env.SPT_TEST_PAIRING_DEVICE);
@@ -212,7 +388,11 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
           field.dispatchEvent(new Event('input', { bubbles: true }));
           form.querySelector('button[type=submit]').click();
         })()`);
-        await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${pairingDevice})`);
+        await openNotifications();
+        await waitFor(`document.querySelector('.notification-list')?.textContent.includes(${pairingDevice})`);
+        await evaluate("document.querySelector('.notification-heading button').click()");
+        await waitFor("document.querySelector('.notification-badge') === null");
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
         expectedDevice = pairingDevice;
       }
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
@@ -222,15 +402,29 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor(`document.querySelector('.account-menu-panel select')?.value === ${expectedDevice}`);
       await waitFor(accountMenuFits);
       await screenshot('account-menu-mobile.png');
+      await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+      await openNotifications();
+      await waitFor(notificationFits);
+      await screenshot('notifications-mobile.png');
       if (process.env.SPT_TEST_USB_CONNECTION) {
         await fs.unlink(process.env.SPT_TEST_USB_CONNECTION);
-        await waitFor("document.querySelector('.account-shell [role=status]')?.textContent.includes('sẵn sàng ghép với tài khoản khác')");
+        await waitFor("document.querySelector('.notification-list')?.textContent.includes('sẵn sàng ghép với tài khoản khác')");
+        await waitFor("document.querySelector('.notification-badge') !== null");
+        await screenshot('notifications-mobile-unread.png');
+        await evaluate("document.querySelector('.notification-item--unread').click()");
+        await waitFor("document.querySelector('.notification-badge') === null");
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+        await openAccountMenu();
         const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
-        assert.equal(await evaluate(`Array.from(document.querySelector('.account-menu-panel select').options).some(option => option.value === ${usbDevice})`), false);
+        await waitFor(`!Array.from(document.querySelector('.account-menu-panel select')?.options || []).some(option => option.value === ${usbDevice})`);
+      }
+      else {
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+        await openAccountMenu();
       }
       await evaluate("document.querySelector('.account-logout').click()");
       await waitFor("document.querySelector('.account-auth') !== null");
-      assert.equal(await evaluate("document.querySelector('.account-menu-trigger, .account-email, .account-alerts') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.account-menu-trigger, .account-email, .account-alerts, .notification-trigger, .notification-panel') === null"), true);
       assert.equal(await evaluate(chromeHidden), true);
       assert.deepEqual(errors, []);
       console.log('Firebase account UI: registration, verification, password setup, login, linked device, mobile layout and logout passed.');
