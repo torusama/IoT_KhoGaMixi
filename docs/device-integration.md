@@ -4,7 +4,7 @@ Firmware dùng MQTT v2. ESP32 gửi heartbeat, phản hồi lệnh và dữ li�
 
 ## Chuẩn bị ESP32
 
-Trên Windows, có thể chạy `setup-device.ps1` ở root bằng **PowerShell Administrator**. Ví dụ: `.\setup-device.ps1 -WifiSsid 'Tên Wi-Fi 2.4 GHz'`. Script hỏi mật khẩu ẩn, ghép credential MQTT với backend, cài driver CP210x, tạo firewall rule LAN, nạp firmware và kiểm tra heartbeat. Không cần Firebase cho bước thử mạch này. Dùng `.\stop-web.ps1` để dừng dịch vụ nền. Xem [setup Windows](../README.md#setup-lần-đầu-cho-esp32-trên-windows).
+Trên Windows, cắm USB và chạy `.\setup-device.ps1` ở thư mục gốc bằng **PowerShell Administrator**. Script lấy IPv4 và SSID đang dùng, đồng bộ credential MQTT, cài driver CP210x và cấu hình firewall LAN, nạp firmware rồi kiểm tra heartbeat. Script dùng lại mật khẩu đã lưu khi SSID trùng khớp và hỏi qua ô nhập ẩn khi cần. Chạy lại script khi IP hoặc Wi-Fi đổi. Dùng `.\stop-web.ps1` để dừng các dịch vụ nền. [Setup Windows](../README.md#setup-lần-đầu-cho-esp32-trên-windows).
 
 Sao chép `hardware/firmware/include/device_config.example.h` thành `device_config.local.h` trong cùng thư mục. Điền SSID/mật khẩu Wi-Fi, IPv4 LAN của máy chạy broker vào `SPT_MQTT_HOST`, cùng `SPT_DEVICE_ID` và `SPT_DEVICE_MQTT_PASSWORD` tương ứng với `DEVICE_ID` và `DEVICE_MQTT_PASSWORD` trong `backend/.env`. Git bỏ qua tệp cấu hình firmware cục bộ. Firmware dùng device ID làm cả client ID lẫn username.
 
@@ -50,7 +50,9 @@ npm ci
 npm run connected
 ```
 
-Mở [Dashboard connected](http://127.0.0.1:1881/spt/dashboard). Thiết bị thật hiện nhãn **Chẩn đoán cảm biến ESP32** khi dùng cấu hình chẩn đoán. Có thể nhìn giá trị của MPU hiện diện lúc IDLE, bấm **Bắt đầu thử cảm biến**, quan sát số đo, rồi kết thúc phiên. `npm run demo` chạy giao diện minh họa. Simulator chạy qua backend được gắn nhãn mô phỏng qua MQTT.
+Mở [Dashboard connected](http://127.0.0.1:1881/spt/dashboard). Thiết bị thật hiện nhãn **Chẩn đoán cảm biến ESP32** khi dùng cấu hình chẩn đoán. Có thể nhìn giá trị của MPU hiện diện lúc IDLE, bấm **Bắt đầu kiểm tra**, quan sát số đo, rồi kết thúc phiên. `npm run demo` chạy giao diện minh họa. Simulator chạy qua backend được gắn nhãn mô phỏng qua MQTT.
+
+Nếu Wokwi đang dùng Dashboard cổng `1881`, chạy `.\run-web.ps1 -DashboardPort 1882` từ gốc repo để mở [Dashboard mạch thật](http://127.0.0.1:1882/spt/dashboard). Bộ chạy mạch thật dùng backend cổng `1880` và MQTT cổng `1883` trên LAN. Bộ chạy Wokwi dùng backend cổng `18880` và MQTT cổng `18883` trên loopback. Nếu dùng script thiết lập và nạp mạch, truyền cùng cổng bằng `.\setup-device.ps1 -DashboardPort 1882`.
 
 Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` trong `backend/`, đặt `$env:MQTT_PUBLISHED_HOST = '192.168.1.37'` rồi chạy `docker compose up --build`. Backend trong Compose trỏ tới `mqtt://mqtt:1883`. Xem [cấu hình Docker](setup.md#4-mosquitto-bằng-docker-compose).
 
@@ -66,7 +68,13 @@ Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` tron
 
 Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng Dashboard connected. Khi chỉ có một MPU, thời gian hợp lệ của phép đo bốn điểm bằng 0 và phần còn lại nằm trong `invalid_ms`. Firmware vẫn ghi nhận được góc và lưu kết quả phiên chẩn đoán. Outbox RAM thử gửi lại bản tổng kết và sự kiện khoảng thiếu dữ liệu trong cùng boot đến khi backend nhận lưu. Mất nguồn sẽ mất phần còn trong hàng đợi.
 
-Với đủ bốn MPU hợp lệ và cấu hình lắp đã xác nhận, firmware hỗ trợ capture reference, mode `reference`, độ lệch P1 và hình học cung. Reference cần cửa sổ ổn định liên tục 5 giây (spread tối đa 2°), được lưu trong ESP32 NVS. Data cluster được giữ trong cache RAM dung lượng 256 mục cho đến khi backend xác nhận receipt; mất điện sẽ làm mất các cluster chưa được xác nhận.
+## Lấy mốc với bốn MPU trên mạch thật
+
+1. Gắn và xác nhận đúng bốn kênh P1–P4. Dùng số đo thật d12/d23/d34, bật `SPT_MOUNTING_CONFIRMED` rồi nạp firmware đã build cho `esp32dev`.
+2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
+3. Bấm **Bắt đầu kiểm tra**. Firmware gửi hình học cung, độ lệch Pitch P1 so với tư thế đã lưu và phân bố thời gian theo độ lệch. Backend kiểm tra dữ liệu theo mốc và cấu hình đã chốt lúc bắt đầu phiên. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
+
+ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend xác nhận đã nhận. Khi mất nguồn, các cụm chưa được xác nhận sẽ mất.
 
 ### Motor rung 3 chân
 

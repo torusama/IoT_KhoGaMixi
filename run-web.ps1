@@ -1,12 +1,14 @@
 param(
   [switch]$Simulator,
-  [string]$MqttHost
+  [string]$MqttHost,
+  [ValidateRange(1, 65535)][int]$DashboardPort = 1881
 )
 
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
 $backend = Join-Path $root 'backend'
+. (Join-Path $backend 'scripts/windows-network.ps1')
 $dashboard = Join-Path $root 'frontend\dashboard'
 $backendPackages = @(
   'node_modules\node-red\red.js',
@@ -118,14 +120,15 @@ try {
     throw "Node.js 22.9 or newer is required; found $nodeVersionText."
   }
 
+  $localAddresses = @(Get-SptLocalIPv4)
   if (-not $MqttHost) {
     if ($Simulator) {
       $MqttHost = '127.0.0.1'
     }
     else {
-      $addresses = @(Get-NetIPConfiguration | Where-Object {
-        $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up'
-      } | ForEach-Object { $_.IPv4Address.IPAddress } | Select-Object -Unique)
+      $wifi = @(Get-SptWifiConnection)
+      $wifiAdapter = if ($wifi.Count -eq 1) { $wifi[0].Adapter }
+      $addresses = @(Get-SptLanCandidates -Addresses $localAddresses -WifiAdapter $wifiAdapter)
       if ($addresses.Count -ne 1) {
         throw 'Specify the broker LAN IPv4 explicitly: .\run-web.ps1 -MqttHost 192.168.1.37'
       }
@@ -141,11 +144,14 @@ try {
   if (-not $Simulator -and [System.Net.IPAddress]::IsLoopback($parsedAddress)) {
     throw 'ESP32 needs the computer LAN IPv4, not a loopback address.'
   }
-  if (-not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $MqttHost)) {
+  if (-not ($localAddresses | Where-Object Address -eq $MqttHost)) {
     throw "MqttHost $MqttHost is not assigned to this computer."
   }
 
-  foreach ($port in @(1883, 1880, 1881)) {
+  if ($DashboardPort -in @(1880, 1883)) {
+    throw 'DashboardPort must differ from the backend (1880) and broker (1883) ports.'
+  }
+  foreach ($port in @(1883, 1880, $DashboardPort)) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
       throw "Port $port is already in use. Run .\stop-web.ps1 to stop project services, or close the other app using that port."
     }
@@ -166,6 +172,7 @@ try {
 
   Invoke-Npm -Directory $backend -Arguments @('run', 'configure')
   New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
+  $env:SPT_PORT = [string]$DashboardPort
 
   $broker = Start-LocalService -Directory $backend -Task 'broker' -Title 'SPT MQTT Broker'
   Wait-LocalPort -Port 1883 -Service 'MQTT broker' -Process $broker
@@ -180,12 +187,12 @@ try {
   }
 
   $web = Start-LocalService -Directory $dashboard -Task 'connected' -Title 'SPT Dashboard'
-  Wait-LocalPort -Port 1881 -Service 'Dashboard' -Process $web
-  & node (Join-Path $backend 'scripts\device-status.js')
+  Wait-LocalPort -Port $DashboardPort -Service 'Dashboard' -Process $web
+  & node (Join-Path $backend 'scripts\device-status.js') --wait-ready
   if ($LASTEXITCODE -ne 0) { throw 'Backend health check failed. Check .runtime/services logs.' }
 
   Write-Host ''
-  Write-Host 'Web server is running: http://127.0.0.1:1881/spt/dashboard'
+  Write-Host "Web server is running: http://127.0.0.1:$DashboardPort/spt/dashboard"
   if ($env:SPT_WATCH -ne '0') {
     Write-Host 'Frontend auto-update is enabled: save source files to rebuild and reload the browser.'
   }

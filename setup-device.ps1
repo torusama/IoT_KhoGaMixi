@@ -3,11 +3,15 @@ param(
   [string]$MqttHost,
   [string]$Port,
   [switch]$ReuseWifi,
-  [switch]$SkipUpload
+  [ValidateRange(1, 65535)][ValidateScript({ $_ -notin @(1880, 1883) })][int]$DashboardPort = 1881,
+  [switch]$SkipUpload,
+  [switch]$PromptWifiPassword
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ReuseWifi -and $PromptWifiPassword) { throw 'Use either -ReuseWifi or -PromptWifiPassword.' }
 $root = $PSScriptRoot
+. (Join-Path $root 'backend/scripts/windows-network.ps1')
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -27,42 +31,51 @@ function Get-ReadyCp210xPort {
 
 Push-Location $root
 try {
+  $localAddresses = @(Get-SptLocalIPv4)
+  $wifi = @(Get-SptWifiConnection)
   if (-not $MqttHost) {
-    $addresses = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
-      ForEach-Object { $_.IPv4Address.IPAddress } | Select-Object -Unique)
+    $matchingWifi = @($wifi | Where-Object { !$WifiSsid -or $_.Ssid -ceq $WifiSsid })
+    $wifiAdapter = if ($matchingWifi.Count -eq 1) { $matchingWifi[0].Adapter }
+    $addresses = @(Get-SptLanCandidates -Addresses $localAddresses -WifiAdapter $wifiAdapter)
     if ($addresses.Count -ne 1) { throw 'Specify -MqttHost with the computer LAN IPv4 address.' }
     $MqttHost = $addresses[0]
   }
-  if (-not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $MqttHost)) { throw 'MqttHost must belong to this computer.' }
+  $brokerInterface = $localAddresses | Where-Object Address -eq $MqttHost | Select-Object -First 1
+  if (-not $brokerInterface) { throw 'MqttHost must belong to this computer.' }
   if (-not $WifiSsid) {
-    $wlan = & netsh.exe wlan show interfaces
-    $match = $wlan | Select-String '^\s*SSID\s*:\s*(.+)$' | Select-Object -First 1
-    if ($match) { $WifiSsid = $match.Matches[0].Groups[1].Value.Trim() }
+    $connectedWifi = $wifi | Where-Object Adapter -eq $brokerInterface.Adapter | Select-Object -First 1
+    if ($connectedWifi) { $WifiSsid = $connectedWifi.Ssid }
     else { $WifiSsid = Read-Host 'Wi-Fi name (2.4 GHz)' }
   }
 
   & npm.cmd --prefix backend run configure
   Assert-Exit 'Backend configuration'
-  Write-Host "ESP32 Wi-Fi: $WifiSsid; MQTT broker: ${MqttHost}:1883"
-  $settings = @{ host = $MqttHost; ssid = $WifiSsid; reuseWifi = $ReuseWifi.IsPresent }
-  $passwordPointer = [IntPtr]::Zero
+  Write-Host "ESP32 Wi-Fi: $WifiSsid | MQTT broker: ${MqttHost}:1883"
+  $deviceSettings = @{ host = $MqttHost; ssid = $WifiSsid; reuseWifi = $ReuseWifi.IsPresent }
   $oldEncoding = $OutputEncoding
   try {
-    if (-not $ReuseWifi) {
-      $securePassword = Read-Host 'Wi-Fi password (hidden; saved only to ignored firmware config)' -AsSecureString
-      $passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
-      $settings.password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
-    }
     $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-    $settings | ConvertTo-Json -Compress | & node backend/scripts/device-setup.js
+    $needsPassword = $PromptWifiPassword.IsPresent
+    if (-not $needsPassword) {
+      $deviceSettings | ConvertTo-Json -Compress | & node backend/scripts/device-setup.js
+      $needsPassword = $LASTEXITCODE -eq 2
+    }
+    if ($needsPassword) {
+      $securePassword = Read-Host 'Wi-Fi password (hidden; saved to the local ESP32 configuration)' -AsSecureString
+      $passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+      try {
+        $deviceSettings.password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
+        $deviceSettings | ConvertTo-Json -Compress | & node backend/scripts/device-setup.js
+      }
+      finally {
+        $deviceSettings.Remove('password')
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPointer)
+        $securePassword.Dispose()
+      }
+    }
     Assert-Exit 'Firmware configuration'
   }
-  finally {
-    if ($passwordPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPointer) }
-    $settings.Clear()
-    $securePassword = $null
-    $OutputEncoding = $oldEncoding
-  }
+  finally { $OutputEncoding = $oldEncoding }
 
   $setup = Join-Path $root '.runtime\setup'
   $driverDirectory = Join-Path $setup 'cp210x-driver'
@@ -113,7 +126,7 @@ try {
   }
 
   & (Join-Path $root 'stop-web.ps1')
-  & (Join-Path $root 'run-web.ps1') -MqttHost $MqttHost
+  & (Join-Path $root 'run-web.ps1') -MqttHost $MqttHost -DashboardPort $DashboardPort
   if (-not $SkipUpload) {
     Write-Host 'Waiting up to 45 seconds for a physical ESP32 heartbeat...'
     & node backend/scripts/device-status.js --wait
@@ -124,6 +137,6 @@ try {
     }
     Assert-Exit 'Device status'
   }
-  Write-Host 'Dashboard: http://127.0.0.1:1881/spt/dashboard'
+  Write-Host "Dashboard: http://127.0.0.1:$DashboardPort/spt/dashboard"
 }
 finally { Pop-Location }

@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include "angle_calculator.h"
 #include "cluster_processor.h"
@@ -226,6 +227,24 @@ int main() {
     progress = reference.add(valid, valid.timeUs, captured);
     assert(progress.status == ReferenceCaptureStatus::Invalid && progress.stableMs == 0);
     std::puts("PASS: missing sensor resets reference stability");
+
+    valid.quality[2] = SensorQuality::Ok;
+    const uint64_t captureStarted = valid.timeUs;
+    reference.add(valid, captureStarted, captured);
+    valid.timeUs += 20000;
+    ++valid.sampleSeq;
+    valid.pitch[3] = 3;
+    progress = reference.add(valid, captureStarted, captured);
+    assert(progress.status == ReferenceCaptureStatus::Unstable && progress.stableMs == 0);
+    valid.timeUs += 20000;
+    ++valid.sampleSeq;
+    progress = reference.add(valid, captureStarted, captured);
+    assert(progress.status == ReferenceCaptureStatus::Stabilizing && progress.stableMs == 20);
+    valid.timeUs += 20000;
+    valid.sampleSeq += 2;
+    progress = reference.add(valid, captureStarted, captured);
+    assert(progress.status == ReferenceCaptureStatus::Unstable && progress.stableMs == 0);
+    std::puts("PASS: motion and skipped frames restart reference stability");
 
     ClusterRing ring;
     for (uint32_t index = 0; index < ClusterRingCapacity; ++index) {

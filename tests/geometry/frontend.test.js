@@ -24,7 +24,8 @@ test('generated Dashboard widget uses shared core, wraps angles and clears inval
   const result = method.call(context(s), [30, 30, 30, 30]);
   assert.ok(Math.abs(result.points[3][0] - 150) < 1e-9);
   assert.ok(Math.abs(result.points[3][1] + 300 * Math.sqrt(3) / 2) < 1e-9);
-  const viewBox = result.viewBox.split(' ').map(Number); assert.equal(viewBox[2], viewBox[3]);
+  const [left, top, width, height] = result.viewBox.split(' ').map(Number);
+  assert.ok(result.points.every(([x, y]) => x > left && x < left + width && y > top && y < top + height));
   assert.ok(result.bodyPath.startsWith('M '));
   assert.ok(result.shoulderPath.startsWith('M '));
   const wrap = method.call(context(s), [-175, -177, -179, 179]); assert.ok(wrap.path); // A 358-degree arc would be rejected by the core.

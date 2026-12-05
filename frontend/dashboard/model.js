@@ -1,7 +1,7 @@
 // State machine shared by the Node-RED function and unit tests.
 function step(s, input, now, mode) {
   const demo = mode === 'demo';
-  if (!s || s.mode !== mode) s = {mode, deviceId: demo ? 'demo-001' : '', connection: demo ? 'online' : 'offline', session:'idle', pending:null, error:'', reference:null, samples:[], history:[], scenario:'straight', ackMode:'success', distances:[70,70,70], reminder:false, validMs:0};
+  if (!s || s.mode !== mode) s = {mode, deviceId: demo ? 'demo-001' : '', connection: demo ? 'online' : 'offline', session:'idle', pending:null, error:'', reference:null, samples:[], history:[], scenario:'s', ackMode:'success', distances:[70,70,70], reminder:false, validMs:0};
   if (demo && !s.seeded) {
     for (let day=0; day<7; day++) {
       const start=now-(day+1)*86400000, ref={pitch:[4,3,2,1],timestamp:start,deviceId:s.deviceId};
@@ -36,11 +36,26 @@ function step(s, input, now, mode) {
   if (p.kind === 'ack' && s.pending && p.requestId === s.pending.requestId && p.deviceId === s.pending.deviceId && p.commandType === s.pending.commandType && (!s.pending.sessionId || p.sessionId === s.pending.sessionId) && now < s.pending.deadline) {
     const c = s.pending;
     if (p.status === 'applied') {
-      if (c.commandType === 'START_SESSION') { s.session='active'; s.sessionId=p.sessionId || ('demo_' + now); s.started=now; s.validMs=0; s.samples=[]; }
-      if (c.commandType === 'STOP_SESSION') { s.session='idle'; if (demo) s.history.unshift({id:s.sessionId, started:s.started, ended:now, validMs:s.validMs, samples:s.samples.slice(), reference:s.reference}); s.sessionId=null; }
-      if (c.commandType === 'SAVE_REFERENCE' && demo && s.valid && s.pitch) s.reference={pitch:s.pitch.slice(), timestamp:now, deviceId:s.deviceId};
+      if (c.commandType === 'START_SESSION') {
+        s.session='active'; s.sessionId=p.sessionId || ('demo_' + now); s.started=now; s.validMs=0; s.samples=[];
+        if (demo) s.sessionReference = c.payload.mode === 'measurement_only' ? null : s.reference;
+      }
+      if (c.commandType === 'STOP_SESSION') {
+        s.session='idle';
+        if (demo) {
+          s.history.unshift({id:s.sessionId, started:s.started, ended:now, validMs:s.validMs, samples:s.samples.slice(), reference:s.sessionReference});
+          s.sessionReference=null;
+        }
+        s.sessionId=null;
+      }
+      if (c.commandType === 'SAVE_REFERENCE' && demo && s.valid && s.pitch) s.reference={pitch:s.pitch.slice(), timestamp:now, deviceId:s.deviceId, posture:'seated'};
       if (c.commandType === 'SET_REMINDER') s.reminder=!!c.payload.enabled;
-      s.notice='Đã xác nhận: '+c.commandType;
+      const demoNotices = {
+        START_SESSION: 'Đã bắt đầu phiên kiểm tra.',
+        STOP_SESSION: 'Đã kết thúc phiên kiểm tra.',
+        SAVE_REFERENCE: 'Đã lưu tư thế ngồi.'
+      };
+      s.notice = (demo && demoNotices[c.commandType]) || 'Đã xác nhận: ' + c.commandType;
     } else if (p.status === 'rejected') s.error='Thiết bị từ chối: '+(p.reason || c.commandType);
     else return {state:s,emit};
     s.pending=null;

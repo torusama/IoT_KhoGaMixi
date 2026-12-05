@@ -13,11 +13,11 @@ const REASONS = {
   REFERENCE_UNSTABLE: 'Chưa đủ thời gian ổn định. Giữ yên tư thế rồi thử lại.',
   SENSOR_INVALID: 'Chưa nhận đủ dữ liệu hợp lệ từ bốn cảm biến.',
   FEATURE_UNAVAILABLE: 'Chức năng này chưa được thiết bị hỗ trợ.',
-  REFERENCE_REQUIRED: 'Hãy lưu mốc cá nhân trước.',
-  REFERENCE_STALE: 'Cấu hình hiệu chuẩn đã đổi. Hãy lấy lại mốc.',
-  REFERENCE_STORAGE_FAILED: 'Thiết bị chưa lưu được mốc. Hãy thử lại.',
-  GUIDANCE_REQUIRED: 'Hãy xác nhận đã thực hiện hướng dẫn lấy mốc.',
-  MOUNTING_NOT_CONFIRMED: 'Hãy xác nhận cách lắp cảm biến trước khi lấy mốc.',
+  REFERENCE_REQUIRED: 'Hãy lưu tư thế ngồi trước.',
+  REFERENCE_STALE: 'Cấu hình hiệu chuẩn đã đổi. Hãy lưu lại tư thế ngồi.',
+  REFERENCE_STORAGE_FAILED: 'Thiết bị chưa lưu được tư thế. Hãy thử lại.',
+  GUIDANCE_REQUIRED: 'Xác nhận đã chỉnh cách ngồi theo hướng dẫn rồi lưu tư thế mục tiêu.',
+  MOUNTING_NOT_CONFIRMED: 'Hãy xác nhận cách lắp cảm biến trước khi lưu tư thế.',
   DEVICE_OFFLINE: 'Thiết bị chưa kết nối.',
   COMMAND_PENDING: 'Thiết bị đang xử lý một lệnh khác.',
   DEVICE_REBOOT: 'Thiết bị đã khởi động lại.'
@@ -139,7 +139,7 @@ class BackendDashboard {
         state.error = command.status === 'applied' ? '' :
           command.result?.reason === 'SENSOR_INVALID' && state.diagnosticOnly ? 'Chưa nhận được mẫu hợp lệ từ MPU.' :
           REASONS[command.result?.reason] || command.result?.reason || 'Lệnh chưa thực hiện được.';
-        state.notice = command.status === 'applied' && command.payload.command === 'SET_REFERENCE' ? 'Đã lưu mốc cá nhân.' : '';
+        state.notice = command.status === 'applied' && command.payload.command === 'SET_REFERENCE' ? 'Đã lưu tư thế.' : '';
       } else {
         state.pending.status = command.status;
       }
