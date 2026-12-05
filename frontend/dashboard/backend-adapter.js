@@ -78,6 +78,8 @@ class BackendDashboard {
       const entry={t,seq:frame.sample_seq,
         pitch:frame.pitch_deg.map((value,index)=>patch.sensorStatus[index]==='ok' && Number.isFinite(value) ? value : null),
         gapBefore:!!previous && (t-previous.t>800 || t<=previous.t)};
+      entry.relative=[0,1,2].map(index=>Number.isFinite(entry.pitch[index]) && Number.isFinite(entry.pitch[index+1]) &&
+        Number.isFinite(frame.relative_deg?.[index]) ? frame.relative_deg[index] : null);
       this.liveChartContext=context;
       patch.liveSamples=[...samples.filter(sample=>sample.t>=t-60000),entry].slice(-1500);
       Object.assign(this.state,patch);
@@ -213,7 +215,7 @@ class BackendDashboard {
     const personal = state.personalCalibration ? await this.api.request(`/devices/${encodeURIComponent(state.deviceId)}/calibration`) : null;
     const sensorStatus = frame?.sensor_quality.map(quality => quality.toLowerCase()) ?? [];
     Object.assign(state, {
-      connection: device.connection, session, sessionId: wire?.session_id ?? null, simulated: wire?.simulated === true,
+      connection: device.connection, session, saving: online && wire?.state === 'STOPPING', sessionId: wire?.session_id ?? null, simulated: wire?.simulated === true,
       started: null,
       valid: sensorStatus.length === 4 && sensorStatus.every(quality => quality === 'ok'), sensorStatus,
       diagnosticOnly: config?.diagnostic_only === true,

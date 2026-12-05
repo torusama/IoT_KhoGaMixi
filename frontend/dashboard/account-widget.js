@@ -43,6 +43,7 @@ module.exports = {
         this.usbPairingMessage = '';
       }
       this.account = profile;
+      this.adminPreview = profile.role === 'admin' && (()=>{try{return sessionStorage.getItem('spt.admin.preview.'+profile.uid)==='1';}catch(_){return false;}})();
       if (!refresh || detached) void this.loadNotifications();
       if (!refresh) this.alertPrefs = { ...profile.preferences };
       if (!profile.devices.includes(this.accountDevice) || !this.accountAdapter) {
@@ -56,6 +57,8 @@ module.exports = {
     } finally { this.accountLoading = false; }
   },
   clearAccount() {
+    if(this.account?.uid)try{sessionStorage.removeItem('spt.admin.preview.'+this.account.uid);}catch(_){}
+    this.adminPreview=false;
     this.notificationsEpoch++;
     this.notifications = [];
     this.notificationUnread = 0;

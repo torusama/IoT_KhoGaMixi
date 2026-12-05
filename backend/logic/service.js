@@ -169,6 +169,20 @@ class PostureService extends EventEmitter {
     }
     await this.persist(updates);
     this.devices.set(deviceId, next);
+    // The device's closed-session marker can recover a STOP ACK lost during retries.
+    // A final summary alone is deliberately not evidence that STOP was applied.
+    if (!retained && message.state === 'IDLE' && message.last_closed_session_id) {
+      const closed = await this.store.get(`sessions/${message.last_closed_session_id}`);
+      if (closed?.meta?.device_id === deviceId && closed.meta.boot_id === message.boot_id &&
+          closed.meta.status === 'running') {
+        const end = closed.final?.coverage_end_mono_us;
+        const endedAt = Number.isFinite(end) && Number.isFinite(closed.meta.started_at_mono_us)
+          ? closed.meta.started_at_ms + (end - closed.meta.started_at_mono_us) / 1000 : time;
+        await this.persist({ [`sessions/${message.last_closed_session_id}/meta`]: {
+          ...closed.meta, status: 'stopped', ended_at_ms: endedAt
+        } });
+      }
+    }
     if (!retained) {
       const pendingId = next.control?.pending_command_id;
       const command = pendingId ? await this.store.get(`commands/${pendingId}`) : null;
@@ -292,7 +306,9 @@ class PostureService extends EventEmitter {
   async sendCommand(command) {
     command.attempts++; command.last_attempt_at_ms = this.now();
     await this.persist({ [`commands/${command.command_id}`]: command });
-    try { await this.transport.publish(`posture/${command.device_id}/cmd`, command.payload); }
+    // RTDB may reorder object keys on read. Firmware caches the wire JSON, so
+    // the first send and every retry must use the same deterministic ordering.
+    try { await this.transport.publish(`posture/${command.device_id}/cmd`, JSON.parse(canonical(command.payload))); }
     catch { /* Durable pending remains; maintenance retries the same ID, never a new session. */ }
   }
   async finishCommand(record, command, status, result, updates = {}) {

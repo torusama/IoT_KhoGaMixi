@@ -33,6 +33,14 @@ async function fixture() {
   return { store, runtime, calibration, service, published, feed, request, advance: ms => { now += ms; } };
 }
 
+test('account role is read from server-owned data for each authenticated user', async () => {
+  const f = await fixture();
+  await f.store.update({ 'account_roles/alice': { admin: true } });
+  assert.equal((await f.request('alice', '/account/me')).role, 'admin');
+  assert.equal((await f.request('bob', '/account/me')).role, 'user');
+  await f.runtime.close();
+});
+
 test('a new account starts without a baseline, captures actual MPU angles and freezes them for measurement-only sessions', async () => {
   const f = await fixture();
   await f.feed();

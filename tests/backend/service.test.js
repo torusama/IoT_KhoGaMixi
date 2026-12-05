@@ -11,6 +11,27 @@ const { encode, decode } = require('../../backend/integrations/firebase/store');
 const { fixture, running, state, snapshot, ack, summary, event, data, clusterData, removeTestDir } = require('./helpers');
 const rejects = (operation, code) => assert.rejects(operation, error => error.code === code);
 
+test('command retries preserve wire JSON after Firebase changes object key order', async () => {
+  const f=await fixture();await f.ingest(state());
+  const command=await f.service.command('esp32_01',{command:'START',command_id:'stable_wire'});
+  const first=JSON.stringify(f.transport.sent.at(-1).payload);
+  const stored=await f.store.get(`commands/${command.command_id}`);
+  stored.payload=Object.fromEntries(Object.entries(stored.payload).reverse());
+  await f.store.update({[`commands/${command.command_id}`]:stored});
+  f.advance(2500);await f.service.tick();
+  assert.equal(JSON.stringify(f.transport.sent.at(-1).payload),first);
+});
+
+test('IDLE closed-session evidence recovers a lost STOP result and preserves the saved final', async () => {
+  const f=await running();
+  await f.ingest(summary(f.command,{is_final:true}));
+  await f.ingest(state({state_seq:2,last_closed_session_id:f.command.payload.session_id}));
+  const session=await f.service.sessionInfo(f.command.payload.session_id);
+  assert.equal(session.meta.status,'stopped');assert.equal(session.meta.storage_status,'saved');
+  assert.equal(session.meta.ended_at_ms,session.meta.started_at_ms+2000);
+  assert.equal(session.final.is_final,true);
+});
+
 test('retained state cannot authorize commands; heartbeat sequence controls freshness', async () => {
   const f = await fixture();
   await f.service.ingest('posture/esp32_01/state', state(), { retained: true });

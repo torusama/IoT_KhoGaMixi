@@ -112,8 +112,10 @@ async function accountRoute(runtime, req, res, clients) {
   }
   if (method === 'GET' && path === '/api/v1/account/me') {
     const devices = runtime.devices(account.uid);
+    const role = await runtime.store.get(`account_roles/${account.uid}`);
     return {
       uid: account.uid, email: account.email, devices, preferences: alerts.preferences, mail_configured: !!alerts.send,
+      role: role?.admin === true ? 'admin' : 'user',
       usb_pairing: !!runtime.usbDevice,
       usb_paired: devices.includes(runtime.usbDevice?.deviceId)
     };

@@ -18,7 +18,7 @@ test('live data updates immediately and a slower REST response cannot rewind the
   finishPoll();assert.equal((await pending).pitch[0],30);
   adapter.liveReceived=Date.now()-1000;assert.equal(adapter.livePatch(),null);
 });
-test('idle MPU preview supplies all four chart lines without creating session samples',async t=>{
+test('idle MPU preview supplies all seven pitch and relative chart lines without creating session samples',async t=>{
   let now=100000;t.mock.method(Date,'now',()=>now);
   const adapter=new BackendDashboard({deviceId:'esp32_01',api:{}});
   Object.assign(adapter.state,{bootId:'boot_1',configRev:'cfg_1',geometryRev:'g_1',calibrationRev:'c_1'});
@@ -26,7 +26,8 @@ test('idle MPU preview supplies all four chart lines without creating session sa
   const patch=adapter.livePatch();
   assert.equal(adapter.state.session,'idle');assert.deepEqual(adapter.state.samples,[]);
   assert.equal(patch.liveSamples.length,4);
-  for(let index=0;index<4;index++)assert.match(view.timeline(patch.liveSamples,index,10),/ L/);
+  for(let index=0;index<7;index++)assert.match(view.timeline(patch.liveSamples,index,10),/ L/);
+  assert.deepEqual(patch.liveSamples.at(-1).relative,[2,-1,-1]);
   const saved=structuredClone(patch.liveSamples);
   adapter.poll=async()=>{adapter.state.pitch=[0,0,0,0];adapter.state.samples=[];};
   const polled=await adapter.handle({kind:'tick'});
@@ -42,6 +43,7 @@ test('preview keeps the last 60 seconds, marks missing sensors and breaks across
   assert.equal(samples.length,1201);assert.equal(samples.at(-1).t-samples[0].t,60000);
   const partial=pose(1301);partial.sensor_quality[2]='MISSING';now+=50;
   assert.deepEqual(adapter.acceptLive(partial).liveSamples.at(-1).pitch,[1301,2,null,4]);
+  assert.deepEqual(adapter.state.liveSamples.at(-1).relative,[1299,null,null]);
   now+=900;const after=adapter.acceptLive(pose(1302));assert.equal(after.liveSamples.at(-1).gapBefore,true);
   const path=view.timeline(after.liveSamples,2,10);assert.equal((path.match(/ M/g)||[]).length,2);
   now+=50;const reboot={...pose(1),boot_id:'boot_2'};

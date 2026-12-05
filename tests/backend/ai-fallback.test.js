@@ -34,7 +34,8 @@ test('Nemotron disables reasoning and requests structured streamed feedback with
   const ai=createNvidiaInsights({config:()=>({...nvidiaConfig(),model:'nvidia/nemotron-3.5-super-vl-120b-a12b',reasoningEffort:'none'}),fetchImpl:async(url,request)=>{
     const body=JSON.parse(request.body);assert.equal(body.reasoning_effort,'none');assert.equal(body.stream,true);
     assert.equal(body.stream_options.include_usage,true);assert.equal(body.response_format.type,'json_schema');
-    assert.equal(body.response_format.json_schema.schema.properties.overview.pattern,'^[^0-9]*$');return response();
+    assert.equal(body.response_format.json_schema.schema.properties.overview.maxLength,280);
+    assert.equal(body.response_format.json_schema.schema.properties.reminders.maxItems,3);return response();
   }});
   assert.equal((await ai.generate(await report())).status,'ready');
 });
