@@ -203,7 +203,7 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
       reminderConfig = next; badSinceUs = 0; automaticPulseUntilUs = 0;
     } else if (command.command === 'CONFIG') interval = command.publish_interval_ms;
     else if (command.command === 'TEST_VIBRATION') {
-      if (!Number.isSafeInteger(command.duration_ms) || command.duration_ms < 20 || command.duration_ms > 1000)
+      if (!Number.isSafeInteger(command.duration_ms) || command.duration_ms < 20 || command.duration_ms > 2000)
         return finish(command, 'rejected', 'INVALID_COMMAND');
       if (mono() < testPulseUntilUs || mono() < automaticPulseUntilUs) return finish(command, 'rejected', 'MOTOR_BUSY');
       testPulseUntilUs = mono() + command.duration_ms * 1000;

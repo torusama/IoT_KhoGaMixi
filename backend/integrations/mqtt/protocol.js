@@ -19,7 +19,7 @@ function validateReminderConfig(value, code = 'INVALID_MESSAGE') {
     typeof value.enabled === 'boolean' && finite(value.trigger_deg) && value.trigger_deg > 0 && value.trigger_deg <= 180 &&
     finite(value.release_deg) && value.release_deg >= 0 && value.release_deg < value.trigger_deg &&
     Number.isSafeInteger(value.hold_ms) && value.hold_ms >= 0 && value.hold_ms <= 3600000 &&
-    Number.isSafeInteger(value.pulse_ms) && value.pulse_ms >= 20 && value.pulse_ms <= 1000 &&
+    Number.isSafeInteger(value.pulse_ms) && value.pulse_ms >= 20 && value.pulse_ms <= 2000 &&
     Number.isSafeInteger(value.cooldown_ms) && value.cooldown_ms >= value.pulse_ms && value.cooldown_ms <= 3600000,
   code, 'Invalid reminder configuration');
   return value;

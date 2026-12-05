@@ -38,7 +38,7 @@ constexpr uint64_t RetryUs = 5000000;
 constexpr uint64_t ReceiptRetryUs = ClusterReceiptRetryUs;
 constexpr uint64_t PreflightStableUs = 200000;
 constexpr size_t CommandSize = 640;
-constexpr size_t MessageSize = 1400;
+constexpr size_t MessageSize = 2048;
 constexpr size_t IdSize = 65;
 
 enum class Phase { Idle, Preflight, Running, Stopping };
@@ -205,9 +205,19 @@ void angles(JsonObject object, const SensorFrame &frame) {
 
 bool publish(const char *topic, const JsonDocument &doc, bool retained = false) {
     char payload[MessageSize];
+    const size_t expectedSize = measureJson(doc);
+    if (doc.overflowed() || expectedSize == 0 || expectedSize >= sizeof(payload)) {
+        Serial.printf("MQTT payload too large for %s: %u bytes (capacity %u)\n",
+            topic, static_cast<unsigned>(expectedSize), static_cast<unsigned>(sizeof(payload)));
+        return false;
+    }
     const size_t size = serializeJson(doc, payload, sizeof(payload));
-    return !doc.overflowed() && size > 0 && size < sizeof(payload) &&
-        mqtt.publish(topic, reinterpret_cast<const uint8_t *>(payload), size, retained);
+    if (size != expectedSize) {
+        Serial.printf("MQTT payload serialization truncated for %s: expected %u bytes, wrote %u\n",
+            topic, static_cast<unsigned>(expectedSize), static_cast<unsigned>(size));
+        return false;
+    }
+    return mqtt.publish(topic, reinterpret_cast<const uint8_t *>(payload), size, retained);
 }
 
 bool fresh(const SensorFrame &frame, uint64_t now) {

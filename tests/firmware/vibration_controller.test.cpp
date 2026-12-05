@@ -9,11 +9,19 @@ static ReminderMetric reminderMetric(uint64_t timeUs, float deviation, bool vali
 }
 
 void runVibrationControllerTests() {
-    assert(DefaultReminderConfig.triggerDeg == 15);
-    assert(DefaultReminderConfig.releaseDeg == 10);
-    assert(DefaultReminderConfig.holdMs == 30000);
-    assert(DefaultReminderConfig.cooldownMs == 1000);
-    assert(DefaultReminderConfig.pulseMs == 200);
+    assert(DefaultReminderConfig.triggerDeg == 0.1f);
+    assert(DefaultReminderConfig.releaseDeg == 0.005f);
+    assert(DefaultReminderConfig.holdMs == 0);
+    assert(DefaultReminderConfig.cooldownMs == 2000);
+    assert(DefaultReminderConfig.pulseMs == 2000);
+
+    VibrationController defaultController;
+    defaultController.observe(reminderMetric(1000000, DefaultReminderConfig.triggerDeg));
+    assert(defaultController.motorOn(1000000));
+    assert(!defaultController.motorOn(3000000));
+    assert(defaultController.testPulse(2000, 4000000));
+    assert(!defaultController.testPulse(2001, 7000000));
+    std::puts("PASS: default reminder triggers immediately for a 2-second pulse");
 
     ReminderConfig config = {true, 15, 10, 100, 300, 100};
     VibrationController controller(config);

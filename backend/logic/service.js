@@ -247,7 +247,7 @@ class PostureService extends EventEmitter {
       } else if (request.command === 'TEST_VIBRATION') {
         assert(snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         integer(request.duration_ms, 'duration_ms', 20);
-        assert(request.duration_ms <= 1000, 'INVALID_COMMAND', 'Test duration must be 20–1000 ms');
+        assert(request.duration_ms <= 2000, 'INVALID_COMMAND', 'Test duration must be 20–2000 ms');
         payload.duration_ms = request.duration_ms;
       } else if (request.command === 'CONFIG') {
         integer(request.publish_interval_ms, 'publish_interval_ms', 50);
@@ -495,6 +495,15 @@ class PostureService extends EventEmitter {
         record.control = { pending_command_id: null }; return;
       }
       if (terminal(command.status)) { record.control = { pending_command_id: null }; return; }
+      if (record.state?.boot_id && command.payload.target_boot_id !== record.state.boot_id) {
+        const updates = {};
+        if (command.payload.command === 'START') {
+          updates[`sessions/${command.payload.session_id}/meta/status`] = 'interrupted';
+          updates[`sessions/${command.payload.session_id}/meta/interruption_reason`] = 'DEVICE_REBOOT';
+        }
+        await this.finishCommand(record, command, 'cancelled', { reason: 'DEVICE_REBOOT' }, updates);
+        return;
+      }
       if (this.now() >= command.expires_at_ms) {
         if (command.status !== 'unknown') {
           command.status = 'unknown';

@@ -46,7 +46,7 @@ Khoảng cách >0, ≤1000 mm là giới hạn kiểm tra cấu hình bản đ�
 
 Snapshot có thể khai báo `diagnostic_only:true` với `mounting_confirmed:false`, `distances_mm:null`, `reference_rev:null` và `reference:null`. Backend cho START `measurement_only` dạng này, còn firmware yêu cầu ít nhất một kênh có mẫu mới hợp lệ qua preflight. `pitch_deg` và `sensor_quality` vẫn có bốn phần tử theo vị trí P1→P4. Các kênh thiếu ghi `null` và `MISSING`. Cấu hình có thể đặt `reference_supported:false` hoặc `vibration_supported:false` để công bố tính năng chưa hỗ trợ. Firmware ESP32 này quảng bá rung được hỗ trợ khi `SPT_VIBRATION_ENABLED=1`; cấu hình reminder hiện hành nằm ở `reminder_config` cấp state, tách khỏi snapshot hình học/reference.
 
-`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Mặc định firmware: 15°, 10°, 30000 ms, 1000 ms, 200 ms; cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`.
+`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Mặc định firmware: bật, 0.1°, 0.005°, 0 ms, 2000 ms, 2000 ms; cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`.
 
 Firmware ESP32 lưu reference hiện hành trong Preferences/NVS. Chỉ nạp lại reference khi revision hiệu chuẩn và hình học vẫn khớp cấu hình đang chạy. Trong lúc chụp, state IDLE có thể kèm `reference_capture:{command_id,status,stable_ms,required_ms}`; trạng thái phản ánh cửa sổ liên tục 5 giây, đủ bốn MPU, không gap và spread từng góc không quá 2°. `SET_REFERENCE` chỉ ACK applied sau khi blob reference mới được ghi và đọc xác nhận từ NVS; ACK applied và state kế tiếp cùng chứa config/reference mới.
 
@@ -61,8 +61,8 @@ Mọi lệnh có `schema_version`, `device_id`, `command_id`, `command`, `target
 | START | `session_id`, `mode:measurement_only/reference`, `preflight_timeout_ms:5000` | IDLE, đủ sensor/cấu hình/hướng lắp/tín hiệu; chế độ chẩn đoán cho phép một MPU; reference mode cần mốc |
 | STOP | `session_id` | Chỉ dừng đúng phiên RUNNING |
 | SET_REFERENCE | `reference_rev`, `capture:current_stable`, `posture:seated/standing` | IDLE; lấy mốc theo hướng dẫn, mặc định tư thế ngồi nếu request cũ bỏ qua |
-| SET_REMINDER | `enabled:boolean`; tùy chọn `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms` | Bật cần có reference; ngưỡng kích hoạt > ngưỡng nhả ≥0; `pulse_ms` 20–1000; `cooldown_ms` ≥ `pulse_ms`; thời gian tối đa 3600000 ms |
-| TEST_VIBRATION | `duration_ms`, 20–1000 | Xung hữu hạn; retry cùng command ID/nội dung không rung lặp |
+| SET_REMINDER | `enabled:boolean`; tùy chọn `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms` | Bật cần có reference; ngưỡng kích hoạt > ngưỡng nhả ≥0; `pulse_ms` 20–2000; `cooldown_ms` ≥ `pulse_ms`; thời gian tối đa 3600000 ms |
+| TEST_VIBRATION | `duration_ms`, 20–2000 | Xung hữu hạn; retry cùng command ID/nội dung không rung lặp |
 | CONFIG | `publish_interval_ms`, 50–5000 | Chỉ đổi nhịp truyền, không đổi thời gian tích lũy |
 
 Node-RED chỉ cho một command pending/device. Đổi geometry/calibration/reference/algorithm khi RUNNING bị từ chối; snapshot phiên bất biến. Chưa có API chỉnh geometry/calibration từ backend: firmware phải cung cấp config đã xác nhận qua state trước khi START.
