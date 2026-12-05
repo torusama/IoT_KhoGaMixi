@@ -180,7 +180,6 @@ class BackendDashboard {
         state.error = command.status === 'applied' ? '' :
           command.result?.reason === 'SENSOR_INVALID' && state.diagnosticOnly ? 'Chưa nhận được mẫu hợp lệ từ MPU.' :
           REASONS[command.result?.reason] || command.result?.reason || 'Lệnh chưa thực hiện được.';
-        state.notice = command.status === 'applied' && command.payload.command === 'SET_REFERENCE' ? 'Đã lưu tư thế.' : '';
       } else {
         state.pending.status = command.status;
       }
