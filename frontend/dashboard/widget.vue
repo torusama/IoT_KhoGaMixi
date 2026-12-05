@@ -27,6 +27,14 @@
         <label v-if="['login','register','reset'].includes(accountAction)">Email
           <input v-model.trim="accountEmail" type="email" maxlength="254" autocomplete="username" placeholder="ban@vidu.vn" required>
         </label>
+        <template v-if="accountAction==='verify'">
+          <label>Email nhận mã
+            <input :value="accountEmail" type="email" readonly>
+          </label>
+          <label>Mã xác nhận 6 số
+            <input v-model.trim="accountRegistrationCode" class="auth-code-input" name="registration-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          </label>
+        </template>
         <label v-if="accountAction==='setup'">Email đã xác minh
           <input :value="accountEmail" type="email" autocomplete="username" readonly>
         </label>
@@ -45,12 +53,12 @@
         <button class="auth-submit" type="submit" :disabled="accountBusy" :aria-busy="accountBusy">{{accountBusy?'Đang xử lý…':authScreen.submit}}</button>
       </form>
       <button v-if="accountAction==='activated'" type="button" class="auth-submit auth-standalone" @click="changeAccountAction('login')">Đến trang đăng nhập</button>
-      <div v-if="accountAction==='register-sent'" class="auth-followup">
-        <button class="auth-text-action" type="button" :disabled="accountBusy || accountResendSeconds>0" @click="submitAccount">{{accountResendSeconds>0?'Gửi lại sau '+accountResendSeconds+' giây':'Gửi lại liên kết'}}</button>
+      <div v-if="accountAction==='verify'" class="auth-followup">
+        <button class="auth-text-action" type="button" :disabled="accountBusy || accountResendSeconds>0" @click="requestRegistrationCode">{{accountResendSeconds>0?'Gửi lại sau '+accountResendSeconds+' giây':'Gửi lại mã'}}</button>
         <button class="auth-text-action" type="button" :disabled="accountBusy" @click="changeAccountAction('register', true)">Dùng email khác</button>
       </div>
       <div v-if="!['login','register','activated'].includes(accountAction)" class="auth-followup">
-        <button v-if="['expired','verify'].includes(accountAction)" type="button" class="auth-text-action" :disabled="accountBusy" @click="changeAccountAction('register')">Yêu cầu liên kết mới</button>
+        <button v-if="accountAction==='expired'" type="button" class="auth-text-action" :disabled="accountBusy" @click="changeAccountAction('register')">Yêu cầu mã mới</button>
         <button type="button" class="auth-text-action" :disabled="accountBusy" @click="changeAccountAction('login')">Về đăng nhập</button>
       </div>
     </div>
@@ -317,7 +325,7 @@ export default {
       account: null, accountDevice: '', accountAdapter: null, accountState: null, accountVersion: 0,
       accountLoading: true, accountBusy: false, accountError: '', accountNotice: '', accountAction: 'login',
       accountEmail: '', accountPassword: '', accountPasswordConfirm: '', accountShowPassword: false,
-      accountRegistrationToken: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
+      accountRegistrationCode: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
       pairingDevice: '', pairingCode: '', alertPrefs: null, alertLog: [],
       viewNotice: '',
       chartExpanded: false,
@@ -374,7 +382,7 @@ export default {
 
   watch: {
     accountMode: { immediate: true, handler(active) {
-      if (active && !this.readRegistrationLink()) void this.loadAccount();
+      if (active && !this.handleLegacyRegistrationLink()) void this.loadAccount();
     } },
     sessionReferenceKey(key) {
       if (key) {
@@ -410,7 +418,7 @@ export default {
 
   mounted() {
     if (this.page !== 'Demo') this.startAccountTimers();
-    this.accountHashListener = () => { if (this.accountMode && !this.accountBusy) this.readRegistrationLink(); };
+    this.accountHashListener = () => { if (this.accountMode && !this.accountBusy) this.handleLegacyRegistrationLink(); };
     window.addEventListener('hashchange', this.accountHashListener);
     this.$nextTick(()=>this.mountTrends());
     if (!globalThis.sptReloadClientLoaded) {

@@ -89,6 +89,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
     if (process.env.SPT_DASHBOARD_MODE === 'account') {
       const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);
+      const signupEmail = process.env.SPT_TEST_REGISTRATION_EMAIL || process.env.SPT_TEST_ACCOUNT_EMAIL;
       const password = JSON.stringify(process.env.SPT_TEST_ACCOUNT_PASSWORD);
       const device = JSON.stringify(process.env.SPT_TEST_ACCOUNT_DEVICE);
       const chromeHidden = "[...document.querySelectorAll('.v-app-bar, .v-navigation-drawer')].every(element => getComputedStyle(element).display === 'none')";
@@ -121,23 +122,32 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Fetch.enable', { patterns: [{ urlPattern: '*/account/register', requestStage: 'Request' }] });
       await evaluate(`(() => {
         const field = document.querySelector('.auth-form input[type=email]');
-        field.value = ${email};
+        field.value = ${JSON.stringify(signupEmail)};
         field.dispatchEvent(new Event('input', { bubbles: true }));
         document.querySelector('.auth-submit').click();
       })()`);
-      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Kiểm tra hộp thư'");
-      assert.deepEqual(registrationRequest, { email: process.env.SPT_TEST_ACCOUNT_EMAIL });
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Nhập mã xác nhận'");
+      assert.deepEqual(registrationRequest, { email: signupEmail });
       assert.equal(await evaluate("document.querySelector('.auth-followup button').disabled"), true);
+      assert.equal(await evaluate("location.hash === '' && document.querySelector('.auth-form input[type=password]') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.auth-code-input').autocomplete === 'one-time-code'"), true);
+      await screenshot('auth-code-mobile.png');
       await send('Fetch.disable');
       socket.removeEventListener('message', captureRegistration);
       await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
-      if (process.env.SPT_TEST_REGISTRATION_TOKEN) {
-        await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard#registration=' + process.env.SPT_TEST_REGISTRATION_TOKEN });
-        await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Xác nhận email'");
-        assert.equal(await evaluate("location.hash === '' && document.querySelector('.auth-form input[type=password]') === null"), true);
-        await evaluate("document.querySelector('.auth-submit').click()");
+      if (process.env.SPT_TEST_REGISTRATION_CODE) {
+        const code = process.env.SPT_TEST_REGISTRATION_CODE;
+        const submitCode = value => evaluate(`(() => {
+          const field = document.querySelector('.auth-code-input');
+          field.value = ${JSON.stringify(value)};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('.auth-submit').click();
+        })()`);
+        await submitCode(code === '000000' ? '000001' : '000000');
+        await waitFor("document.querySelector('.auth-feedback[role=alert]')?.textContent.includes('Mã xác nhận sai')");
+        await submitCode(code);
         await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đặt mật khẩu'");
-        assert.equal(await evaluate("document.querySelector('.auth-form input[readonly]').value"), process.env.SPT_TEST_REGISTRATION_EMAIL);
+        assert.equal(await evaluate("document.querySelector('.auth-form input[readonly]').value"), signupEmail);
         await screenshot('auth-password-desktop.png');
         await evaluate(`(() => {
           for (const field of document.querySelectorAll('.auth-form input[type=password]')) {

@@ -27,7 +27,7 @@ function createAccountGateway(base, fetchImpl = fetch, operatorToken) {
           throw new AppError('JSON_REQUIRED', 'Dữ liệu phải có định dạng JSON.', 415);
         }
         headers['Content-Type'] = 'application/json';
-        if (path === '/api/v1/account/register' && operatorToken && req.socket?.remoteAddress) {
+        if (/^\/api\/v1\/account\/(register|registration-confirm)$/.test(path) && operatorToken && req.socket?.remoteAddress) {
           headers.Authorization = `Bearer ${operatorToken}`;
           headers['X-SPT-Client-IP'] = req.socket.remoteAddress;
         }

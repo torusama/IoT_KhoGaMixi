@@ -20,7 +20,7 @@ module.exports = function register(RED) {
           const { AccountRuntime } = require('../../logic/account-runtime');
           const { createMailSender, createRegistrationSender } = require('../../integrations/email/alerts');
           const auth = getAuth(store.app);
-          const registration = new AccountRegistration({ store, auth, origin: runtime.accounts.publicOrigin,
+          const registration = new AccountRegistration({ store, auth, codeKey: runtime.apiToken,
             send: createRegistrationSender(runtime.accounts.smtp), warn: () => node.warn('Account registration email could not be sent') });
           node.service = await new AccountRuntime({ store, transport, config: runtime,
             accounts: new FirebaseAccounts({ auth, registration, config: runtime.accounts }),

@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash, randomBytes, randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -10,6 +10,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { FirebaseStore } = require('../../backend/integrations/firebase/store');
+const { AccountRegistration } = require('../../backend/integrations/firebase/registration');
 const { issuePairingCode } = require('../../backend/logic/account-runtime');
 const { removeTestDir } = require('./helpers');
 
@@ -71,24 +72,25 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
       ...(body === undefined ? {} : { Origin: origin, 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000)
   });
-  const pendingLink = async email => {
-    const hash = value => createHash('sha256').update(value).digest('hex');
-    const key = hash(email);
-    const secret = randomBytes(32).toString('base64url');
-    await firebase.update({ [`account_registrations/${key}`]: {
-      email, link_hash: hash(secret), requested_at_ms: Date.now(), link_expires_ms: Date.now() + 60000
-    } });
-    return `${key}.${secret}`;
+  const mailbox = new Map();
+  const registration = new AccountRegistration({
+    store: firebase, codeKey: operatorToken, send: async (email, code) => mailbox.set(email, code),
+    auth: { async getUserByEmail() { throw Object.assign(new Error('New test address'), { code: 'auth/user-not-found' }); } }
+  });
+  const pendingCode = async email => {
+    await registration.request(email, '192.0.2.10');
+    for (let attempt = 0; !mailbox.has(email) && attempt < 40; attempt++) await delay(50);
+    assert.ok(mailbox.has(email), 'Registration code did not reach the test mailbox');
+    return mailbox.get(email);
   };
   async function user(name) {
     const credentials = { email: `${name}-${suffix}@example.test`, password: 'Test-password-2026!' };
     assert.equal((await request('/account/login', credentials)).status, 401);
-    const token = await pendingLink(credentials.email);
-    assert.equal((await fetch(origin + '/spt/dashboard#registration=' + token)).status, 200);
-    const confirmation = await request('/account/registration-confirm', { token });
+    const code = await pendingCode(credentials.email);
+    const confirmation = await request('/account/registration-confirm', { email: credentials.email, code });
     assert.equal(confirmation.status, 200);
     const { ticket } = await confirmation.json();
-    assert.equal((await request('/account/registration-confirm', { token })).status, 400);
+    assert.equal((await request('/account/registration-confirm', { email: credentials.email, code })).status, 400);
     assert.equal((await request('/account/registration-complete', { ticket, password: credentials.password })).status, 200);
     const login = await request('/account/login', credentials);
     assert.equal(login.status, 200);
@@ -126,7 +128,7 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
     const browser = spawn(process.execPath, ['tests/frontend/dashboard-browser.js'], { cwd: repository, windowsHide: true, stdio: 'inherit', env: {
       ...process.env, SPT_DASHBOARD_ORIGIN: origin, SPT_DASHBOARD_MODE: 'account', SPT_TEST_ACCOUNT_EMAIL: alice.credentials.email,
       SPT_TEST_ACCOUNT_PASSWORD: alice.credentials.password, SPT_TEST_ACCOUNT_DEVICE: deviceId,
-      SPT_TEST_REGISTRATION_EMAIL: enrollmentEmail, SPT_TEST_REGISTRATION_TOKEN: await pendingLink(enrollmentEmail)
+      SPT_TEST_REGISTRATION_EMAIL: enrollmentEmail, SPT_TEST_REGISTRATION_CODE: await pendingCode(enrollmentEmail)
     } });
     assert.equal((await once(browser, 'exit'))[0], 0);
   }

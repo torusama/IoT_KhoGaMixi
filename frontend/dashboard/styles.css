@@ -968,6 +968,7 @@ html:has(.account-shell--guest) {overflow:hidden}
 .spt .auth-form label {display:grid;gap:.37rem;color:var(--auth-ink);font-weight:600;font-size:.79rem}
 .spt .auth-form input {width:100%;min-height:46px;font-size:16px;padding:.63rem .72rem;border-color:#bdcdc2;background:#f9fbf8}
 .spt .auth-form input[readonly] {background:#edf3ee;color:var(--auth-muted)}
+.spt .auth-form .auth-code-input {width:min(100%,13rem);font-size:1.2rem;letter-spacing:.35em;font-variant-numeric:tabular-nums}
 .auth-password-field {display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.37rem}
 .auth-password-field > small,.auth-password-control {grid-column:1/-1}
 .spt .auth-password-field > small {color:var(--auth-muted);font-size:.72rem}

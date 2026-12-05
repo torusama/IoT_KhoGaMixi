@@ -54,12 +54,12 @@ class FirebaseAccounts {
   }
 
   async publicRequest(action, body, req, res) {
-    if (action === 'register') {
+    if (action === 'register' || action === 'registration-confirm') {
       const supplied = req.headers['x-spt-client-ip'];
       const ip = req.operator && typeof supplied === 'string' && isIP(supplied) ? supplied : req.socket?.remoteAddress || 'unknown';
-      return this.registration.request(this.credentials(body, false).email, ip);
+      const { email } = this.credentials(body, false);
+      return action === 'register' ? this.registration.request(email, ip) : this.registration.confirm(email, body?.code, ip);
     }
-    if (action === 'registration-confirm') return this.registration.confirm(body?.token);
     if (action === 'registration-complete') return this.registration.complete(body?.ticket, body?.password);
     if (action === 'logout') {
       this.sessions.delete(sessionCookie(req.headers));

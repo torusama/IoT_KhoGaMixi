@@ -42,11 +42,11 @@ function createSmtpTransport(config) {
 function createRegistrationSender(config) {
   if (!config) return null;
   const transport = createSmtpTransport(config);
-  return async (email, link) => {
+  return async (email, code) => {
     const result = await transport.sendMail({
       from: config.from, to: { address: email, name: '' },
-      subject: 'Smart Posture Tracker · Xác nhận email đăng ký',
-      text: `Mở liên kết sau và bấm Xác nhận email để tiếp tục tạo tài khoản Smart Posture Tracker:\n\n${link}\n\nLiên kết có hiệu lực trong 30 phút. Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.`
+      subject: 'Smart Posture Tracker · Mã xác nhận đăng ký',
+      text: `Mã xác nhận của bạn là ${code}.\n\nNhập mã vào màn hình đăng ký Smart Posture Tracker. Mã hết hạn sau 10 phút và chỉ dùng được một lần. Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.`
     });
     if (!result.accepted.length) throw new Error('SMTP rejected the registration email');
   };

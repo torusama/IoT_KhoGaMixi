@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { FileStore, createStore, scopedStore } = require('../../backend/integrations/firebase/store');
 const { AccountRuntime, issuePairingCode } = require('../../backend/logic/account-runtime');
 const { AccountRegistration } = require('../../backend/integrations/firebase/registration');
@@ -21,28 +21,30 @@ test('registration sends a generic response, consumes each email proof once, and
     },
     async createUser(user) { created.push(user); }
   };
-  const registration = new AccountRegistration({ store, auth, origin: 'http://127.0.0.1:1881',
-    send: async (email, url) => messages.push({ email, url }), now: () => now });
+  const registration = new AccountRegistration({ store, auth, codeKey: 'registration-test-key',
+    send: async (email, code) => messages.push({ email, code }), now: () => now });
   const flushMail = () => new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(await registration.request('New@example.test', '192.0.2.10'),
     await registration.request('existing@example.test', '192.0.2.10'));
   await registration.request('new@example.test', '192.0.2.11');
   await flushMail();
   assert.equal(messages.length, 1);
-  const url = new URL(messages[0].url);
-  assert.equal(url.pathname, '/spt/dashboard');
-  assert.equal(url.search, '');
-  const token = url.hash.slice('#registration='.length);
-  const [key, secret] = token.split('.');
+  const { email, code } = messages[0];
+  const key = createHash('sha256').update(email).digest('hex');
+  assert.match(code, /^[0-9]{6}$/);
   const pending = await store.get(`account_registrations/${key}`);
-  assert.equal(JSON.stringify(pending).includes(secret), false);
+  assert.equal(pending.code, undefined);
+  assert.notEqual(pending.code_hash, createHash('sha256').update(code).digest('hex'));
   assert.equal(created.length, 0);
+  const confirm = () => registration.confirm(email, code, '192.0.2.10');
+  await assert.rejects(registration.confirm('unknown@example.test', code, '192.0.2.10'), { code: 'REGISTRATION_CODE_INVALID' });
+  await assert.rejects(registration.confirm(email, Number(code), '192.0.2.10'), { code: 'REGISTRATION_CODE_INVALID' });
 
-  const confirmations = await Promise.allSettled([registration.confirm(token), registration.confirm(token)]);
+  const confirmations = await Promise.allSettled([confirm(), confirm()]);
   const success = confirmations.filter(result => result.status === 'fulfilled');
   assert.equal(success.length, 1);
   assert.equal(success[0].value.email, 'new@example.test');
-  await assert.rejects(registration.complete(token, 'A long test password'), { code: 'REGISTRATION_LINK_INVALID' });
+  await assert.rejects(registration.complete(code, 'A long test password'), { code: 'REGISTRATION_TICKET_INVALID' });
   await assert.rejects(registration.complete(success[0].value.ticket, 'too short'), { code: 'INVALID_PASSWORD' });
   const results = await Promise.allSettled([registration.complete(success[0].value.ticket, 'A long test password'),
     registration.complete(success[0].value.ticket, 'Another test password')]);
@@ -53,9 +55,20 @@ test('registration sends a generic response, consumes each email proof once, and
   for (let i = 0; i < 12; i++) await registration.request(`test${i}@example.test`, '192.0.2.12');
   await flushMail();
   assert.equal(messages.length, 11);
-  now += 31 * 60000;
-  await assert.rejects(registration.confirm(new URL(messages[1].url).hash.slice('#registration='.length)),
-    { code: 'REGISTRATION_LINK_INVALID' });
+  const locked = messages[1];
+  const wrong = locked.code === '000000' ? '000001' : '000000';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await assert.rejects(registration.confirm(locked.email, wrong, '192.0.2.12'), { code: 'REGISTRATION_CODE_INVALID' });
+  }
+  await assert.rejects(registration.confirm(locked.email, locked.code, '192.0.2.12'), { code: 'REGISTRATION_CODE_INVALID' });
+  now += 60000;
+  await registration.request(locked.email, '192.0.2.13');
+  await flushMail();
+  assert.equal(messages.length, 12);
+  assert.ok((await registration.confirm(locked.email, messages.at(-1).code, '192.0.2.13')).ticket);
+  now += 10 * 60000;
+  const expired = messages[2];
+  await assert.rejects(registration.confirm(expired.email, expired.code, '192.0.2.12'), { code: 'REGISTRATION_CODE_INVALID' });
 });
 
 test('pairing is single-use and scoped devices, sessions, commands and telemetry belong only to their owner', async () => {
