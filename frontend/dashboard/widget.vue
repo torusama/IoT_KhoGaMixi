@@ -1,5 +1,5 @@
 <template>
-<div v-if="accountMode" class="spt account-shell">
+<div v-if="accountMode" class="spt account-shell" :class="{'account-shell--guest': !account}">
   <p v-if="accountLoading" class="account-loading" role="status">Đang kiểm tra đăng nhập…</p>
   <section v-else-if="!account" class="account-auth" aria-labelledby="account-auth-title">
     <aside class="auth-identity">
@@ -8,7 +8,6 @@
         <div class="auth-guide-grid"></div><div class="auth-sensor-trace"></div>
         <span v-for="point in 4" :key="point" class="auth-sensor-point"><i></i><b>P{{point}}</b></span>
       </div>
-      <a href="/spt/demo" class="auth-demo-link">Xem bản demo <span aria-hidden="true">↗</span></a>
     </aside>
     <div class="auth-content">
       <nav v-if="['login','register'].includes(accountAction)" class="auth-switch" aria-label="Tài khoản">

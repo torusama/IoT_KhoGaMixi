@@ -91,14 +91,21 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);
       const password = JSON.stringify(process.env.SPT_TEST_ACCOUNT_PASSWORD);
       const device = JSON.stringify(process.env.SPT_TEST_ACCOUNT_DEVICE);
+      const chromeHidden = "[...document.querySelectorAll('.v-app-bar, .v-navigation-drawer')].every(element => getComputedStyle(element).display === 'none')";
+      const authFillsViewport = "(() => { const bounds = document.querySelector('.account-shell--guest').getBoundingClientRect(); return bounds.left === 0 && bounds.top === 0 && Math.abs(bounds.width - innerWidth) < 2 && Math.abs(bounds.height - innerHeight) < 2; })()";
       await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
       await waitFor("document.querySelector('.account-auth input[type=email]') !== null");
       assert.equal(await evaluate("document.querySelector('.live-workspace, #tracking-chart, #posture-analysis') === null"), true);
+      assert.equal(await evaluate(chromeHidden), true);
+      assert.equal(await evaluate(authFillsViewport), true);
+      assert.equal(await evaluate(`document.querySelector('.account-auth a[href$="/demo"]') === null`), true);
       await screenshot('auth-login-desktop.png');
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
       await evaluate("document.querySelector('.auth-switch button:nth-child(2)').click()");
       await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Tạo tài khoản'");
       assert.equal(await evaluate("document.querySelector('.auth-form input[type=password]') === null"), true);
+      assert.equal(await evaluate(chromeHidden), true);
+      assert.equal(await evaluate(authFillsViewport), true);
       assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
       await screenshot('auth-registration-mobile.png');
       let registrationRequest;
@@ -155,6 +162,8 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       })()`);
       await waitFor(`document.querySelector('.account-email')?.textContent === ${email}`);
       await waitFor("document.querySelector('.live-workspace') !== null");
+      assert.equal(await evaluate("document.querySelector('.account-shell--guest') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.v-app-bar').getBoundingClientRect().height > 0 && document.querySelector('.v-navigation-drawer').getBoundingClientRect().width > 0"), true);
       assert.equal(await evaluate(`document.querySelector('.account-bar select')?.value === ${device}`), true);
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.account-alerts li') !== null");
@@ -164,6 +173,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await evaluate("document.querySelector('.account-bar button').click()");
       await waitFor("document.querySelector('.account-auth') !== null");
       assert.equal(await evaluate("document.querySelector('.account-email, .account-alerts') === null"), true);
+      assert.equal(await evaluate(chromeHidden), true);
       assert.deepEqual(errors, []);
       console.log('Firebase account UI: registration, verification, password setup, login, linked device, mobile layout and logout passed.');
       return;
