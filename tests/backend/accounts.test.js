@@ -1,9 +1,10 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash, createHmac, randomUUID } = require('node:crypto');
 const { FileStore, createStore, scopedStore } = require('../../backend/integrations/firebase/store');
 const { AccountRuntime, issuePairingCode } = require('../../backend/logic/account-runtime');
+const { verifiesUsbProof } = require('../../backend/integrations/usb/pair-device');
 const { AccountRegistration } = require('../../backend/integrations/firebase/registration');
 const { EmailAlerts } = require('../../backend/integrations/email/alerts');
 const { accountRoute } = require('../../backend/node-red/api');
@@ -112,6 +113,35 @@ test('pairing is single-use and scoped devices, sessions, commands and telemetry
   assert.equal((await request(other, '/commands/c1')).device_id, 'esp32_02');
   await assert.rejects(request(owner, `/sessions/${secondCommand.payload.session_id}`), { code: 'SESSION_NOT_FOUND' });
   await runtime.close();
+});
+
+test('local USB pairing requires fresh hardware proof and preserves the first owner', async () => {
+  const usbPairing = { deviceId: 'esp32_usb', password: 'test-device-password' };
+  const nonce = 'a'.repeat(64);
+  const signature = createHmac('sha256', usbPairing.password).update(`SPT_USB_PAIR_V1 ${nonce} ${usbPairing.deviceId}`).digest('hex');
+  const proof = `SPT_USB_PAIR_V1 ${usbPairing.deviceId} ${signature}`;
+  assert.equal(verifiesUsbProof(proof, usbPairing, nonce), true);
+  assert.equal(verifiesUsbProof(proof, usbPairing, 'b'.repeat(64)), false);
+  assert.equal(verifiesUsbProof(proof, { ...usbPairing, deviceId: 'other_esp' }, nonce), false);
+
+  const store = await new FileStore().init();
+  let now = 10000;
+  let pluggedIn = false;
+  const runtime = await new AccountRuntime({ store, config: { ...config, accounts: { usbPairing } },
+    accounts: { authenticate: async req => ({ uid: req.uid }) }, now: () => now, probeUsb: async () => pluggedIn }).init();
+  const pair = (uid, operator = true) => accountRoute(runtime, {
+    uid, operator, url: '/api/v1/account/claim-usb', method: 'POST', headers: {}, body: { device_id: 'other_esp' }
+  }, {}, new Set());
+  await assert.rejects(pair('alice', false), { code: 'NOT_FOUND' });
+  assert.deepEqual(await pair('alice'), { device_id: null });
+  assert.equal(await store.get('device_owners'), null);
+
+  pluggedIn = true;
+  now += 5000;
+  assert.deepEqual(await Promise.all([pair('alice'), pair('bob')]), [{ device_id: 'esp32_usb' }, { device_id: null }]);
+  assert.deepEqual(await pair('bob'), { device_id: null, linked_elsewhere: true });
+  assert.deepEqual(runtime.devices('alice'), ['esp32_usb']);
+  assert.deepEqual(runtime.devices('bob'), []);
 });
 
 test('continuous real reference telemetry queues one email and simultaneous workers deliver to the verified owner only', async () => {
@@ -253,7 +283,7 @@ test('account gateway rejects cross-site POSTs and forwards only the Firebase se
   const gateway = createAccountGateway('http://127.0.0.1:1880', async (url, options) => {
     calls.push({ url, options });
     return new Response('{"ok":true}', { headers: { 'Set-Cookie': 'spt_session=firebase; HttpOnly' } });
-  });
+  }, 'operator-token');
   const response = () => ({ headers: {}, set(key, value) { this.headers[key] = value; },
     status(value) { this.statusCode = value; return this; }, json(value) { this.value = value; } });
   const headers = { host: 'spt.test', origin: 'https://spt.test', cookie: 'another=secret; spt_session=jwt.token.sig',
@@ -267,4 +297,14 @@ test('account gateway rejects cross-site POSTs and forwards only the Firebase se
   await gateway({ originalUrl: login, method: 'POST', body: {}, headers }, accepted);
   assert.equal(accepted.headers['Set-Cookie'], 'spt_session=firebase; HttpOnly');
   assert.deepEqual(calls[0].options.headers, { Cookie: 'spt_session=jwt.token.sig', 'Content-Type': 'application/json' });
+
+  const claimUsb = { originalUrl: '/spt/account/api/v1/account/claim-usb', method: 'POST', body: {},
+    headers: { ...headers, host: '127.0.0.1:1881', origin: 'http://127.0.0.1:1881' } };
+  const remote = response();
+  await gateway({ ...claimUsb, socket: { remoteAddress: '192.168.1.100' } }, remote);
+  assert.equal(remote.statusCode, 404);
+  const local = response();
+  await gateway({ ...claimUsb, socket: { remoteAddress: '127.0.0.1' } }, local);
+  assert.equal(local.statusCode, 200);
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer operator-token');
 });

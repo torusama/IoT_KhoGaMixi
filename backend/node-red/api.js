@@ -81,12 +81,18 @@ async function accountRoute(runtime, req, res, clients) {
   }
   req.account = account;
   if (method === 'POST' && path === '/api/v1/account/claim') return runtime.claim(account.uid, req.body?.device_id, req.body?.code);
+  if (method === 'POST' && path === '/api/v1/account/claim-usb') {
+    if (!req.operator || !runtime.config.accounts?.usbPairing) throw new AppError('NOT_FOUND', 'Không tìm thấy đường dẫn.', 404);
+    return runtime.pairUsb(account.uid);
+  }
   const devicePath = /^\/api\/v1\/devices\/([^/]+)/.exec(path);
   const deviceId = devicePath?.[1] || url.searchParams.get('device_id');
   if (deviceId && runtime.owners.get(deviceId) !== account.uid) throw new AppError('DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
   const { service, alerts } = await runtime.forUser(account.uid);
   if (method === 'GET' && path === '/api/v1/account/me') return {
-    uid: account.uid, email: account.email, devices: runtime.devices(account.uid), preferences: alerts.preferences, mail_configured: !!alerts.send
+    uid: account.uid, email: account.email, devices: runtime.devices(account.uid), preferences: alerts.preferences, mail_configured: !!alerts.send,
+    usb_pairing: !!runtime.config.accounts?.usbPairing,
+    usb_paired: runtime.owners.get(runtime.config.accounts?.usbPairing?.deviceId) === account.uid
   };
   if (method === 'POST' && path === '/api/v1/account/preferences') return alerts.configure(req.body);
   if (method === 'GET' && path === '/api/v1/account/alerts') {

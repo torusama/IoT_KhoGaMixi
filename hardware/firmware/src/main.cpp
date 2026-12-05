@@ -5,6 +5,7 @@
 #include "mpu_reader.h"
 #include "mqtt_handler.h"
 #include "sensor_setup.h"
+#include "usb_pairing.h"
 
 static ProcessingQueues queues;
 constexpr uint32_t MaxSensorSkewUs = 20000;
@@ -81,4 +82,7 @@ void setup() {
     xTaskCreatePinnedToCore(mqttTask, "MQTTTask", 8192, nullptr, 1, nullptr, 0);
 }
 
-void loop() { vTaskDelay(pdMS_TO_TICKS(1000)); }
+void loop() {
+    pollUsbPairing();
+    vTaskDelay(pdMS_TO_TICKS(20));
+}

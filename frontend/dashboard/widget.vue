@@ -73,11 +73,20 @@
     </div>
     <section v-if="!accountDevice || page==='Settings'" class="card account-panel">
       <h2>Ghép nối thiết bị</h2>
-      <p>Nhập mã ghép nối một lần do người bàn giao thiết bị cung cấp. Hệ thống sẽ tự tìm ESP32 tương ứng.</p>
-      <form class="account-form" @submit.prevent="pairAccountDevice">
-        <label>Mã ghép nối<input v-model.trim="pairingCode" type="text" minlength="22" maxlength="22" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
-        <button type="submit" :disabled="accountBusy">Ghép nối</button>
-      </form>
+      <template v-if="account.usb_pairing">
+        <p v-if="account.usb_paired">ESP32 đã được ghép với tài khoản này.</p>
+        <template v-else>
+          <p v-if="!usbLinkedElsewhere">Cắm ESP32 vào máy chạy Dashboard bằng cáp USB dữ liệu. Hệ thống sẽ tự ghép thiết bị với tài khoản này.</p>
+          <p class="muted">{{ usbPairingMessage || 'Đang chờ ESP32 qua USB…' }}</p>
+        </template>
+      </template>
+      <template v-else>
+        <p>Nhập mã ghép nối một lần do người bàn giao thiết bị cung cấp. Hệ thống sẽ tự tìm ESP32 tương ứng.</p>
+        <form class="account-form" @submit.prevent="pairAccountDevice">
+          <label>Mã ghép nối<input v-model.trim="pairingCode" type="text" minlength="22" maxlength="22" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+          <button type="submit" :disabled="accountBusy">Ghép nối</button>
+        </form>
+      </template>
     </section>
     <section v-if="page==='Settings' && alertPrefs" class="card account-panel">
       <h2>Cảnh báo qua email</h2>
@@ -326,6 +335,7 @@ export default {
       accountEmail: '', accountPassword: '', accountPasswordConfirm: '', accountShowPassword: false,
       accountRegistrationCode: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
       pairingCode: '', alertPrefs: null, alertLog: [],
+      usbPairingPending: false, usbPairingMessage: '', usbLinkedElsewhere: false, nextUsbPairingCheck: 0,
       viewNotice: '',
       chartExpanded: false,
       viewMode: '2d',

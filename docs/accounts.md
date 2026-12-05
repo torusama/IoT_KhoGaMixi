@@ -24,6 +24,14 @@ Trang đăng ký nhận email trước. Backend dùng SMTP trong phần dưới 
 
 ## Ghép ESP32
 
+### Ghép tự động qua USB trên Windows
+
+Với Dashboard cục bộ chạy ở chế độ ESP32, đăng nhập rồi cắm ESP32 vào máy chạy Dashboard bằng cáp USB dữ liệu. Dashboard tự kiểm tra cổng USB và ghép bo với tài khoản đang mở. Nếu tài khoản đã có thiết bị khác, mở **Cài đặt → Ghép nối thiết bị** để thêm ESP32. Tài khoản đã ghép sẽ thấy lại thiết bị ở những lần mở Dashboard sau.
+
+Chuẩn bị bo một lần theo [hướng dẫn ESP32](device-integration.md), với driver CP210x và firmware hỗ trợ ghép USB. Ghép nối gắn ID đã xác thực của bo với tài khoản. Khi ESP32 kết nối Wi-Fi và gửi heartbeat MQTT, Dashboard hiển thị trạng thái online. Chế độ này áp dụng cho một ESP32 đã cấu hình trên máy Windows chạy web cục bộ.
+
+### Ghép bằng mã trên máy chủ dùng chung
+
 Đăng ký tài khoản MQTT của từng ESP32 với broker như [hướng dẫn thiết bị](device-integration.md). Người vận hành tạo mã ghép nối theo `DEVICE_ID` đã cấp cho thiết bị. Từ `backend` chạy lệnh sau.
 
 ```powershell

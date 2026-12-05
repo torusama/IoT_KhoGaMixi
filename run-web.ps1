@@ -96,6 +96,7 @@ function Start-LocalService {
 `$env:MQTT_LISTEN_HOST = '$MqttHost'
 `$env:MQTT_LISTEN_PORT = '1883'
 `$env:MQTT_URL = 'mqtt://${MqttHost}:1883'
+`$env:SPT_USB_PAIRING = '$([int](-not $Simulator))'
 & npm.cmd run $Task
 exit `$LASTEXITCODE
 "@

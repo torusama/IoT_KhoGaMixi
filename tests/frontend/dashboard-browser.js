@@ -178,7 +178,13 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.account-alerts li') !== null");
       assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
-      if (process.env.SPT_TEST_PAIRING_CODE) {
+      if (process.env.SPT_TEST_USB_DEVICE) {
+        const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
+        assert.equal(await evaluate("document.querySelector('.account-panel h2').textContent"), 'Ghép nối thiết bị');
+        assert.equal(await evaluate("document.querySelector('.account-panel').querySelector('.account-form') === null"), true);
+        await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${usbDevice})`);
+        await waitFor(`document.querySelector('.account-bar select')?.value === ${usbDevice}`);
+      } else if (process.env.SPT_TEST_PAIRING_CODE) {
         assert.equal(await evaluate("document.querySelector('.account-panel .account-form').querySelectorAll('input').length"), 1);
         const pairingCode = JSON.stringify(process.env.SPT_TEST_PAIRING_CODE);
         const pairingDevice = JSON.stringify(process.env.SPT_TEST_PAIRING_DEVICE);

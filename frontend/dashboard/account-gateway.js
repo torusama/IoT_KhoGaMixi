@@ -31,6 +31,15 @@ function createAccountGateway(base, fetchImpl = fetch, operatorToken) {
           headers.Authorization = `Bearer ${operatorToken}`;
           headers['X-SPT-Client-IP'] = req.socket.remoteAddress;
         }
+        if (path === '/api/v1/account/claim-usb') {
+          const host = new URL(req.headers.origin).hostname;
+          if (!operatorToken || !['127.0.0.1', 'localhost', '[::1]'].includes(host) ||
+              !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress) ||
+              req.headers.forwarded || req.headers['x-forwarded-for']) {
+            throw new AppError('NOT_FOUND', 'Không tìm thấy đường dẫn.', 404);
+          }
+          headers.Authorization = `Bearer ${operatorToken}`;
+        }
         body = JSON.stringify(await readJsonBody(req, 32768));
       }
       const response = await fetchImpl(`${base}${path}${url.search}`, { method: req.method, headers, body,

@@ -5,6 +5,7 @@ module.exports = {
     this.accountTimer = setInterval(() => {
       if (this.accountAdapter) void this.accountDispatch({ kind: 'tick' });
       if (this.accountAction === 'verify') this.authClock = Date.now();
+      void this.checkForUsbDevice();
     }, 1000);
     this.alertTimer = setInterval(() => {
       if (this.account && this.page === 'Settings') void this.loadAlerts();
@@ -50,6 +51,8 @@ module.exports = {
     this.accountPasswordConfirm = '';
     this.accountShowPassword = false;
     this.pairingCode = '';
+    this.usbPairingMessage = '';
+    this.usbLinkedElsewhere = false;
   },
   selectAccountDevice(deviceId) {
     this.accountVersion++;
@@ -194,6 +197,32 @@ module.exports = {
       if (this.account?.devices.includes(paired.device_id) && this.accountDevice !== paired.device_id) this.selectAccountDevice(paired.device_id);
       this.accountNotice = `Đã ghép ESP32 (${paired.device_id}) với tài khoản.`;
     });
+  },
+  async checkForUsbDevice() {
+    const account = this.account;
+    if (!account?.usb_pairing || account.usb_paired || this.usbLinkedElsewhere || this.usbPairingPending || this.accountBusy ||
+        document.visibilityState !== 'visible' || (this.accountDevice && this.page !== 'Settings') ||
+        Date.now() < this.nextUsbPairingCheck) return;
+    const version = this.accountVersion;
+    this.usbPairingPending = true;
+    try {
+      const paired = await this.accountApi(account.uid).request('/account/claim-usb', { method: 'POST', body: {} });
+      if (this.accountVersion !== version) return;
+      this.usbLinkedElsewhere = paired.linked_elsewhere === true;
+      this.usbPairingMessage = this.usbLinkedElsewhere ? 'ESP32 cục bộ đã được ghép với tài khoản khác.' : '';
+      if (!paired.device_id) return;
+      await this.loadAccount();
+      if (this.account?.uid !== account.uid || !this.account.devices.includes(paired.device_id)) return;
+      if (this.accountDevice !== paired.device_id) this.selectAccountDevice(paired.device_id);
+      this.accountNotice = `Đã ghép ESP32 (${paired.device_id}) qua USB.`;
+    } catch (error) {
+      if (this.accountVersion !== version) return;
+      if (error.status === 401) this.clearAccount();
+      else this.usbPairingMessage = 'Chưa kiểm tra được cổng USB. Dashboard sẽ thử lại.';
+    } finally {
+      this.usbPairingPending = false;
+      this.nextUsbPairingCheck = Date.now() + 4000;
+    }
   },
   async saveAlertPreferences() {
     await this.runAccountAction(async () => {

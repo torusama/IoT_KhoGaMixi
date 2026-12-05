@@ -3,6 +3,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { AppError, assert } = require('./errors');
 const { id } = require('../integrations/mqtt/protocol');
 const { scopedStore } = require('../integrations/firebase/store');
+const { probeUsbDevice } = require('../integrations/usb/pair-device');
 const { EmailAlerts } = require('../integrations/email/alerts');
 const { PostureService } = require('./service');
 
@@ -20,10 +21,12 @@ async function issuePairingCode(store, deviceId, now = Date.now()) {
 }
 
 class AccountRuntime {
-  constructor({ store, transport, config, accounts, send, onError, now = Date.now }) {
-    Object.assign(this, { store, transport, config, accounts, send, onError, now });
+  constructor({ store, transport, config, accounts, send, onError, now = Date.now, probeUsb = probeUsbDevice }) {
+    Object.assign(this, { store, transport, config, accounts, send, onError, now, probeUsb });
     this.owners = new Map();
     this.users = new Map();
+    this.usbProbeBusy = false;
+    this.nextUsbProbeAt = 0;
     this.closing = false;
   }
 
@@ -68,11 +71,34 @@ class AccountRuntime {
       [deviceId] = matches;
     }
     id(deviceId, 'device_id');
-    const result = await this.store.transaction(`device_owners/${deviceId}`, current =>
-      !current?.uid && current?.expires_at_ms > this.now() && current.pairing_hash === hash ? { uid, linked_at_ms: this.now() } : undefined);
-    assert(result.committed, 'INVALID_PAIRING_CODE', invalidCodeMessage, 409);
-    this.owners.set(deviceId, uid);
+    const linked = await this.linkDevice(uid, deviceId, current => current?.expires_at_ms > this.now() && current.pairing_hash === hash);
+    assert(linked, 'INVALID_PAIRING_CODE', invalidCodeMessage, 409);
     return { device_id: deviceId };
+  }
+
+  async pairUsb(uid) {
+    const usb = this.config.accounts?.usbPairing;
+    const waiting = { device_id: null };
+    if (!usb || this.closing) return waiting;
+    const owner = this.owners.get(usb.deviceId);
+    if (owner) return owner === uid ? { device_id: usb.deviceId } : { device_id: null, linked_elsewhere: true };
+    if (this.usbProbeBusy || this.now() < this.nextUsbProbeAt) return waiting;
+    this.usbProbeBusy = true;
+    try {
+      if (!await this.probeUsb(usb) || this.closing) return waiting;
+      const linked = await this.linkDevice(uid, usb.deviceId, () => true);
+      return linked ? { device_id: usb.deviceId } : waiting;
+    } finally {
+      this.usbProbeBusy = false;
+      this.nextUsbProbeAt = this.now() + 3000;
+    }
+  }
+
+  async linkDevice(uid, deviceId, eligible) {
+    const result = await this.store.transaction(`device_owners/${deviceId}`, current =>
+      !current?.uid && eligible(current) ? { uid, linked_at_ms: this.now() } : undefined);
+    if (result.value?.uid) this.owners.set(deviceId, result.value.uid);
+    return result.committed;
   }
 
   async ingest(topic, raw, options) {

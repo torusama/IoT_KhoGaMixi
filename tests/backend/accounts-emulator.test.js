@@ -27,8 +27,8 @@ async function freePort() {
   return port;
 }
 
-async function startRed(t, directory, userDir, env, ready) {
-  const child = spawn(process.execPath, ['node_modules/node-red/red.js', '--userDir', userDir, '--settings',
+async function startRed(t, directory, userDir, env, ready, preload) {
+  const child = spawn(process.execPath, [...(preload ? ['--require', preload] : []), 'node_modules/node-red/red.js', '--userDir', userDir, '--settings',
     directory.endsWith('backend') ? 'node-red/settings.js' : 'settings.js'], {
     cwd: directory, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -57,12 +57,20 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   const backendOrigin = `http://127.0.0.1:${backendPort}`;
   const origin = `http://127.0.0.1:${dashboardPort}`;
   const operatorToken = randomBytes(24).toString('hex');
+  const browserEnabled = process.env.SPT_TEST_ACCOUNT_BROWSER === '1';
+  const usbDevice = browserEnabled && process.platform === 'win32' ? 'esp32_usb_test' : '';
+  const preload = usbDevice ? path.join(directory, 'mock-usb.js') : undefined;
+  if (preload) {
+    const modulePath = path.join(repository, 'backend/integrations/usb/pair-device.js');
+    await fs.writeFile(preload, `let probes = 0;\nrequire(${JSON.stringify(modulePath)}).probeUsbDevice = async () => ++probes > 1;\n`);
+  }
   const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: String(backendPort), ENABLE_EDITOR: 'false',
     ACCOUNT_ENABLED: 'true', ACCOUNT_COOKIE_SECURE: 'false', FIREBASE_WEB_API_KEY: 'demo-spt', FIREBASE_PROJECT_ID: projectId,
     FIREBASE_DATABASE_URL: databaseURL, FIREBASE_ROOT: root, FIREBASE_DATABASE_EMULATOR_HOST: dbHost, FIREBASE_AUTH_EMULATOR_HOST: authHost,
+    SPT_USB_PAIRING: usbDevice ? '1' : '0', DEVICE_ID: usbDevice || deviceId, DEVICE_MQTT_PASSWORD: 'test-device-password',
     API_TOKEN: operatorToken, STORE_DRIVER: 'firebase', SMTP_HOST: '', MQTT_URL: 'mqtt://127.0.0.1:1', MQTT_CA_FILE: '' };
   await startRed(t, path.join(repository, 'backend'), path.join(directory, 'backend'), env,
-    async () => (await fetch(backendOrigin + '/api/v1/health', { headers: { Authorization: `Bearer ${operatorToken}` } })).ok);
+    async () => (await fetch(backendOrigin + '/api/v1/health', { headers: { Authorization: `Bearer ${operatorToken}` } })).ok, preload);
   await startRed(t, path.join(repository, 'frontend/dashboard'), path.join(directory, 'dashboard'), {
     ...env, SPT_PORT: String(dashboardPort), SPT_MODE: 'connected', SPT_BACKEND_URL: backendOrigin, SPT_DEV_RELOAD: '0'
   }, async () => (await fetch(origin + '/spt/dashboard')).ok);
@@ -125,16 +133,21 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   assert.equal((await fetch(backendOrigin + '/api/v1/sessions', { headers: { Authorization: `Bearer ${operatorToken}` } })).status, 401);
   const logout = await request('/account/logout', {}, alice.cookie);
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
-  if (process.env.SPT_TEST_ACCOUNT_BROWSER === '1') {
+  if (browserEnabled) {
     const enrollmentEmail = `enroll-${suffix}@example.test`;
     const secondDeviceId = 'esp32_browser';
-    const secondPairing = await issuePairingCode(firebase, secondDeviceId);
+    const secondPairing = usbDevice ? null : await issuePairingCode(firebase, secondDeviceId);
     const browser = spawn(process.execPath, ['tests/frontend/dashboard-browser.js'], { cwd: repository, windowsHide: true, stdio: 'inherit', env: {
       ...process.env, SPT_DASHBOARD_ORIGIN: origin, SPT_DASHBOARD_MODE: 'account', SPT_TEST_ACCOUNT_EMAIL: alice.credentials.email,
       SPT_TEST_ACCOUNT_PASSWORD: alice.credentials.password, SPT_TEST_ACCOUNT_DEVICE: deviceId,
-      SPT_TEST_PAIRING_CODE: secondPairing.code, SPT_TEST_PAIRING_DEVICE: secondDeviceId,
+      SPT_TEST_USB_DEVICE: usbDevice, SPT_TEST_PAIRING_CODE: secondPairing?.code || '', SPT_TEST_PAIRING_DEVICE: secondDeviceId,
       SPT_TEST_REGISTRATION_EMAIL: enrollmentEmail, SPT_TEST_REGISTRATION_CODE: await pendingCode(enrollmentEmail)
     } });
     assert.equal((await once(browser, 'exit'))[0], 0);
+    if (usbDevice) {
+      assert.equal((await firebase.get(`device_owners/${usbDevice}`)).uid, alice.profile.uid);
+      const otherClaim = await request('/account/claim-usb', {}, bob.cookie);
+      assert.deepEqual(await otherClaim.json(), { device_id: null, linked_elsewhere: true });
+    }
   }
 });
