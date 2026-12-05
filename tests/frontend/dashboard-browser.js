@@ -222,6 +222,12 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor(`document.querySelector('.account-menu-panel select')?.value === ${expectedDevice}`);
       await waitFor(accountMenuFits);
       await screenshot('account-menu-mobile.png');
+      if (process.env.SPT_TEST_USB_CONNECTION) {
+        await fs.unlink(process.env.SPT_TEST_USB_CONNECTION);
+        await waitFor("document.querySelector('.account-shell [role=status]')?.textContent.includes('sẵn sàng ghép với tài khoản khác')");
+        const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
+        assert.equal(await evaluate(`Array.from(document.querySelector('.account-menu-panel select').options).some(option => option.value === ${usbDevice})`), false);
+      }
       await evaluate("document.querySelector('.account-logout').click()");
       await waitFor("document.querySelector('.account-auth') !== null");
       assert.equal(await evaluate("document.querySelector('.account-menu-trigger, .account-email, .account-alerts') === null"), true);

@@ -91,6 +91,10 @@
       <h2>Ghép nối thiết bị</h2>
       <template v-if="account.usb_pairing">
         <p v-if="account.usb_paired">ESP32 đã được ghép với tài khoản này.</p>
+        <template v-else-if="usbAutoPaused">
+          <p>ESP32 đã được giải phóng. Bạn có thể ghép lại sau khi cắm USB.</p>
+          <button type="button" class="secondary" @click="resumeUsbPairing">Ghép lại ESP32</button>
+        </template>
         <template v-else>
           <p v-if="!usbLinkedElsewhere">Cắm ESP32 vào máy chạy Dashboard bằng cáp USB dữ liệu. Hệ thống sẽ tự ghép thiết bị với tài khoản này.</p>
           <p class="muted">{{ usbPairingMessage || 'Đang chờ ESP32 qua USB…' }}</p>
@@ -351,7 +355,7 @@ export default {
       accountEmail: '', accountPassword: '', accountPasswordConfirm: '', accountShowPassword: false,
       accountRegistrationCode: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
       pairingCode: '', alertPrefs: null, alertLog: [],
-      usbPairingPending: false, usbPairingMessage: '', usbLinkedElsewhere: false, nextUsbPairingCheck: 0,
+      usbPairingPending: false, usbPairingMessage: '', usbLinkedElsewhere: false, usbAutoPaused: false, nextUsbPairingCheck: 0,
       viewNotice: '',
       chartExpanded: false,
       viewMode: '2d',

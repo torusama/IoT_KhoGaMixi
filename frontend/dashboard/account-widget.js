@@ -24,18 +24,23 @@ module.exports = {
       headers: { ...options.headers, ...(uid ? { 'X-SPT-Account': uid } : {}) }
     }) });
   },
-  async loadAccount() {
+  async loadAccount({ refresh = false } = {}) {
     const version = this.accountVersion;
     try {
-      const profile = await this.accountApi().request('/account/me');
+      const profile = await this.accountApi(refresh ? this.account?.uid : undefined).request('/account/me');
       if (version !== this.accountVersion) return;
       if (this.account && this.account.uid !== profile.uid) this.clearAccount();
+      if (this.account?.usb_paired && !profile.usb_paired) {
+        this.usbAutoPaused = true;
+        this.usbPairingMessage = '';
+        this.accountNotice = 'Đã ngắt USB. ESP32 đã sẵn sàng ghép với tài khoản khác.';
+      }
       this.account = profile;
-      this.alertPrefs = { ...profile.preferences };
+      if (!refresh) this.alertPrefs = { ...profile.preferences };
       if (!profile.devices.includes(this.accountDevice) || !this.accountAdapter) {
         this.selectAccountDevice(profile.devices[0] || '');
       }
-      if (this.page === 'Settings') void this.loadAlerts();
+      if (!refresh && this.page === 'Settings') void this.loadAlerts();
     } catch (error) {
       if (version !== this.accountVersion) return;
       if (error.status === 401) this.clearAccount();
@@ -43,8 +48,8 @@ module.exports = {
     } finally { this.accountLoading = false; }
   },
   clearAccount() {
-    this.selectAccountDevice('');
     this.account = null;
+    this.selectAccountDevice('');
     this.alertPrefs = null;
     this.alertLog = [];
     this.accountPassword = '';
@@ -53,6 +58,7 @@ module.exports = {
     this.pairingCode = '';
     this.usbPairingMessage = '';
     this.usbLinkedElsewhere = false;
+    this.usbAutoPaused = false;
   },
   selectAccountDevice(deviceId) {
     this.accountVersion++;
@@ -69,7 +75,7 @@ module.exports = {
     this.viewNotice = '';
     this.localReference = null;
     this.displayDistances = null;
-    if (!deviceId) return;
+    if (!this.account || (!deviceId && !['History', 'Progress'].includes(this.page))) return;
     const uid = this.account.uid;
     const { BackendDashboard } = this.accountClasses();
     const api = this.accountApi(uid);
@@ -85,7 +91,9 @@ module.exports = {
         throw error;
       }
     };
-    this.accountAdapter = globalThis.Vue.markRaw(new BackendDashboard({ api, deviceId }));
+    this.accountAdapter = globalThis.Vue.markRaw(new BackendDashboard({
+      api, deviceId: this.page === 'History' ? undefined : deviceId || undefined
+    }));
     void this.accountDispatch({ kind: 'tick' });
   },
   async accountDispatch(payload) {
@@ -200,12 +208,16 @@ module.exports = {
   },
   async checkForUsbDevice() {
     const account = this.account;
-    if (!account?.usb_pairing || account.usb_paired || this.usbLinkedElsewhere || this.usbPairingPending || this.accountBusy ||
-        document.visibilityState !== 'visible' || (this.accountDevice && this.page !== 'Settings') ||
+    if (!account?.usb_pairing || this.usbAutoPaused || this.usbPairingPending || this.accountBusy ||
+        document.visibilityState !== 'visible' || (!account.usb_paired && this.accountDevice && this.page !== 'Settings') ||
         Date.now() < this.nextUsbPairingCheck) return;
     const version = this.accountVersion;
     this.usbPairingPending = true;
     try {
+      if (account.usb_paired) {
+        await this.loadAccount({ refresh: true });
+        return;
+      }
       const paired = await this.accountApi(account.uid).request('/account/claim-usb', { method: 'POST', body: {} });
       if (this.accountVersion !== version) return;
       this.usbLinkedElsewhere = paired.linked_elsewhere === true;
@@ -223,6 +235,12 @@ module.exports = {
       this.usbPairingPending = false;
       this.nextUsbPairingCheck = Date.now() + 4000;
     }
+  },
+  resumeUsbPairing() {
+    this.usbAutoPaused = false;
+    this.nextUsbPairingCheck = 0;
+    this.accountNotice = '';
+    void this.checkForUsbDevice();
   },
   async saveAlertPreferences() {
     await this.runAccountAction(async () => {

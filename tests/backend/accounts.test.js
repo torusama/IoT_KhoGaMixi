@@ -115,7 +115,7 @@ test('pairing is single-use and scoped devices, sessions, commands and telemetry
   await runtime.close();
 });
 
-test('local USB pairing requires fresh hardware proof and preserves the first owner', async () => {
+test('USB detach releases ownership after confirmation and preserves the previous owner’s sessions', async () => {
   const usbPairing = { deviceId: 'esp32_usb', password: 'test-device-password' };
   const nonce = 'a'.repeat(64);
   const signature = createHmac('sha256', usbPairing.password).update(`SPT_USB_PAIR_V1 ${nonce} ${usbPairing.deviceId}`).digest('hex');
@@ -126,9 +126,11 @@ test('local USB pairing requires fresh hardware proof and preserves the first ow
 
   const store = await new FileStore().init();
   let now = 10000;
-  let pluggedIn = false;
+  let port = null;
+  const transport = { connected: true, async close() {}, async publish() {} };
   const runtime = await new AccountRuntime({ store, config: { ...config, accounts: { usbPairing } },
-    accounts: { authenticate: async req => ({ uid: req.uid }) }, now: () => now, probeUsb: async () => pluggedIn }).init();
+    transport, accounts: { authenticate: async req => ({ uid: req.uid }) }, now: () => now,
+    probeUsb: async () => port, listUsb: async () => port ? [port] : ['COM15'] }).init();
   const pair = (uid, operator = true) => accountRoute(runtime, {
     uid, operator, url: '/api/v1/account/claim-usb', method: 'POST', headers: {}, body: { device_id: 'other_esp' }
   }, {}, new Set());
@@ -136,12 +138,45 @@ test('local USB pairing requires fresh hardware proof and preserves the first ow
   assert.deepEqual(await pair('alice'), { device_id: null });
   assert.equal(await store.get('device_owners'), null);
 
-  pluggedIn = true;
+  port = 'COM10';
   now += 5000;
   assert.deepEqual(await Promise.all([pair('alice'), pair('bob')]), [{ device_id: 'esp32_usb' }, { device_id: null }]);
   assert.deepEqual(await pair('bob'), { device_id: null, linked_elsewhere: true });
   assert.deepEqual(runtime.devices('alice'), ['esp32_usb']);
   assert.deepEqual(runtime.devices('bob'), []);
+
+  const request = (uid, url) => accountRoute(runtime, { uid, url: '/api/v1' + url, method: 'GET', headers: {} }, {}, new Set());
+  await runtime.ingest('posture/esp32_usb/state', state({ device_id: 'esp32_usb' }), {});
+  const alice = (await runtime.forUser('alice')).service;
+  const command = await alice.command('esp32_usb', { command: 'START', command_id: 'usb-session' });
+  await runtime.ingest('posture/esp32_usb/ack', ack(command, { device_id: 'esp32_usb' }), {});
+  const sessionId = command.payload.session_id;
+  assert.equal((await request('alice', `/sessions/${sessionId}`)).meta.status, 'running');
+
+  port = null;
+  await runtime.maintainUsbOwnership();
+  assert.equal(runtime.ownerOf('esp32_usb'), 'alice');
+  port = 'COM10';
+  now += 3000;
+  await runtime.maintainUsbOwnership();
+  assert.equal(runtime.ownerOf('esp32_usb'), 'alice');
+  port = null;
+  now += 3000;
+  await runtime.maintainUsbOwnership();
+  assert.equal(runtime.ownerOf('esp32_usb'), 'alice');
+  now += 3000;
+  await runtime.maintainUsbOwnership();
+  assert.equal(await store.get('device_owners/esp32_usb'), null);
+  assert.deepEqual(await request('alice', '/devices'), { items: [] });
+  await assert.rejects(request('alice', '/devices/esp32_usb'), { code: 'DEVICE_NOT_FOUND' });
+  assert.equal((await request('alice', `/sessions/${sessionId}`)).meta.interruption_reason, 'USB_DISCONNECTED');
+
+  port = 'COM11';
+  assert.deepEqual(await pair('bob'), { device_id: 'esp32_usb' });
+  assert.deepEqual(runtime.devices('bob'), ['esp32_usb']);
+  assert.equal((await store.get('device_owners/esp32_usb')).usb_port, 'COM11');
+  await assert.rejects(request('bob', `/sessions/${sessionId}`), { code: 'SESSION_NOT_FOUND' });
+  await runtime.close();
 });
 
 test('continuous real reference telemetry queues one email and simultaneous workers deliver to the verified owner only', async () => {

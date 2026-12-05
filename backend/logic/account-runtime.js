@@ -3,11 +3,12 @@ const { createHash, randomBytes } = require('node:crypto');
 const { AppError, assert } = require('./errors');
 const { id } = require('../integrations/mqtt/protocol');
 const { scopedStore } = require('../integrations/firebase/store');
-const { probeUsbDevice } = require('../integrations/usb/pair-device');
+const { listUsbPorts, probeUsbDevice } = require('../integrations/usb/pair-device');
 const { EmailAlerts } = require('../integrations/email/alerts');
 const { PostureService } = require('./service');
 
 const digest = code => createHash('sha256').update(code).digest('hex');
+const usbCheckIntervalMs = 3000;
 
 async function issuePairingCode(store, deviceId, now = Date.now()) {
   id(deviceId, 'device_id');
@@ -21,19 +22,34 @@ async function issuePairingCode(store, deviceId, now = Date.now()) {
 }
 
 class AccountRuntime {
-  constructor({ store, transport, config, accounts, send, onError, now = Date.now, probeUsb = probeUsbDevice }) {
-    Object.assign(this, { store, transport, config, accounts, send, onError, now, probeUsb });
+  constructor({ store, transport, config, accounts, send, onError, now = Date.now, probeUsb = probeUsbDevice, listUsb = listUsbPorts }) {
+    Object.assign(this, { store, transport, config, accounts, send, onError, now, probeUsb, listUsb });
+    this.usbDevice = config.accounts?.usbPairing;
     this.owners = new Map();
     this.users = new Map();
     this.usbProbeBusy = false;
     this.nextUsbProbeAt = 0;
+    this.nextUsbCheckAt = 0;
+    this.usbAbsentSince = null;
+    this.releasingUsb = false;
     this.closing = false;
   }
 
   async init() {
     const owners = await this.store.get('device_owners') || {};
-    for (const [device, owner] of Object.entries(owners)) if (owner.uid) this.owners.set(device, owner.uid);
+    for (const [device, owner] of Object.entries(owners)) this.cacheOwner(device, owner);
     return this;
+  }
+
+  cacheOwner(deviceId, owner) {
+    if (owner?.uid) this.owners.set(deviceId, owner.uid);
+    else this.owners.delete(deviceId);
+    if (deviceId === this.usbDevice?.deviceId) this.usbOwner = owner?.uid ? owner : null;
+  }
+
+  ownerOf(deviceId) {
+    if (this.releasingUsb && deviceId === this.usbDevice.deviceId) return undefined;
+    return this.owners.get(deviceId);
   }
 
   devices(uid) { return [...this.owners].filter(([, owner]) => owner === uid).map(([device]) => device).sort(); }
@@ -55,7 +71,12 @@ class AccountRuntime {
     const alerts = await new EmailAlerts({ store, uid, lookupUser: key => this.accounts.auth.getUser(key), send: this.send, now: this.now }).init();
     const transport = this.transport;
     const service = await new PostureService({ store, config: this.config, clock: this.now, alerts, transport: {
-      get connected() { return transport.connected; }, publish: (...args) => transport.publish(...args), async close() {}
+      get connected() { return transport.connected; },
+      publish: (topic, payload, qos) => {
+        assert(this.ownerOf(payload.device_id) === uid, 'DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
+        return transport.publish(topic, payload, qos);
+      },
+      async close() {}
     } }).init();
     return { service, alerts };
   }
@@ -77,42 +98,89 @@ class AccountRuntime {
   }
 
   async pairUsb(uid) {
-    const usb = this.config.accounts?.usbPairing;
+    const usb = this.usbDevice;
     const waiting = { device_id: null };
-    if (!usb || this.closing) return waiting;
+    if (!usb || this.closing || this.releasingUsb) return waiting;
     const owner = this.owners.get(usb.deviceId);
     if (owner) return owner === uid ? { device_id: usb.deviceId } : { device_id: null, linked_elsewhere: true };
     if (this.usbProbeBusy || this.now() < this.nextUsbProbeAt) return waiting;
     this.usbProbeBusy = true;
     try {
-      if (!await this.probeUsb(usb) || this.closing) return waiting;
-      const linked = await this.linkDevice(uid, usb.deviceId, () => true);
+      const port = await this.probeUsb(usb);
+      if (!port || this.closing) return waiting;
+      const linked = await this.linkDevice(uid, usb.deviceId, () => true, { usb_port: port });
       return linked ? { device_id: usb.deviceId } : waiting;
     } finally {
       this.usbProbeBusy = false;
-      this.nextUsbProbeAt = this.now() + 3000;
+      this.nextUsbProbeAt = this.now() + usbCheckIntervalMs;
     }
   }
 
-  async linkDevice(uid, deviceId, eligible) {
+  async linkDevice(uid, deviceId, eligible, properties = {}) {
     const result = await this.store.transaction(`device_owners/${deviceId}`, current =>
-      !current?.uid && eligible(current) ? { uid, linked_at_ms: this.now() } : undefined);
-    if (result.value?.uid) this.owners.set(deviceId, result.value.uid);
+      !current?.uid && eligible(current) ? { uid, linked_at_ms: this.now(), ...properties } : undefined);
+    this.cacheOwner(deviceId, result.value);
     return result.committed;
+  }
+
+  async maintainUsbOwnership() {
+    const owner = this.usbOwner;
+    if (!owner || this.now() < this.nextUsbCheckAt) return;
+    this.nextUsbCheckAt = this.now() + usbCheckIntervalMs;
+    const usb = this.usbDevice;
+    const ports = await this.listUsb();
+    const path = `device_owners/${usb.deviceId}`;
+    const sameOwner = current => current?.uid === owner.uid &&
+      current.linked_at_ms === owner.linked_at_ms && current.usb_port === owner.usb_port;
+    if (ports.includes(owner.usb_port)) {
+      this.usbAbsentSince = null;
+      return;
+    }
+    // Associations made before USB ports were recorded can be upgraded in place.
+    if (!owner.usb_port && ports.length) {
+      this.usbAbsentSince = null;
+      const port = await this.probeUsb(usb);
+      if (port) {
+        const result = await this.store.transaction(path, current =>
+          sameOwner(current) ? { ...current, usb_port: port } : undefined);
+        this.cacheOwner(usb.deviceId, result.value);
+      }
+      return;
+    }
+    if (this.usbAbsentSince === null) {
+      this.usbAbsentSince = this.now();
+      return;
+    }
+    if (this.now() - this.usbAbsentSince < usbCheckIntervalMs) return;
+
+    const { service } = await this.forUser(owner.uid);
+    this.releasingUsb = true;
+    try {
+      await service.detachDevice(usb.deviceId);
+      const result = await this.store.transaction(path, current => sameOwner(current) ? null : undefined);
+      this.cacheOwner(usb.deviceId, result.value);
+    } finally {
+      this.releasingUsb = false;
+      this.usbAbsentSince = null;
+    }
   }
 
   async ingest(topic, raw, options) {
     const match = /^posture\/([A-Za-z0-9_-]{1,64})\/(?:state|ack|data|summary|event)$/.exec(topic);
     if (!match) throw new AppError('INVALID_TOPIC', 'Unsupported device topic');
-    const uid = this.owners.get(match[1]);
+    const uid = this.ownerOf(match[1]);
     if (!uid) return { ignored: 'DEVICE_UNASSIGNED' };
-    return (await this.forUser(uid)).service.ingest(topic, raw, options);
+    const { service } = await this.forUser(uid);
+    if (this.ownerOf(match[1]) !== uid) return { ignored: 'DEVICE_UNASSIGNED' };
+    return service.ingest(topic, raw, options);
   }
 
   async tick() {
     if (this.closing) return;
+    try { await this.maintainUsbOwnership(); }
+    catch (error) { this.usbAbsentSince = null; this.onError(error); }
     // Load assigned owners on boot even before any new traffic, so queued mail can recover.
-    for (const uid of new Set(this.owners.values())) {
+    for (const uid of new Set([...this.owners.values(), ...this.users.keys()])) {
       try {
         const { service, alerts } = await this.forUser(uid);
         alerts.maintain(this.onError);

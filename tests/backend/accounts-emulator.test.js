@@ -60,9 +60,18 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   const browserEnabled = process.env.SPT_TEST_ACCOUNT_BROWSER === '1';
   const usbDevice = browserEnabled && process.platform === 'win32' ? 'esp32_usb_test' : '';
   const preload = usbDevice ? path.join(directory, 'mock-usb.js') : undefined;
+  const usbConnection = usbDevice ? path.join(directory, 'usb-connected') : '';
   if (preload) {
     const modulePath = path.join(repository, 'backend/integrations/usb/pair-device.js');
-    await fs.writeFile(preload, `let probes = 0;\nrequire(${JSON.stringify(modulePath)}).probeUsbDevice = async () => ++probes > 1;\n`);
+    await fs.writeFile(usbConnection, '');
+    await fs.writeFile(preload, `
+      const fs = require('node:fs');
+      const usb = require(${JSON.stringify(modulePath)});
+      const connected = () => fs.existsSync(${JSON.stringify(usbConnection)});
+      let probes = 0;
+      usb.listUsbPorts = async () => connected() ? ['COM10'] : [];
+      usb.probeUsbDevice = async () => ++probes > 1 && connected() ? 'COM10' : null;
+    `);
   }
   const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: String(backendPort), ENABLE_EDITOR: 'false',
     ACCOUNT_ENABLED: 'true', ACCOUNT_COOKIE_SECURE: 'false', FIREBASE_WEB_API_KEY: 'demo-spt', FIREBASE_PROJECT_ID: projectId,
@@ -140,14 +149,20 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
     const browser = spawn(process.execPath, ['tests/frontend/dashboard-browser.js'], { cwd: repository, windowsHide: true, stdio: 'inherit', env: {
       ...process.env, SPT_DASHBOARD_ORIGIN: origin, SPT_DASHBOARD_MODE: 'account', SPT_TEST_ACCOUNT_EMAIL: alice.credentials.email,
       SPT_TEST_ACCOUNT_PASSWORD: alice.credentials.password, SPT_TEST_ACCOUNT_DEVICE: deviceId,
-      SPT_TEST_USB_DEVICE: usbDevice, SPT_TEST_PAIRING_CODE: secondPairing?.code || '', SPT_TEST_PAIRING_DEVICE: secondDeviceId,
+      SPT_TEST_USB_DEVICE: usbDevice, SPT_TEST_USB_CONNECTION: usbConnection,
+      SPT_TEST_PAIRING_CODE: secondPairing?.code || '', SPT_TEST_PAIRING_DEVICE: secondDeviceId,
       SPT_TEST_REGISTRATION_EMAIL: enrollmentEmail, SPT_TEST_REGISTRATION_CODE: await pendingCode(enrollmentEmail)
     } });
     assert.equal((await once(browser, 'exit'))[0], 0);
     if (usbDevice) {
-      assert.equal((await firebase.get(`device_owners/${usbDevice}`)).uid, alice.profile.uid);
-      const otherClaim = await request('/account/claim-usb', {}, bob.cookie);
-      assert.deepEqual(await otherClaim.json(), { device_id: null, linked_elsewhere: true });
+      assert.equal(await firebase.get(`device_owners/${usbDevice}`), null);
+      assert.equal((await request(`/devices/${usbDevice}`, undefined, alice.cookie)).status, 404);
+      assert.equal((await request('/sessions/session_alice', undefined, alice.cookie)).status, 200);
+      await fs.writeFile(usbConnection, '');
+      const newClaim = await request('/account/claim-usb', {}, bob.cookie);
+      assert.deepEqual(await newClaim.json(), { device_id: usbDevice });
+      assert.equal((await firebase.get(`device_owners/${usbDevice}`)).uid, bob.profile.uid);
+      assert.equal((await request('/sessions/session_alice', undefined, bob.cookie)).status, 404);
     }
   }
 });

@@ -1,7 +1,9 @@
 param(
-  [Parameter(Mandatory = $true)]
+  [Parameter(Mandatory = $true, ParameterSetName = 'Proof')]
   [ValidatePattern('^[a-f0-9]{64}$')]
-  [string]$Nonce
+  [string]$Nonce,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Ports')]
+  [switch]$ListPorts
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +14,7 @@ $ports = Get-ChildItem -LiteralPath $usbInstances -ErrorAction SilentlyContinue 
   ForEach-Object {
     Get-ItemPropertyValue -LiteralPath (Join-Path $_.PSPath 'Device Parameters') -Name PortName -ErrorAction SilentlyContinue
   } | Where-Object { $_ -in $present } | Sort-Object -Unique
+if ($ListPorts) { $ports; return }
 $deadline = [DateTime]::UtcNow.AddSeconds(5)
 foreach ($port in $ports) {
   if ([DateTime]::UtcNow -ge $deadline) { break }
@@ -26,7 +29,7 @@ foreach ($port in $ports) {
       Start-Sleep -Milliseconds 250
       $response += $serial.ReadExisting()
       $proofs = [regex]::Matches($response, '(?m)^SPT_USB_PAIR_V1 [A-Za-z0-9_-]{1,64} [a-f0-9]{64}\r?$')
-      foreach ($proof in $proofs) { Write-Output $proof.Value }
+      foreach ($proof in $proofs) { Write-Output "$port $($proof.Value)" }
       if ($proofs.Count) { break }
       if ($response.Length -gt 4096) { $response = $response.Substring($response.Length - 128) }
     }

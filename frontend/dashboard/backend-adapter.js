@@ -119,6 +119,12 @@ class BackendDashboard {
   }
   async poll() {
     const state = this.state;
+    if (!state.deviceId) {
+      if (!this.historyLoaded) await this.loadHistory();
+      if (this.connectionError) state.error = '';
+      this.connectionError = false;
+      return;
+    }
     const device = await this.api.device(state.deviceId).catch(error => {
       if (error.status !== 404) throw error;
       return { connection: 'offline' };
@@ -229,7 +235,7 @@ class BackendDashboard {
       !more || more === 'events' ? this.api.history(id, 'events', { limit: 100, before: more ? previous.cursors.events : undefined }) : null
     ]);
     const view = sessionView(detail.meta, detail.summary);
-    if (detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
+    if (this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
     const startUs = detail.meta.started_at_mono_us ?? detail.summary?.coverage_start_mono_us ?? 0;
     const eventTime = mono => mono == null ? null : view.started + (mono - startUs) / 1000;
     const config = detail.config_snapshot;
@@ -246,7 +252,7 @@ class BackendDashboard {
       config.calibration_rev, config.distances_mm && `${config.distances_mm.join(' / ')} mm`].filter(Boolean).join(' · ') : '';
     if (Object.keys(details).length >= 3 && !previous) delete details[Object.keys(details)[0]];
     details[id] = { ...view, samples: allSamples, eventLog: allEvents, gaps: allEvents.filter(event => event.type === 'data_gap'),
-      reference: referenceView(config?.reference ?? null, this.state.deviceId),
+      reference: referenceView(config?.reference ?? null, detail.meta.device_id || this.state.deviceId),
       conditions,
       cursors: { samples: samples ? samples.next_cursor : previous.cursors.samples, events: events ? events.next_cursor : previous.cursors.events } };
   }

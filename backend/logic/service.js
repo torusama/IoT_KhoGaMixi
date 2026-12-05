@@ -500,6 +500,34 @@ class PostureService extends EventEmitter {
       await this.recordAnalytics(() => this.analyticsRecorder.event(session,message));
     }
   }
+  async detachDevice(deviceId) {
+    return this.serial(deviceId, async () => {
+      const record = this.devices.get(deviceId);
+      if (!record) return;
+
+      const devicePath = `devices/${deviceId}`;
+      const control = await this.store.get(`${devicePath}/control`);
+      const pending = control?.pending_command_id ? await this.store.get(`commands/${control.pending_command_id}`) : null;
+      const updates = { [devicePath]: null };
+      if (pending && !terminal(pending.status)) {
+        updates[`commands/${pending.command_id}`] = {
+          ...pending, status: 'cancelled', result: { reason: 'USB_DISCONNECTED' }, resolved_at_ms: this.now()
+        };
+      }
+      const sessions = new Set([record.state?.session_id, pending?.payload.session_id]);
+      for (const sessionId of sessions) {
+        if (!sessionId) continue;
+        const meta = await this.store.get(`sessions/${sessionId}/meta`);
+        if (meta?.device_id === deviceId && ['pending', 'running'].includes(meta.status)) {
+          updates[`sessions/${sessionId}/meta`] = { ...meta, status: 'interrupted', interruption_reason: 'USB_DISCONNECTED' };
+        }
+      }
+      await this.persist(updates);
+      this.devices.delete(deviceId);
+      this.emitLive('connection', deviceId, { connection: 'offline' });
+    });
+  }
+
   async tick() {
     for (const deviceId of this.devices.keys()) await this.serial(deviceId, async () => {
       const record = this.devices.get(deviceId); const connection = this.connection(record);

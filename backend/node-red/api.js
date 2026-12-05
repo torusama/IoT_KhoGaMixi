@@ -68,7 +68,7 @@ async function accountRoute(runtime, req, res, clients) {
     const health = { ready: true, storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };
     if (url.searchParams.has('device_id')) {
       const deviceId = id(url.searchParams.get('device_id'), 'device_id');
-      const owner = runtime.owners.get(deviceId);
+      const owner = runtime.ownerOf(deviceId);
       const service = owner ? (await runtime.forUser(owner)).service : null;
       const device = service?.devices.has(deviceId) ? service.device(deviceId) : null;
       health.device = { linked: !!owner, connection: device?.connection || 'offline', simulated: device?.state?.simulated === true };
@@ -87,13 +87,16 @@ async function accountRoute(runtime, req, res, clients) {
   }
   const devicePath = /^\/api\/v1\/devices\/([^/]+)/.exec(path);
   const deviceId = devicePath?.[1] || url.searchParams.get('device_id');
-  if (deviceId && runtime.owners.get(deviceId) !== account.uid) throw new AppError('DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
+  if (deviceId && runtime.ownerOf(deviceId) !== account.uid) throw new AppError('DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
   const { service, alerts } = await runtime.forUser(account.uid);
-  if (method === 'GET' && path === '/api/v1/account/me') return {
-    uid: account.uid, email: account.email, devices: runtime.devices(account.uid), preferences: alerts.preferences, mail_configured: !!alerts.send,
-    usb_pairing: !!runtime.config.accounts?.usbPairing,
-    usb_paired: runtime.owners.get(runtime.config.accounts?.usbPairing?.deviceId) === account.uid
-  };
+  if (method === 'GET' && path === '/api/v1/account/me') {
+    const devices = runtime.devices(account.uid);
+    return {
+      uid: account.uid, email: account.email, devices, preferences: alerts.preferences, mail_configured: !!alerts.send,
+      usb_pairing: !!runtime.usbDevice,
+      usb_paired: devices.includes(runtime.usbDevice?.deviceId)
+    };
+  }
   if (method === 'POST' && path === '/api/v1/account/preferences') return alerts.configure(req.body);
   if (method === 'GET' && path === '/api/v1/account/alerts') {
     const entries = Object.values(await service.store.list('email_alerts', { orderBy: 'created_at_ms', limit: 20 }));
