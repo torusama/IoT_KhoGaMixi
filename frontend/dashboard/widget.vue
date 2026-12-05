@@ -1,5 +1,26 @@
 <template>
-<div v-if="accountMode" class="spt account-shell" :class="{'account-shell--guest': !account}">
+<teleport v-if="accountMode && account && !accountLoading" to="#app-bar-actions">
+  <v-menu location="bottom end" :offset="18" :close-on-content-click="false">
+    <template #activator="{ props }">
+      <button v-bind="props" type="button" class="account-menu-trigger" aria-label="Tài khoản" aria-haspopup="dialog">
+        <v-icon icon="mdi-account-outline" size="19" aria-hidden="true"></v-icon>
+        <span class="account-menu-label">Tài khoản</span>
+        <v-icon icon="mdi-chevron-down" size="15" aria-hidden="true"></v-icon>
+      </button>
+    </template>
+    <section class="account-menu-panel" role="dialog" aria-label="Tài khoản">
+      <p class="account-email">{{account.email}}</p>
+      <label v-if="account.devices.length">Thiết bị
+        <select :value="accountDevice" @change="selectAccountDevice($event.target.value)">
+          <option v-for="device in account.devices" :key="device" :value="device">{{device}}</option>
+        </select>
+      </label>
+      <button type="button" class="account-logout" :disabled="accountBusy" @click="signOutAccount">Đăng xuất</button>
+    </section>
+  </v-menu>
+</teleport>
+<div v-if="accountMode && (accountLoading || !account || !accountDevice || page==='Settings' || accountError || accountNotice)"
+     class="spt account-shell" :class="{'account-shell--guest': !account}">
   <p v-if="accountLoading" class="account-loading" role="status">Đang kiểm tra đăng nhập…</p>
   <section v-else-if="!account" class="account-auth" aria-labelledby="account-auth-title">
     <aside class="auth-identity">
@@ -66,11 +87,6 @@
   <template v-else>
     <p v-if="accountError" class="alert" role="alert">{{accountError}}</p>
     <p v-if="accountNotice" class="notice" role="status">{{accountNotice}}</p>
-    <div class="card account-bar">
-      <div><b>Tài khoản</b><div class="account-email">{{account.email}}</div></div>
-      <label v-if="account.devices.length">Thiết bị<select :value="accountDevice" @change="selectAccountDevice($event.target.value)"><option v-for="device in account.devices" :key="device" :value="device">{{device}}</option></select></label>
-      <button type="button" class="secondary" :disabled="accountBusy" @click="signOutAccount">Đăng xuất</button>
-    </div>
     <section v-if="!accountDevice || page==='Settings'" class="card account-panel">
       <h2>Ghép nối thiết bị</h2>
       <template v-if="account.usb_pairing">

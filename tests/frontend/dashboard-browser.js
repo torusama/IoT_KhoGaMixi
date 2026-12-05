@@ -170,20 +170,37 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         }
         document.querySelector('.account-auth button[type=submit]').click();
       })()`);
-      await waitFor(`document.querySelector('.account-email')?.textContent === ${email}`);
+      await waitFor("document.querySelector('#app-bar-actions .account-menu-trigger') !== null");
       await waitFor("document.querySelector('.live-workspace') !== null");
       assert.equal(await evaluate("document.querySelector('.account-shell--guest') === null"), true);
       assert.equal(await evaluate("document.querySelector('.v-app-bar').getBoundingClientRect().height > 0 && document.querySelector('.v-navigation-drawer').getBoundingClientRect().width > 0"), true);
-      assert.equal(await evaluate(`document.querySelector('.account-bar select')?.value === ${device}`), true);
+      assert.equal(await evaluate("document.querySelector('.account-bar, .account-email') === null"), true);
+      const openAccountMenu = () => evaluate("document.querySelector('.account-menu-trigger').click()");
+      const accountMenuFits = `(() => {
+        const panelElement = document.querySelector('.account-menu-panel');
+        if (!panelElement) return false;
+        const bar = document.querySelector('.v-app-bar').getBoundingClientRect();
+        const trigger = document.querySelector('.account-menu-trigger').getBoundingClientRect();
+        const panel = panelElement.getBoundingClientRect();
+        return Number(getComputedStyle(panelElement.closest('.v-overlay__content')).opacity) >= .99 &&
+          bar.right - trigger.right < 32 && trigger.top >= bar.top && trigger.bottom <= bar.bottom &&
+          panel.top >= bar.bottom - 2 && panel.left >= 0 && panel.right <= innerWidth + 1;
+      })()`;
+      await openAccountMenu();
+      await waitFor(`document.querySelector('.account-email')?.textContent === ${email}`);
+      assert.equal(await evaluate(`document.querySelector('.account-menu-panel select')?.value === ${device}`), true);
+      await waitFor(accountMenuFits);
+      await screenshot('account-menu-desktop.png');
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.account-alerts li') !== null");
       assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
+      let expectedDevice = device;
       if (process.env.SPT_TEST_USB_DEVICE) {
         const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
         assert.equal(await evaluate("document.querySelector('.account-panel h2').textContent"), 'Ghép nối thiết bị');
         assert.equal(await evaluate("document.querySelector('.account-panel').querySelector('.account-form') === null"), true);
         await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${usbDevice})`);
-        await waitFor(`document.querySelector('.account-bar select')?.value === ${usbDevice}`);
+        expectedDevice = usbDevice;
       } else if (process.env.SPT_TEST_PAIRING_CODE) {
         assert.equal(await evaluate("document.querySelector('.account-panel .account-form').querySelectorAll('input').length"), 1);
         const pairingCode = JSON.stringify(process.env.SPT_TEST_PAIRING_CODE);
@@ -196,13 +213,18 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
           form.querySelector('button[type=submit]').click();
         })()`);
         await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${pairingDevice})`);
-        await waitFor(`document.querySelector('.account-bar select')?.value === ${pairingDevice}`);
+        expectedDevice = pairingDevice;
       }
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
       assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
-      await evaluate("document.querySelector('.account-bar button').click()");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.account-menu-label')).display"), 'none');
+      await openAccountMenu();
+      await waitFor(`document.querySelector('.account-menu-panel select')?.value === ${expectedDevice}`);
+      await waitFor(accountMenuFits);
+      await screenshot('account-menu-mobile.png');
+      await evaluate("document.querySelector('.account-logout').click()");
       await waitFor("document.querySelector('.account-auth') !== null");
-      assert.equal(await evaluate("document.querySelector('.account-email, .account-alerts') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.account-menu-trigger, .account-email, .account-alerts') === null"), true);
       assert.equal(await evaluate(chromeHidden), true);
       assert.deepEqual(errors, []);
       console.log('Firebase account UI: registration, verification, password setup, login, linked device, mobile layout and logout passed.');

@@ -995,12 +995,34 @@ html:has(.account-shell--guest) {overflow:hidden}
   .spt .account-auth button {transition:none}
 }
 .spt .account-form {display:grid;gap:.75rem;margin-top:.8rem}
-.spt .account-form label,.spt .account-bar label {display:grid;gap:.3rem}
+.spt .account-form label {display:grid;gap:.3rem}
 .spt .account-form label:has(input[type=checkbox]) {display:flex;align-items:center;gap:.5rem}
-.spt .account-form input:not([type=checkbox]),.spt .account-bar select {width:100%;min-height:2.5rem}
+.spt .account-form input:not([type=checkbox]) {width:100%;min-height:2.5rem}
 .spt .account-form button {justify-self:start}
-.spt .account-bar {display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
-.spt .account-email {overflow-wrap:anywhere}
+.account-menu-trigger,.account-logout {
+  display:inline-flex;align-items:center;justify-content:center;gap:.4rem;
+  min-height:38px;padding:.35rem .7rem;border:1px solid #dce8df;border-radius:10px;
+  background:#eff5f0;color:#234f40;font:600 12px/1.4 'Be Vietnam Pro',sans-serif;white-space:nowrap;cursor:pointer;
+}
+.account-menu-trigger {margin-inline-end:.25rem}
+.account-menu-trigger:hover,.account-menu-trigger[aria-expanded="true"],.account-logout:hover:not(:disabled) {background:#e2efe7}
+.account-menu-trigger:focus-visible,.account-menu-panel :is(button,select):focus-visible {outline:2px solid var(--spt-accent);outline-offset:2px}
+.account-menu-panel {
+  display:grid;gap:.8rem;width:17rem;max-width:calc(100vw - 24px);padding:1rem;border:1px solid #dce8df;border-radius:13px;
+  background:rgb(var(--v-theme-surface,255 255 255));color:rgb(var(--v-theme-on-surface,38 62 53));
+  box-shadow:0 10px 28px #183e2d1f;font:400 13px/1.5 'Be Vietnam Pro',sans-serif;
+}
+.account-email {margin:0;font-weight:600;overflow-wrap:anywhere}
+.account-menu-panel label {display:grid;gap:.35rem;font-size:12px}
+.account-menu-panel select {
+  width:100%;min-height:38px;padding:.35rem .6rem;border:1px solid #dce8df;border-radius:8px;
+  appearance:auto;color:inherit;background:transparent;font:inherit;
+}
+.account-logout {justify-self:start}
+.account-logout:disabled {opacity:.5;cursor:not-allowed}
+@media (max-width:400px) {
+  .account-menu-label {display:none}
+}
 .spt .account-panel {max-width:58rem}
 .spt .account-panel h3 {margin-top:1.2rem}
 .spt .account-alerts {display:grid;gap:.45rem;padding:0;list-style:none}
