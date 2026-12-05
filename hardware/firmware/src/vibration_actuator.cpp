@@ -97,6 +97,15 @@ bool loadReminderConfig(ReminderConfig &config) {
         stored.holdMs, stored.cooldownMs, stored.pulseMs};
     if (read != sizeof(stored) || stored.magic != StoredConfigMagic || stored.version != StoredConfigVersion ||
         stored.enabled > 1 || !validReminderConfig(loaded)) return false;
+    if (stored.triggerDeg == 15.0f && stored.releaseDeg == 10.0f && stored.holdMs == 30000 &&
+        stored.cooldownMs == 1000 && stored.pulseMs == 200) {
+        config = DefaultReminderConfig;
+        if (!saveReminderConfig(config)) {
+            Serial.println("Could not persist the updated vibration test defaults");
+            return false;
+        }
+        return true;
+    }
     config = loaded;
     return true;
 }

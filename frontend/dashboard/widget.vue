@@ -208,8 +208,8 @@ export default {
       useReference: true,
       formLoaded: false,
       form: {
-        distances: [70, 70, 70], trigger: 15, release: 10, hold: 30,
-        cooldown: 60, emailHold: 180, metric: 'p1', emailEnabled: false, email: ''
+        distances: [70, 70, 70], trigger: 5, release: 4, hold: 0,
+        cooldown: 1, emailHold: 180, metric: 'p1', emailEnabled: false, email: ''
       },
       demoRates: [25, 23, 21, 24, 18, 15, 14],
       demoEvents: [5.2, 4.8, 4.2, 4.5, 3.5, 3.0, 2.8],

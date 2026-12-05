@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { FileStore } = require('../../backend/integrations/firebase/store');
-const { validateMessage } = require('../../backend/integrations/mqtt/protocol');
+const { validateMessage, DEFAULT_REMINDER_CONFIG } = require('../../backend/integrations/mqtt/protocol');
 const { localDay } = require('../../backend/logic/service');
 const { encode, decode } = require('../../backend/integrations/firebase/store');
 const { fixture, running, state, snapshot, ack, summary, event, data, clusterData, removeTestDir } = require('./helpers');
@@ -119,6 +119,20 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
   assert.deepEqual(f.service.device('esp32_01').state.reminder_config, appliedConfig);
   await rejects(f.service.command('esp32_01', { command: 'SET_REMINDER', enabled: true,
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
+});
+
+test('default reminder configuration is tuned for immediate 5 degree testing', async () => {
+  assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
+    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200
+  });
+  const f = await fixture();
+  await f.ingest(state({ config: snapshot(true) }));
+  const command = await f.service.command('esp32_01', { command: 'SET_REMINDER', enabled: true });
+  assert.deepEqual({
+    enabled: command.payload.enabled, trigger_deg: command.payload.trigger_deg,
+    release_deg: command.payload.release_deg, hold_ms: command.payload.hold_ms,
+    cooldown_ms: command.payload.cooldown_ms, pulse_ms: command.payload.pulse_ms
+  }, { enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200 });
 });
 
 test('STOP targets exact session; final saved differs from STOP applied', async () => {

@@ -9,7 +9,7 @@ function step(s, input, now, mode) {
       const eventLog=[{start:start+12000,end:start+45000,metric:'Độ lệch P1',peak:12+day,vibrated:true,email:'Không gửi',response:'Trở về gần mốc sau 18 giây'}];
       s.history.push({id:'DEMO-'+String(day+1).padStart(3,'0'),started:start,ended:start+60000,validMs:60000,samples,reference:ref,events:eventLog.length,vibrations:1,eventLog,gaps:[],note:day%2?'Đọc tài liệu':'Học trên máy tính',status:'Đã hoàn thành',conditions:'Mốc demo · 70 / 70 / 70 mm'});
     }
-    s.demoSettings={trigger:15,release:10,hold:30,cooldown:60,emailHold:180,metric:'p1',emailEnabled:false,email:''}; s.writingMode=false; s.seeded=true;
+    s.demoSettings={trigger:5,release:4,hold:0,cooldown:1,emailHold:180,metric:'p1',emailEnabled:false,email:''}; s.writingMode=false; s.seeded=true;
   }
   const emit = [];
   const p = input || {};
