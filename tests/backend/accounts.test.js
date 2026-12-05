@@ -82,9 +82,12 @@ test('pairing is single-use and scoped devices, sessions, commands and telemetry
 
   assert.equal((await runtime.ingest('posture/esp32_01/state', state(), {})).ignored, 'DEVICE_UNASSIGNED');
   assert.deepEqual(await request('alice', '/devices'), { items: [] });
+  const expired = await issuePairingCode(store, 'esp32_expired', now() - 15 * 60000);
+  await assert.rejects(request('alice', '/account/claim', 'POST', { code: expired.code }), { code: 'INVALID_PAIRING_CODE' });
   const { code } = await issuePairingCode(store, 'esp32_01', now());
-  const race = await Promise.allSettled(['alice', 'bob'].map(uid => request(uid, '/account/claim', 'POST', { device_id: 'esp32_01', code })));
-  assert.equal(race.filter(result => result.status === 'fulfilled').length, 1);
+  const race = await Promise.allSettled(['alice', 'bob'].map(uid => request(uid, '/account/claim', 'POST', { code })));
+  assert.deepEqual(race.filter(result => result.status === 'fulfilled').map(result => result.value), [{ device_id: 'esp32_01' }]);
+  assert.equal(race.find(result => result.status === 'rejected').reason.code, 'INVALID_PAIRING_CODE');
   const owner = race[0].status === 'fulfilled' ? 'alice' : 'bob';
   const other = owner === 'alice' ? 'bob' : 'alice';
   await assert.rejects(issuePairingCode(store, 'esp32_01', now()), { code: 'DEVICE_LINKED' });
@@ -102,7 +105,7 @@ test('pairing is single-use and scoped devices, sessions, commands and telemetry
   assert.equal(await store.get('sessions'), null);
   assert.ok(await store.get(`users/${owner}/sessions/${command.payload.session_id}/meta`));
   const secondPairing = await issuePairingCode(store, 'esp32_02', now());
-  await runtime.claim(other, 'esp32_02', secondPairing.code);
+  assert.deepEqual(await request(other, '/account/claim', 'POST', { device_id: 'esp32_02', code: secondPairing.code }), { device_id: 'esp32_02' });
   await runtime.ingest('posture/esp32_02/state', state({ device_id: 'esp32_02' }), {});
   const secondCommand = await request(other, '/devices/esp32_02/commands', 'POST', { command: 'START', command_id: 'c1' });
   assert.equal((await request(owner, '/commands/c1')).device_id, 'esp32_01');

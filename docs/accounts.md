@@ -30,7 +30,7 @@ Trang đăng ký nhận email trước. Backend dùng SMTP trong phần dưới 
 npm run account:pair -- esp32_01
 ```
 
-Mã có hiệu lực 15 phút và chỉ dùng được một lần. Trong Dashboard, nhập **Mã thiết bị** và **Mã ghép nối**. Thiết bị gửi heartbeat mới sẽ xuất hiện ở tài khoản đã ghép. Một tài khoản có thể ghép nhiều ESP32 và chọn thiết bị đang xem. Mỗi ESP32 có một chủ sở hữu. Mã mới chỉ cấp được cho thiết bị chưa ghép. Chạy một Node-RED backend làm đầu mối MQTT cho dự án này.
+Mã có hiệu lực 15 phút và chỉ dùng được một lần. Người vận hành đưa mã này cho người dùng. Trong Dashboard, vào **Cài đặt → Ghép nối thiết bị**, nhập **Mã ghép nối** rồi bấm **Ghép nối**. Dashboard tự xác định mã ESP32 tương ứng và chọn thiết bị vừa ghép. Thiết bị gửi heartbeat mới sẽ hiển thị trạng thái kết nối. Một tài khoản có thể ghép nhiều ESP32 và chọn thiết bị đang xem. Mỗi ESP32 có một chủ sở hữu. Mã mới chỉ cấp được cho thiết bị chưa ghép. Chạy một Node-RED backend làm đầu mối MQTT cho dự án này.
 
 Phiên đo cũ dưới `spt/sessions` vẫn nằm ở đường dẫn cũ. Account mode bắt đầu ghi dữ liệu mới từ lúc ghép và yêu cầu mở phiên đo mới cho ESP32 đã có phiên chạy trước đó.
 

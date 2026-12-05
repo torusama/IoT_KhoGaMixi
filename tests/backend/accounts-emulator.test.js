@@ -110,8 +110,10 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   assert.ok(codes.oobCodes.some(item => item.email === alice.credentials.email && item.requestType === 'PASSWORD_RESET'));
   assert.equal((await request('/sessions')).status, 401);
   assert.equal((await request('/sessions', undefined, bob.cookie, { 'X-SPT-Account': alice.profile.uid })).status, 401);
-  assert.equal((await request('/account/claim', { device_id: deviceId, code: pairing.code }, alice.cookie)).status, 200);
-  assert.equal((await request('/account/claim', { device_id: deviceId, code: pairing.code }, bob.cookie)).status, 409);
+  const claim = await request('/account/claim', { code: pairing.code }, alice.cookie);
+  assert.equal(claim.status, 200);
+  assert.deepEqual(await claim.json(), { device_id: deviceId });
+  assert.equal((await request('/account/claim', { code: pairing.code }, bob.cookie)).status, 409);
   assert.deepEqual((await (await request('/account/me', undefined, alice.cookie)).json()).devices, [deviceId]);
   await firebase.update({ [`users/${alice.profile.uid}/sessions/session_alice/meta`]: { session_id: 'session_alice', device_id: deviceId },
     [`users/${alice.profile.uid}/email_alerts/alert_a`]: { alert_id: 'alert_a', status: 'accepted', created_at_ms: Date.now() } });
@@ -125,9 +127,12 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   if (process.env.SPT_TEST_ACCOUNT_BROWSER === '1') {
     const enrollmentEmail = `enroll-${suffix}@example.test`;
+    const secondDeviceId = 'esp32_browser';
+    const secondPairing = await issuePairingCode(firebase, secondDeviceId);
     const browser = spawn(process.execPath, ['tests/frontend/dashboard-browser.js'], { cwd: repository, windowsHide: true, stdio: 'inherit', env: {
       ...process.env, SPT_DASHBOARD_ORIGIN: origin, SPT_DASHBOARD_MODE: 'account', SPT_TEST_ACCOUNT_EMAIL: alice.credentials.email,
       SPT_TEST_ACCOUNT_PASSWORD: alice.credentials.password, SPT_TEST_ACCOUNT_DEVICE: deviceId,
+      SPT_TEST_PAIRING_CODE: secondPairing.code, SPT_TEST_PAIRING_DEVICE: secondDeviceId,
       SPT_TEST_REGISTRATION_EMAIL: enrollmentEmail, SPT_TEST_REGISTRATION_CODE: await pendingCode(enrollmentEmail)
     } });
     assert.equal((await once(browser, 'exit'))[0], 0);

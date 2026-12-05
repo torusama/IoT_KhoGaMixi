@@ -58,12 +58,19 @@ class AccountRuntime {
   }
 
   async claim(uid, deviceId, code) {
-    id(deviceId, 'device_id');
     assert(typeof code === 'string' && /^[A-Za-z0-9_-]{22}$/.test(code), 'INVALID_PAIRING_CODE', 'Mã ghép nối không hợp lệ.');
     const hash = digest(code);
+    const invalidCodeMessage = 'Mã ghép nối sai, đã dùng hoặc hết hạn.';
+    if (deviceId === undefined) {
+      const owners = await this.store.get('device_owners') || {};
+      const matches = Object.keys(owners).filter(device => owners[device]?.pairing_hash === hash);
+      assert(matches.length === 1, 'INVALID_PAIRING_CODE', invalidCodeMessage, 409);
+      [deviceId] = matches;
+    }
+    id(deviceId, 'device_id');
     const result = await this.store.transaction(`device_owners/${deviceId}`, current =>
       !current?.uid && current?.expires_at_ms > this.now() && current.pairing_hash === hash ? { uid, linked_at_ms: this.now() } : undefined);
-    assert(result.committed, 'INVALID_PAIRING_CODE', 'Mã ghép nối sai, đã dùng hoặc hết hạn.', 409);
+    assert(result.committed, 'INVALID_PAIRING_CODE', invalidCodeMessage, 409);
     this.owners.set(deviceId, uid);
     return { device_id: deviceId };
   }

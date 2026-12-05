@@ -73,10 +73,9 @@
     </div>
     <section v-if="!accountDevice || page==='Settings'" class="card account-panel">
       <h2>Ghép nối thiết bị</h2>
-      <p>Dùng mã ghép nối một lần do người quản lý thiết bị cung cấp.</p>
+      <p>Nhập mã ghép nối một lần do người bàn giao thiết bị cung cấp. Hệ thống sẽ tự tìm ESP32 tương ứng.</p>
       <form class="account-form" @submit.prevent="pairAccountDevice">
-        <label>Mã thiết bị<input v-model.trim="pairingDevice" type="text" maxlength="64" required></label>
-        <label>Mã ghép nối<input v-model.trim="pairingCode" type="text" maxlength="22" autocomplete="off" required></label>
+        <label>Mã ghép nối<input v-model.trim="pairingCode" type="text" minlength="22" maxlength="22" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
         <button type="submit" :disabled="accountBusy">Ghép nối</button>
       </form>
     </section>
@@ -326,7 +325,7 @@ export default {
       accountLoading: true, accountBusy: false, accountError: '', accountNotice: '', accountAction: 'login',
       accountEmail: '', accountPassword: '', accountPasswordConfirm: '', accountShowPassword: false,
       accountRegistrationCode: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
-      pairingDevice: '', pairingCode: '', alertPrefs: null, alertLog: [],
+      pairingCode: '', alertPrefs: null, alertLog: [],
       viewNotice: '',
       chartExpanded: false,
       viewMode: '2d',

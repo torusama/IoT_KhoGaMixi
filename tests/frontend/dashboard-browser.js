@@ -178,6 +178,20 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.account-alerts li') !== null");
       assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
+      if (process.env.SPT_TEST_PAIRING_CODE) {
+        assert.equal(await evaluate("document.querySelector('.account-panel .account-form').querySelectorAll('input').length"), 1);
+        const pairingCode = JSON.stringify(process.env.SPT_TEST_PAIRING_CODE);
+        const pairingDevice = JSON.stringify(process.env.SPT_TEST_PAIRING_DEVICE);
+        await evaluate(`(() => {
+          const form = document.querySelector('.account-panel .account-form');
+          const field = form.querySelector('input');
+          field.value = ${pairingCode};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          form.querySelector('button[type=submit]').click();
+        })()`);
+        await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${pairingDevice})`);
+        await waitFor(`document.querySelector('.account-bar select')?.value === ${pairingDevice}`);
+      }
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
       assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
       await evaluate("document.querySelector('.account-bar button').click()");

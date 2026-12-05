@@ -49,7 +49,6 @@ module.exports = {
     this.accountPassword = '';
     this.accountPasswordConfirm = '';
     this.accountShowPassword = false;
-    this.pairingDevice = '';
     this.pairingCode = '';
   },
   selectAccountDevice(deviceId) {
@@ -188,13 +187,12 @@ module.exports = {
   async pairAccountDevice() {
     await this.runAccountAction(async () => {
       const paired = await this.accountApi(this.account.uid).request('/account/claim', {
-        method: 'POST', body: { device_id: this.pairingDevice.trim(), code: this.pairingCode.trim() }
+        method: 'POST', body: { code: this.pairingCode.trim() }
       });
       this.pairingCode = '';
-      this.pairingDevice = '';
       await this.loadAccount();
       if (this.account?.devices.includes(paired.device_id) && this.accountDevice !== paired.device_id) this.selectAccountDevice(paired.device_id);
-      this.accountNotice = 'Đã ghép thiết bị với tài khoản.';
+      this.accountNotice = `Đã ghép ESP32 (${paired.device_id}) với tài khoản.`;
     });
   },
   async saveAlertPreferences() {
