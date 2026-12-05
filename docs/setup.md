@@ -73,10 +73,10 @@ Tạo database dành cho đồ án, lấy chính xác project ID và Database UR
 STORE_DRIVER=firebase
 FIREBASE_PROJECT_ID=your-project-id
 FIREBASE_DATABASE_URL=https://your-instance.REGION.firebasedatabase.app
-GOOGLE_APPLICATION_CREDENTIALS=D:/private/secrets/firebase-admin.json
+GOOGLE_APPLICATION_CREDENTIALS=secrets/firebase-admin.json
 ```
 
-Bỏ `FIREBASE_DATABASE_EMULATOR_HOST` khỏi cả `.env` và environment của terminal. Dùng service account/ADC có quyền phù hợp, lưu bên ngoài Git. Rules đi kèm từ chối client đọc/ghi; frontend đi qua API có xác thực, Admin SDK thực hiện ghi. Áp dụng rules vào đúng database đồ án, không ghi đè rules của ứng dụng khác.
+Bỏ `FIREBASE_DATABASE_EMULATOR_HOST` khỏi cả `.env` và environment của terminal. Với đường dẫn trên, đặt khóa tài khoản dịch vụ vào `backend/secrets/firebase-admin.json` trên máy chạy backend. Đường dẫn tương đối được tính từ `backend` và thư mục `secrets/` nằm ngoài Git. Nếu dùng Application Default Credentials đã cấp quyền, hãy bỏ dòng `GOOGLE_APPLICATION_CREDENTIALS`. Rules đi kèm từ chối client đọc/ghi; frontend đi qua API có xác thực, Admin SDK thực hiện ghi. Áp dụng rules vào đúng database đồ án, không ghi đè rules của ứng dụng khác.
 
 Adapter bảo toàn null/collection rỗng của JSON bằng marker nội bộ `__spt_type__` trong RTDB; API tự giải mã, frontend vẫn nhận null/array/object như contract. Không sửa marker bằng tay hoặc dùng khóa này trong payload.
 

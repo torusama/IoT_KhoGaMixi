@@ -5,7 +5,7 @@ Mỗi người dùng đăng nhập bằng Firebase Authentication Email/Password
 ## Bật trên Firebase
 
 1. Trong Firebase Console, bật **Authentication → Sign-in method → Email/Password**, tạo **Realtime Database** và lấy **Web API Key** của dự án. Dùng cùng một Project ID cho Auth, Realtime Database và tài khoản dịch vụ của backend.
-2. Trong `backend/.env`, giữ thông tin MQTT và `API_TOKEN` hiện có, rồi điền các giá trị dưới đây. Tệp tài khoản dịch vụ và `backend/.env` chỉ nằm ở máy chạy backend. Nếu máy chủ chạy bằng danh tính Google Cloud đã cấp quyền, có thể dùng Application Default Credentials thay cho tệp JSON.
+2. Trong `backend/.env`, giữ thông tin MQTT và `API_TOKEN` hiện có, rồi điền các giá trị dưới đây. Trên mỗi máy chạy backend, đặt tệp khóa đã cấp vào `backend/secrets/firebase-admin.json`. Backend tính đường dẫn tương đối từ thư mục `backend`, kể cả khi chạy từ thư mục khác. Tệp khóa và `backend/.env` nằm ngoài Git. Nếu máy chủ dùng Application Default Credentials, hãy bỏ dòng `GOOGLE_APPLICATION_CREDENTIALS`.
 
    ```dotenv
    ACCOUNT_ENABLED=true
@@ -13,7 +13,7 @@ Mỗi người dùng đăng nhập bằng Firebase Authentication Email/Password
    FIREBASE_PROJECT_ID=your-project-id
    FIREBASE_DATABASE_URL=https://your-database-url.firebasedatabase.app
    FIREBASE_WEB_API_KEY=your-web-api-key
-   GOOGLE_APPLICATION_CREDENTIALS=D:/path/to/service-account.json
+   GOOGLE_APPLICATION_CREDENTIALS=secrets/firebase-admin.json
    FIREBASE_ROOT=spt
    ```
 

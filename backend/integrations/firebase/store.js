@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { ROOT } = require('../../config/runtime');
 const { withTimeout } = require('../../logic/timeout');
 
 const clone = value => value === undefined ? null : structuredClone(value);
@@ -95,7 +96,14 @@ class FirebaseStore {
     const config = this.config;
     if (!config.databaseURL || !config.projectId) throw new Error('Firebase requires FIREBASE_DATABASE_URL and FIREBASE_PROJECT_ID');
     const options = { databaseURL: config.databaseURL, projectId: config.projectId };
-    if (!config.emulator) options.credential = applicationDefault();
+    if (!config.emulator) {
+      const credentialPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+      if (credentialPath && !path.isAbsolute(credentialPath)) {
+        // Firebase ADC reads this variable lazily, so normalize it before initializing the app.
+        process.env.GOOGLE_APPLICATION_CREDENTIALS = path.resolve(ROOT, credentialPath);
+      }
+      options.credential = applicationDefault();
+    }
     this.app = initializeApp(options, `spt-${randomUUID()}`);
     this.database = getDatabase(this.app);
     this.root = this.database.ref(config.root);
