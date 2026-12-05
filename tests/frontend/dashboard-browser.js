@@ -84,9 +84,50 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor("document.querySelector('.seated-capture:not(:disabled)') !== null");
       await evaluate("document.querySelector('.seated-capture').click()");
     };
+    const compactReference = "document.querySelector('.seated-setup-toggle[aria-expanded=false]')?.textContent === 'Chỉnh sửa tham chiếu' && document.querySelector('#seated-setup-guide, .seated-setup-status') === null";
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+    if (process.env.SPT_DASHBOARD_MODE === 'reference-navigation') {
+      const savedCurve = "document.querySelector('.comparison-chart .refline')?.getAttribute('d')";
+      const toggleGuide = () => evaluate("document.querySelector('.seated-setup-toggle').click()");
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
+      await waitFor("document.querySelector('.seated-capture') !== null");
+      assert.equal(await evaluate("document.querySelector('.seated-setup-toggle') === null"), true);
+      await saveTargetPosture();
+      await waitFor(compactReference);
+      await waitFor(savedCurve);
+      const original = await evaluate(savedCurve);
+      await evaluate("[...document.querySelectorAll('.simulation-tools button')].find(button=>button.textContent==='Cong C').click()");
+      await waitFor("Number.parseFloat(document.querySelectorAll('.live-reading strong')[2]?.textContent) === 8");
+
+      await toggleGuide();
+      assert.equal(await evaluate("document.querySelector('.seated-capture').textContent"), 'Xác nhận cập nhật tham chiếu');
+      assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
+      assert.equal(await evaluate(savedCurve), original);
+      await evaluate("document.querySelector('.seated-confirmation input').click()");
+      await toggleGuide();
+      await waitFor(compactReference);
+      assert.equal(await evaluate(savedCurve), original);
+
+      await toggleGuide();
+      assert.equal(await evaluate("document.querySelector('.seated-confirmation input').checked"), false);
+      await evaluate("document.querySelector('.v-navigation-drawer a[href$=\"/history\"]').click()");
+      await waitFor("location.pathname.endsWith('/history') && document.querySelector('.history-row') !== null");
+      await evaluate("document.querySelector('.v-navigation-drawer a[href$=\"/dashboard\"]').click()");
+      await waitFor(compactReference);
+      await waitFor(savedCurve);
+      assert.equal(await evaluate(savedCurve), original);
+      assert.equal(await evaluate("!document.querySelector('.spt .notice')?.textContent.includes('Đã lưu tư thế')"), true);
+
+      await toggleGuide();
+      await saveTargetPosture();
+      await waitFor(compactReference);
+      assert.notEqual(await evaluate(savedCurve), original);
+      assert.deepEqual(errors, []);
+      console.log('PASS: opening or leaving reference guidance preserves the saved angles. Confirming capture updates them.');
+      return;
+    }
     if (process.env.SPT_DASHBOARD_MODE === 'account') {
       const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);
       const signupEmail = process.env.SPT_TEST_REGISTRATION_EMAIL || process.env.SPT_TEST_ACCOUNT_EMAIL;
@@ -881,7 +922,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await evaluate("document.querySelector('.seated-setup-toggle[aria-expanded=false]')?.click()");
       await saveTargetPosture();
       await waitFor("document.querySelector('.seated-capture-progress progress')?.max === 5000");
-      await waitFor("document.querySelector('.spt .notice')?.textContent.includes('Đã lưu tư thế')");
+      await waitFor(compactReference);
       await waitFor("document.querySelector('.comparison-chart .refline') !== null");
       await waitFor("document.querySelector('.start-session:not(:disabled)') !== null");
       await evaluate("document.querySelector('.start-session').click()");
@@ -910,11 +951,11 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await saveTargetPosture();
       await waitFor("document.querySelector('.seated-capture-progress progress') !== null");
       assert.equal(await evaluate("document.querySelector('.start-session').disabled"), true);
-      await waitFor("document.querySelector('.spt .notice')?.textContent.includes('Đã lưu tư thế')");
-      await waitFor("document.querySelector('#seated-setup-title')?.textContent.includes('Tư thế ngồi đã lưu')");
-      assert.equal(await evaluate("document.querySelector('.seated-setup-toggle').getAttribute('aria-expanded')"), 'false');
+      await waitFor(compactReference);
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.spt .event-row')?.textContent.includes('Ngồi')");
+      await waitFor(compactReference);
+      await evaluate("document.querySelector('.seated-setup-toggle').click()");
       assert.equal(await evaluate("document.querySelector('.seated-setup-guide').getBoundingClientRect().height > 0"), true);
       await screenshot('connected-settings.png');
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -1001,7 +1042,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await waitFor("Number.parseFloat(document.querySelectorAll('.live-reading strong')[2]?.textContent) < -5");
     await screenshot('dashboard-s-shape.png');
     await saveTargetPosture();
-    await waitFor("document.querySelector('#seated-setup-title')?.textContent.includes('Tư thế ngồi đã lưu')");
+    await waitFor(compactReference);
     await waitFor("document.querySelector('.refline') !== null");
     assert.match(await evaluate("document.querySelector('.posture-legend').textContent"), /Hiện tư thế đã lưu/);
     assert.equal(await evaluate("document.querySelector('.profile-stage .refline') === null"), true);
@@ -1021,9 +1062,6 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     assert.equal(await evaluate("document.querySelector('.comparison-chart .refline').getAttribute('d')"), savedPath);
     assert.notEqual(await evaluate("document.querySelector('.comparison-current').getAttribute('d')"), savedPath);
     await screenshot('dashboard-comparison.png');
-    await evaluate("document.querySelector('.seated-setup-toggle').click()");
-    assert.equal(await evaluate("document.querySelector('.seated-capture').getBoundingClientRect().height > 0"), true);
-    assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
     await evaluate("document.querySelector('.start-session').click()");
     await waitFor("document.querySelector('.stop-session:not([disabled])') !== null");
     assert.equal(await evaluate("document.querySelector('.seated-setup') === null"), true);
@@ -1034,6 +1072,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     assert.equal(await evaluate("document.querySelector('.comparison-chart') === null"), true);
     assert.equal(await evaluate("document.querySelectorAll('.live-reading:has(small)').length"), 1);
     assert.equal(await evaluate("document.querySelector('.start-session').disabled"), true);
+    await evaluate("document.querySelector('.seated-setup-toggle').click()");
     assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
     assert.equal(await evaluate("document.querySelector('.live-insight strong').textContent"), '—');
     await evaluate("[...document.querySelectorAll('.simulation-tools button')].find(button=>button.textContent==='Gần thẳng').click()");
@@ -1049,7 +1088,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       }
       assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, page + ' overflows');
     }
-    assert.equal(await evaluate("document.querySelector('.seated-setup-guide').getBoundingClientRect().height > 0"), true);
+    await waitFor(compactReference);
     await screenshot('settings-mobile.png');
     await evaluate("[...document.querySelectorAll('.spt button')].find(button=>button.textContent==='Bật nhắc rung').click()");
     await waitFor("[...document.querySelectorAll('.spt button')].some(button=>button.textContent==='Tắt nhắc rung')");

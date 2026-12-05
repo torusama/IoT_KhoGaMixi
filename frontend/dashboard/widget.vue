@@ -138,15 +138,15 @@
       <button v-else class="session-action stop-session" @click="command('STOP_SESSION')" :disabled="!!s.pending || s.connection!=='online'">{{s.pending?'Đang chờ…':'Kết thúc'}}</button>
     </div>
   </div>
-  <section v-if="page==='Settings' || (page==='Dashboard' && s.session==='idle')" class="seated-setup" :class="{'seated-setup-settings':page==='Settings'}" aria-labelledby="seated-setup-title">
+  <section v-if="page==='Settings' || (page==='Dashboard' && s.session==='idle')" class="seated-setup" :class="{'seated-setup-settings':page==='Settings','seated-setup-compact':!guideOpen}" :aria-labelledby="guideOpen ? 'seated-setup-title' : undefined">
     <div class="seated-setup-heading">
-      <div>
-        <h2 id="seated-setup-title">{{referencePitch ? 'Tư thế ngồi đã lưu' : 'Thiết lập tư thế mục tiêu'}}</h2>
+      <div v-if="guideOpen">
+        <h2 id="seated-setup-title">{{hasSavedReference ? 'Cập nhật tư thế tham chiếu' : 'Thiết lập tư thế mục tiêu'}}</h2>
         <p class="seated-setup-status" role="status">{{referenceStatus}}</p>
       </div>
-      <button v-if="page==='Dashboard' && referencePitch" type="button" class="secondary seated-setup-toggle" aria-controls="seated-setup-guide" :aria-expanded="guideOpen" @click="toggleSeatedGuide">{{guideOpen?'Ẩn hướng dẫn':'Thiết lập lại mục tiêu'}}</button>
+      <button v-if="hasSavedReference" type="button" class="secondary seated-setup-toggle" :aria-controls="guideOpen ? 'seated-setup-guide' : undefined" :aria-expanded="guideOpen" @click="toggleSeatedGuide">{{guideOpen ? 'Đóng hướng dẫn' : 'Chỉnh sửa tham chiếu'}}</button>
     </div>
-    <div v-show="guideOpen" id="seated-setup-guide" class="seated-setup-guide">
+    <div v-if="guideOpen" id="seated-setup-guide" class="seated-setup-guide">
       <div class="seated-setup-footer">
         <div>
           <ol class="seated-steps">
@@ -157,7 +157,7 @@
           <label class="seated-confirmation"><input type="checkbox" v-model="targetConfirmed" :disabled="!!referenceBlock"> Tôi đã chỉnh ghế và cách ngồi theo hướng dẫn</label>
           <p v-if="referenceBlock" class="seated-setup-hint">{{referenceBlock}}</p>
         </div>
-        <button type="button" class="seated-capture" @click="saveReference" :disabled="!!referenceBlock || !targetConfirmed">Lưu tư thế mục tiêu</button>
+        <button type="button" class="seated-capture" @click="saveReference" :disabled="!!referenceBlock || !targetConfirmed">{{hasSavedReference ? 'Xác nhận cập nhật tham chiếu' : 'Lưu tư thế mục tiêu'}}</button>
       </div>
       <div v-if="s.referenceCapture" class="seated-capture-progress" role="status">
         <p>{{captureLabel}} · {{(s.referenceCapture.stable_ms/1000).toFixed(1)}} / {{(s.referenceCapture.required_ms/1000).toFixed(1)}} giây</p>
@@ -167,6 +167,7 @@
         <a href="https://www.orthoinfo.org/bodypart/back/spine-basics/" target="_blank" rel="noopener">Đường cong tự nhiên của cột sống (AAOS)</a>
         <a href="https://www.osha.gov/etools/computer-workstations/positions/" target="_blank" rel="noopener">Cách ngồi khi làm việc với máy tính (OSHA)</a>
       </div>
+      <button v-if="page==='Settings' && localReference && !sessionReference && s.session==='idle'" type="button" class="reference-clear" @click="clearViewReference">Xóa tư thế lưu trên trình duyệt</button>
     </div>
   </section>
   <template v-if="page==='Dashboard' || page==='Demo'">
@@ -230,7 +231,6 @@
       </div>
       <div class="live-details"><div class="live-details-heading"><h2>Cảm biến <span class="sensor-count" :class="{offline:s.connection!=='online' || readySensors<4}" role="status">{{s.connection==='online'?readySensors+' / 4':'Mất kết nối'}}</span></h2><a href="#tracking-chart">Xem biểu đồ</a></div><div class="live-readings"><button v-for="(name,index) in regionNames" :key="name" class="live-reading" :class="{selected:activeSensor===index}" @mouseenter="activeSensor=index" @mouseleave="activeSensor=null" @focus="activeSensor=index" @blur="activeSensor=null"><span class="reading-index" :style="{'--sensor-color':colors[index]}">P{{index+1}}</span><span class="reading-name">{{name}}<small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></span><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></button></div>
         <div v-if="page!=='Demo' && referencePitch" class="live-insight"><span>Góc lưng trên thay đổi so với tư thế đã lưu</span><strong>{{degrees(upperBackChange)}}</strong></div>
-        <button v-if="page!=='Demo' && localReference && !sessionReference && s.session==='idle'" class="reference-clear" @click="clearViewReference">Xóa tư thế lưu trên trình duyệt</button>
         <div v-if="page==='Demo'" class="live-insight"><div><span>Độ nghiêng</span><strong>{{curve?signed(curve.lean)+'°':'—'}}</strong></div><div><span>{{comparisonMode==='personal'&&referencePitch?'Lệch so với mốc':'Lệch so với 0°'}}</span><strong>{{maxDifference?fmt(maxDifference.value)+'°':'—'}}</strong></div></div>
         <div v-if="page==='Demo'" class="reference-controls"><h3>Mốc so sánh</h3><div class="reference-options"><label :class="{active:comparisonMode==='zero'}"><input type="radio" value="zero" v-model="comparisonMode">Trục đứng</label><label :class="{active:comparisonMode==='personal',disabled:!referencePitch}"><input type="radio" value="personal" v-model="comparisonMode" :disabled="!referencePitch">Mốc của bạn</label></div><button class="reference-button" @click="captureViewReference" :disabled="!s.valid">{{localReference?'Cập nhật mốc':'Lưu tư thế làm mốc'}}</button><button v-if="localReference" class="reference-clear" @click="clearViewReference">Xóa mốc</button><small>Mốc được lưu trên trình duyệt này.</small></div>
       </div>
@@ -517,10 +517,12 @@ export default {
       if (ref && ref.geometryRev === this.s?.geometryRev && ref.calibrationRev === this.s?.calibrationRev) return ref.pitch;
       return null;
     },
-    guideOpen() { return this.page === 'Settings' || !this.referencePitch || this.guideExpanded; },
+    hasSavedReference() { return !!(this.s?.reference || this.localReference); },
+    guideOpen() { return !this.hasSavedReference || this.guideExpanded; },
     referenceStatus() {
-      if (this.sessionReference) return 'Phiên kiểm tra dùng tư thế đang lưu để so sánh. Bạn có thể thiết lập lại mục tiêu theo hướng dẫn.';
+      if (this.sessionReference) return 'Phiên kiểm tra tiếp tục dùng tư thế đã lưu cho đến khi lưu xong tư thế mới.';
       if (this.referencePitch) return 'Dùng để so sánh hình lưng trên trình duyệt này. Phiên kiểm tra chỉ ghi góc.';
+      if (this.hasSavedReference) return 'Hãy ghi lại tư thế để dùng với cấu hình cảm biến hiện tại.';
       if (this.s.diagnosticOnly || this.s.referenceSupported === false) return 'Khi đủ bốn cảm biến, bạn có thể lưu tư thế mục tiêu để so sánh hình lưng trên trình duyệt này.';
       return 'Chỉnh cách ngồi theo hướng dẫn để đặt mục tiêu so sánh cho riêng bạn.';
     },
@@ -726,26 +728,27 @@ export default {
     toggleSeries(index) { this.selected = this.selected.includes(index) ? this.selected.filter(value => value !== index) : [...this.selected, index]; },
     sensorQuality(index) { const quality = this.s?.sensorStatus?.[index]; return ({missing:'Không tìm thấy MPU',read_error:'Lỗi đọc I2C',stale:'Mẫu quá cũ',motion:'Đang chuyển động mạnh',offline:'Mất kết nối'})[quality] || 'Chưa có dữ liệu'; },
     signed(value) { return Number.isFinite(value) ? (value > 0.05 ? '+' : '') + (Math.abs(value) < 0.05 ? '0.0' : value.toFixed(1)) : '—'; },
+    viewConfigKey(deviceId) {
+      return this.accountMode ? 'spt.reference.v1.' + JSON.stringify([this.account.uid, deviceId]) : 'spt.display.v1.' + deviceId;
+    },
     loadViewConfig(state) {
       this.viewDeviceId = state.deviceId;
       this.displayDistances = null;
       this.localReference = null;
-      if (this.accountMode) {
-        this.distanceForm = [...(this.viewMath().validDistances(state.distances) ? state.distances : ['', '', ''])];
-        return;
-      }
       try {
-        const saved = JSON.parse(localStorage.getItem('spt.display.v1.' + state.deviceId) || '{}');
-        if (this.viewMath().validDistances(saved.distances)) this.displayDistances = saved.distances;
+        const saved = JSON.parse(localStorage.getItem(this.viewConfigKey(state.deviceId)) || '{}');
+        if (!this.accountMode && this.viewMath().validDistances(saved.distances)) this.displayDistances = saved.distances;
         if (saved.reference?.pitch?.length === 4 && saved.reference.pitch.every(Number.isFinite)) this.localReference = saved.reference;
       } catch (_) { /* Invalid or unavailable browser storage leaves live data intact. */ }
       this.distanceForm = [...(this.displayDistances || (this.viewMath().validDistances(state.distances) ? state.distances : ['', '', '']))];
     },
     persistViewConfig() {
-      if (this.page === 'Demo' || this.accountMode) return;
+      if (this.page === 'Demo') return;
       try {
-        localStorage.setItem('spt.display.v1.' + this.s.deviceId, JSON.stringify({ distances: this.displayDistances, reference: this.localReference }));
-        window.dispatchEvent(new Event('spt-display-change'));
+        const saved = { reference: this.localReference };
+        if (!this.accountMode) saved.distances = this.displayDistances;
+        localStorage.setItem(this.viewConfigKey(this.s.deviceId), JSON.stringify(saved));
+        if (!this.accountMode) window.dispatchEvent(new Event('spt-display-change'));
       }
       catch (_) { this.viewNotice = 'Trình duyệt chưa cho phép lưu. Các lựa chọn chỉ giữ đến khi tải lại trang.'; }
     },
@@ -753,15 +756,17 @@ export default {
       if (!this.viewMath().validDistances(this.distanceForm)) { this.viewNotice = 'Nhập đủ ba khoảng cách từ 0 đến 1000 mm (lớn hơn 0).'; return; }
       this.displayDistances = [...this.distanceForm];
       this.viewNotice = this.accountMode ? 'Đã áp dụng khoảng cách cho sơ đồ trên trang này.' : 'Đã lưu khoảng cách cho sơ đồ trên trình duyệt này.';
-      this.persistViewConfig();
+      if (!this.accountMode) this.persistViewConfig();
     },
     captureViewReference() {
       if (!this.s.valid || !this.s.pitch?.every(Number.isFinite)) return;
       this.localReference = { pitch: [...this.s.pitch], timestamp: Date.now(), geometryRev: this.s.geometryRev, calibrationRev: this.s.calibrationRev };
       this.guideExpanded = false;
       this.showSavedCurve = true;
-      if (this.page === 'Demo') this.comparisonMode = 'personal';
-      this.viewNotice = this.accountMode ? 'Đã lưu tư thế ngồi để so sánh trên trang này.' : 'Đã lưu tư thế ngồi trên trình duyệt này.';
+      if (this.page === 'Demo') {
+        this.comparisonMode = 'personal';
+        this.viewNotice = 'Đã lưu tư thế ngồi trên trình duyệt này.';
+      }
       this.persistViewConfig();
     },
     clearViewReference() {
@@ -837,11 +842,11 @@ export default {
       this.command('START_SESSION', { mode: this.sessionReference ? 'reference' : 'measurement_only' });
     },
     toggleSeatedGuide() {
-      this.guideExpanded = !this.guideOpen;
+      this.guideExpanded = !this.guideExpanded;
       this.targetConfirmed = false;
     },
     saveReference() {
-      if (this.referenceBlock || !this.targetConfirmed) return;
+      if (!this.guideOpen || this.referenceBlock || !this.targetConfirmed) return;
       this.targetConfirmed = false;
       if (this.canSaveSessionReference) this.command('SAVE_REFERENCE', { posture: 'seated', guided_confirmation: true });
       else this.captureViewReference();

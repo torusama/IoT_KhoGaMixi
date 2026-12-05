@@ -807,6 +807,8 @@
 .spt .live-session .start-session { width:auto; min-height:42px; }
 .seated-setup { padding:18px 26px; background:#f0f7f3; border:1px solid #dce7e1; border-top:0; }
 .seated-setup-settings { margin-bottom:20px; border-top:1px solid #dce7e1; border-radius:16px; }
+.spt .seated-setup-compact { padding-block:8px; }
+.seated-setup-compact .seated-setup-heading { align-items:flex-end; justify-content:flex-end; }
 .seated-reference-details { align-items:start; overflow-wrap:anywhere; }
 .seated-setup-heading,.seated-setup-footer { display:flex; justify-content:space-between; align-items:center; gap:16px; }
 .seated-setup-heading h2 { font-size:18px; }
