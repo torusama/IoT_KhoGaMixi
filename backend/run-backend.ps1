@@ -4,6 +4,8 @@ Starts the local MQTT broker and Node-RED backend in one terminal.
 .EXAMPLE
 PowerShell -NoProfile -ExecutionPolicy Bypass -File .\backend\run-backend.ps1
 .EXAMPLE
+PowerShell -NoProfile -ExecutionPolicy Bypass -File .\backend\run-backend.ps1 -BrokerHost 192.168.1.149
+.EXAMPLE
 PowerShell -NoProfile -ExecutionPolicy Bypass -File .\backend\run-backend.ps1 -Lan
 #>
 
@@ -16,10 +18,16 @@ param(
     [ValidateRange(1, 65535)]
     [int]$BrokerPort = 1883,
     [ValidateSet('file', 'firebase')]
-    [string]$StoreDriver
+    [string]$StoreDriver = 'file'
 )
 
 $ErrorActionPreference = 'Stop'
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+if ([version](& $node -p 'process.versions.node') -lt [version]'22.9') {
+    throw 'Node.js 22.9 or later is required.'
+}
+
 . (Join-Path $PSScriptRoot 'scripts/windows-network.ps1')
 $localAddresses = @(Get-SptLocalIPv4)
 $wifi = @(Get-SptWifiConnection)
@@ -50,18 +58,12 @@ if ($BrokerHost -ne '127.0.0.1' -and $BrokerHost -notin $assignedAddresses) {
     throw "BrokerHost $BrokerHost is not assigned to this PC. $hint"
 }
 
-$node = (Get-Command node.exe -ErrorAction Stop).Source
-$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
-if ([version](& $node -p 'process.versions.node') -lt [version]'22.9') {
-    throw 'Node.js 22.9 or later is required.'
-}
-
 $environment = @{
     MQTT_LISTEN_HOST = $BrokerHost
     MQTT_LISTEN_PORT = [string]$BrokerPort
     MQTT_URL = "mqtt://${BrokerHost}:$BrokerPort"
+    STORE_DRIVER = $StoreDriver
 }
-if ($StoreDriver) { $environment['STORE_DRIVER'] = $StoreDriver }
 $previousEnvironment = @{}
 $broker = $null
 
