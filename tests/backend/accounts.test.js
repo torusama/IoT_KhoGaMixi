@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, createHmac, randomUUID } = require('node:crypto');
-const { FileStore, createStore, scopedStore } = require('../../backend/integrations/firebase/store');
+const { FileStore, FirebaseStore, createStore, scopedStore } = require('../../backend/integrations/firebase/store');
 const { AccountRuntime, issuePairingCode } = require('../../backend/logic/account-runtime');
 const { verifiesUsbProof } = require('../../backend/integrations/usb/pair-device');
 const { AccountRegistration } = require('../../backend/integrations/firebase/registration');
@@ -10,6 +10,28 @@ const { EmailAlerts } = require('../../backend/integrations/email/alerts');
 const { accountRoute } = require('../../backend/node-red/api');
 const { createAccountGateway } = require('../../frontend/dashboard/account-gateway');
 const { config, state, ack, event, clusterData, snapshot } = require('./helpers');
+
+test('Firebase can read filtered alerts when the deployed database lacks the index', async () => {
+  const store = new FirebaseStore({});
+  const calls = [];
+  const expected = { alert_1: { status: 'pending' } };
+  let failure = new Error('Index not defined, add ".indexOn": "status"');
+  const query = {
+    orderByChild(field) { calls.push(['index', field]); return this; },
+    equalTo(value) { calls.push(['match', value]); return this; },
+    limitToLast(count) { calls.push(['limit', count]); return this; },
+    async get() { throw failure; },
+    async once(event) { calls.push(['once', event]); return { val: () => expected }; }
+  };
+  store.ref = path => { assert.equal(path, 'users/alice/email_alerts'); return query; };
+  const options = { orderBy: 'status', equalTo: 'pending', limit: 20 };
+  assert.deepEqual(await store.list('users/alice/email_alerts', options), expected);
+  assert.deepEqual(calls, [['index', 'status'], ['match', 'pending'], ['limit', 20], ['once', 'value']]);
+
+  failure = new Error('Permission denied');
+  await assert.rejects(store.list('users/alice/email_alerts', options), error => error === failure);
+  assert.equal(calls.filter(([name]) => name === 'once').length, 1);
+});
 
 test('registration sends a generic response, consumes each email proof once, and creates only the verified account', async () => {
   const store = await new FileStore().init();
