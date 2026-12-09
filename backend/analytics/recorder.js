@@ -2,7 +2,7 @@
 const { normalizeSession, intervalPieces, configurationKey } = require('./adapter');
 const { evaluateFrame, MAX_SAMPLE_GAP_US } = require('../logic/reference');
 const { emptyTotals, mergeTotals } = require('./statistics');
-const { isAutomatic, eventAnchor, DEFAULTS } = require('./vibration');
+const { isAutomatic, eventAnchor, motorExclusionEnd, DEFAULTS } = require('./vibration');
 
 // Optional additive sidecar. Original summaries and History stay authoritative.
 // Daily buckets retain weighted distributions, not the full raw acquisition log.
@@ -51,14 +51,17 @@ class AnalyticsRecorder {
   }
   async event(record,event) {
     const anchor=eventAnchor(event);if(!isAutomatic(event)||!anchor)return;
-    const state=await this.state(record),previous=state.windows.get(event.event_id);
-    if(previous || await this.store.get(`sessions/${record.meta.session_id}/analytics_v1/event_windows/${event.event_id}`))return;
+    const state=await this.state(record);
+    const path=`sessions/${record.meta.session_id}/analytics_v1/event_windows/${event.event_id}`;
+    if(state.windows.has(event.event_id) || await this.store.get(path))return;
     // Include the bracketing samples on both sides so non-aligned event times
     // can still be clipped exactly without extrapolation.
     const from=anchor.us-DEFAULTS.beforeMs*1000-MAX_SAMPLE_GAP_US;
-    const until=anchor.us+(DEFAULTS.motorExclusionMs+DEFAULTS.afterMs)*1000+MAX_SAMPLE_GAP_US;
-    state.windows.set(event.event_id,{from,until,frames:state.recent.filter(frame=>frame.t_mono_us>=from&&frame.t_mono_us<=until),version:1});
-    await this.flush(record.meta.session_id,state);
+    const until=motorExclusionEnd(event,anchor.us,DEFAULTS.motorExclusionMs)+DEFAULTS.afterMs*1000+MAX_SAMPLE_GAP_US;
+    const window={from,until,frames:state.recent.filter(frame=>frame.t_mono_us>=from&&frame.t_mono_us<=until),version:1};
+    state.windows.set(event.event_id,window);
+    // Periodic flushes persist the other windows as their telemetry arrives.
+    await this.persist({[path]:window});
   }
   async summary(record,message) {
     if(!this.sessions.has(record.meta.session_id) && !await this.store.get(`sessions/${record.meta.session_id}/analytics_v1/state`))return;
