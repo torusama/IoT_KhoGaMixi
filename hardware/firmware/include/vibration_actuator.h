@@ -7,7 +7,7 @@
 #include "vibration_controller.h"
 
 enum class VibrationCommandType : uint8_t { Configure, TestPulse, Stop };
-enum class VibrationResultType : uint8_t { Applied, Rejected, AutomaticPulseEnded, Stopped };
+enum class VibrationResultType : uint8_t { Applied, Rejected, AutomaticReminderEnded, Stopped };
 
 struct VibrationCommand {
     VibrationCommandType type;

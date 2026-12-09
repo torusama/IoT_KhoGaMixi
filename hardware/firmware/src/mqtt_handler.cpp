@@ -826,7 +826,7 @@ void processVibrationResults() {
 
     VibrationResult result = {};
     while (xQueueReceive(processingQueues.vibration.results, &result, 0) == pdTRUE) {
-        if (result.type == VibrationResultType::AutomaticPulseEnded) {
+        if (result.type == VibrationResultType::AutomaticReminderEnded) {
             if (!enqueueReminderEvent(result)) {
                 queuedReminderEvent = result;
                 pendingReminderEvent = true;

@@ -46,7 +46,7 @@ Khoảng cách >0, ≤1000 mm là giới hạn kiểm tra cấu hình bản đ�
 
 Snapshot có thể khai báo `diagnostic_only:true` với `mounting_confirmed:false`, `distances_mm:null`, `reference_rev:null` và `reference:null`. Backend cho START `measurement_only` dạng này, còn firmware yêu cầu ít nhất một kênh có mẫu mới hợp lệ qua preflight. `pitch_deg` và `sensor_quality` vẫn có bốn phần tử theo vị trí P1→P4. Các kênh thiếu ghi `null` và `MISSING`. Cấu hình có thể đặt `reference_supported:false` hoặc `vibration_supported:false` để công bố tính năng chưa hỗ trợ. Firmware ESP32 này quảng bá rung được hỗ trợ khi `SPT_VIBRATION_ENABLED=1`; cấu hình reminder hiện hành nằm ở `reminder_config` cấp state, tách khỏi snapshot hình học/reference.
 
-`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Mặc định firmware: 15°, 10°, 30000 ms, 1000 ms, 200 ms; cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`.
+`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định của firmware lần lượt là tắt, 15°, 10°, 30000 ms, 120000 ms và 200 ms. Cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`.
 
 Thiết bị đeo dùng tỷ lệ `1:1:1` gửi `mounting_confirmed:true`, `diagnostic_only:false` và `distances_mm:null`. Phiên có mốc vẫn gửi `metric_valid` và `deviation` khi đủ bốn cảm biến hợp lệ. Các khung gửi `curve_valid:false` và `curve:null` vì tọa độ của hợp đồng MQTT dùng đơn vị mm. Dashboard dựng đường lưng chuẩn hóa từ bốn góc. Bản tổng hợp chốt ngưỡng thống kê theo `reminder_config.trigger_deg` lúc bắt đầu phiên. Thời gian và số đợt vượt ngưỡng tính trên các khoảng đo liên tục hợp lệ. Cảnh báo email dùng ngưỡng và thời gian giữ riêng trong lệnh `START`.
 
@@ -81,7 +81,7 @@ Có envelope thiết bị, `command_id`, `session_id` của START/STOP, `status:
 - SET_REMINDER applied kèm `reminder_config` đúng với request; firmware chỉ ACK applied sau khi cấu hình được ghi và đọc xác nhận từ NVS.
 - rejected có `reason` dạng ID như `SENSOR_MISSING`, `REFERENCE_REQUIRED`, `COMMAND_EXPIRED`; có thể thêm `failed_checks`.
 
-Reminder dùng `metric_valid` và deviation của cluster reference. Vượt `trigger_deg` liên tục đủ `hold_ms` mới rung; giữ trạng thái qua vùng hysteresis và chỉ nhả khi deviation ≤ `release_deg`. Nếu lỗi còn duy trì, phát xung không dài hơn `pulse_ms`, cách nhau ít nhất `cooldown_ms`. Metric invalid, gap hoặc STOP reset hold và tắt motor. Đánh giá diễn ra ở luồng xử lý cluster, độc lập với việc MQTT đang chờ receipt.
+Reminder dùng `metric_valid` và độ lệch so với mốc. Độ lệch từ `trigger_deg` bắt đầu đếm `hold_ms`. Bộ đếm tiếp tục trong vùng giữa hai ngưỡng và đặt lại khi độ lệch ≤ `release_deg`. Mỗi lần nhắc tự động gồm năm nhịp `pulse_ms`, nghỉ 120 ms giữa hai nhịp. Khi motor dừng, ESP32 đợi ít nhất `cooldown_ms` và tối thiểu 120 ms trước lần nhắc kế tiếp. Một lần nhắc được lưu thành một sự kiện, với thời gian từ nhịp đầu đến lúc motor dừng, bao gồm các khoảng nghỉ. Mẫu không hợp lệ, khoảng mất mẫu hoặc STOP đặt lại bộ đếm và dừng motor.
 
 Timeout backend là `unknown`, không tự mở phiên khác. Retry nguyên envelope để lấy cache/rejected; state mới đúng boot/session có thể khôi phục START, STOP hoặc SET_REFERENCE. Sau reboot, pending cũ bị cancelled và phiên bị interrupted.
 

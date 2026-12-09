@@ -67,17 +67,17 @@ void reportResult(const VibrationQueues &queues, const VibrationCommand &command
         Serial.println("Vibration result queue full; command result unavailable");
 }
 
-void reportPulseEnded(const VibrationQueues &queues, uint64_t startedAtUs, uint64_t endedAtUs,
+void reportReminderEnded(const VibrationQueues &queues, uint64_t startedAtUs, uint64_t endedAtUs,
     uint32_t durationMs, float peakDeg, float thresholdDeg) {
     VibrationResult result = {};
-    result.type = VibrationResultType::AutomaticPulseEnded;
+    result.type = VibrationResultType::AutomaticReminderEnded;
     result.startedAtUs = startedAtUs;
     result.endedAtUs = endedAtUs;
     result.durationMs = durationMs;
     result.peakDeg = peakDeg;
     result.thresholdDeg = thresholdDeg;
     if (xQueueSend(queues.results, &result, 0) != pdTRUE)
-        Serial.println("Vibration event queue full; automatic pulse event unavailable");
+        Serial.println("Vibration event queue full; automatic reminder event unavailable");
 }
 }
 
@@ -132,8 +132,9 @@ void vibrationTask(void *argument) {
     setMotor(false);
     VibrationCommand command = {};
     bool commandReady = false;
-    uint64_t automaticPulseStartUs = 0;
-    float automaticPulsePeakDeg = 0;
+    uint64_t automaticReminderStartUs = 0;
+    float automaticReminderPeakDeg = 0;
+    float automaticReminderThresholdDeg = 0;
     VibrationCommand pendingStopResult = {};
     bool stopResultPending = false;
 
@@ -179,31 +180,32 @@ void vibrationTask(void *argument) {
         if (metricQueueOverflow.exchange(false)) controller.stop(esp_timer_get_time());
 
         const uint64_t now = esp_timer_get_time();
-        if (!automaticPulseStartUs && controller.automaticPulseActive(now)) {
-            automaticPulseStartUs = controller.automaticPulseStartedUs();
-            automaticPulsePeakDeg = controller.automaticPeakDeg();
-        } else if (automaticPulseStartUs && controller.automaticPulseActive(now)) {
-            automaticPulsePeakDeg = controller.automaticPeakDeg();
-        }
         controller.expire(now);
+        const bool automaticReminderActive = controller.automaticReminderActive(now);
+        if (automaticReminderActive) {
+            if (!automaticReminderStartUs) {
+                automaticReminderStartUs = controller.automaticReminderStartedUs();
+                automaticReminderThresholdDeg = controllerConfig.triggerDeg;
+            }
+            automaticReminderPeakDeg = controller.automaticPeakDeg();
+        }
         const bool nextMotorState = controller.motorOn(now);
         if (nextMotorState != motorState) {
             setMotor(nextMotorState);
             motorState = nextMotorState;
         }
-        if (automaticPulseStartUs && !controller.automaticPulseActive(now)) {
-            const uint64_t duration = now >= automaticPulseStartUs ? (now - automaticPulseStartUs) / 1000 : 0;
-            reportPulseEnded(queues, automaticPulseStartUs, now, static_cast<uint32_t>(duration),
-                automaticPulsePeakDeg, controllerConfig.triggerDeg);
-            automaticPulseStartUs = 0;
-            automaticPulsePeakDeg = 0;
+        if (automaticReminderStartUs && !automaticReminderActive) {
+            const uint64_t duration = (now - automaticReminderStartUs) / 1000;
+            reportReminderEnded(queues, automaticReminderStartUs, now, static_cast<uint32_t>(duration),
+                automaticReminderPeakDeg, automaticReminderThresholdDeg);
+            automaticReminderStartUs = 0;
         }
         if (stopResultPending) {
             reportResult(queues, pendingStopResult, VibrationResultType::Stopped, nullptr, controllerConfig);
             stopResultPending = false;
         }
 
-        const uint64_t deadline = controller.nextDeadlineUs();
+        const uint64_t deadline = controller.nextDeadlineUs(now);
         TickType_t wait = MaxCommandWait;
         if (deadline > now) {
             const uint64_t remainingMs = (deadline - now + 999) / 1000;
