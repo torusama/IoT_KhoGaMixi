@@ -91,7 +91,7 @@ module.exports = {
       }
     };
     this.accountAdapter = globalThis.Vue.markRaw(new BackendDashboard({
-      api, deviceId: this.page === 'History' ? undefined : deviceId || undefined
+      api, ...(this.page === 'History' ? { statusDeviceId: deviceId } : { deviceId: deviceId || undefined })
     }));
     void this.accountDispatch({ kind: 'tick' });
   },

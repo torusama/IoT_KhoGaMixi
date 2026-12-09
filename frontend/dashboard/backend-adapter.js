@@ -42,15 +42,25 @@ function sessionView(meta, summary) {
 
 function keyframe(frame, started, startUs) {
   return {
-    seq: frame.sample_seq, mono: frame.t_mono_us,
+    seq: frame.sample_seq, firstSeq: frame.sample_seq_first, mono: frame.t_mono_us,
     t: frame.ts_unix_ms ?? (started + (frame.t_mono_us - startUs) / 1000),
     pitch: frame.pitch_deg, relative: frame.relative_deg, gapBefore: frame.sample_gap_before === true
   };
 }
 
+function reportedAngleStats(report) {
+  if (!report?.angles?.some(angle => angle?.weightMs > 0)) return undefined;
+  const stat = index => {
+    const angle = report.angles[index];
+    return angle?.weightMs > 0 ? { mean_deg: angle.mean, min_deg: angle.min, max_deg: angle.max } : null;
+  };
+  return { pitch: [0, 1, 2, 3].map(stat), relative: [4, 5, 6].map(stat) };
+}
+
 class BackendDashboard {
-  constructor({ api, deviceId }) {
+  constructor({ api, deviceId, statusDeviceId }) {
     this.api = api;
+    this.statusDeviceId = statusDeviceId;
     this.tail = Promise.resolve();
     this.state = { mode: 'connected', deviceId, connection: 'offline', session: 'idle', samples: [], history: [],
       historyDetails: {}, references: [], distances: [], pending: null };
@@ -67,7 +77,10 @@ class BackendDashboard {
           if (state.history.some(session => session.id === input.id)) await this.loadDetail(input.id);
         }
         if (input.kind === 'historyMore' && state.historyCursor) await this.loadHistory(state.historyCursor);
-        if (input.kind === 'historyDetail' && typeof input.id==='string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.id)) await this.loadDetail(input.id, input.more);
+        if (input.kind === 'historyDetail' && typeof input.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.id)) {
+          state.error = '';
+          await this.loadDetail(input.id, input.more);
+        }
         if (input.kind === 'referenceMore' && state.referenceCursor) await this.loadReferences(state.referenceCursor);
       } catch (error) {
         if (input.kind === 'tick' || !error.status) {
@@ -121,6 +134,16 @@ class BackendDashboard {
     const state = this.state;
     if (!state.deviceId) {
       if (!this.historyLoaded) await this.loadHistory();
+      if (this.statusDeviceId) {
+        const device = await this.api.device(this.statusDeviceId).catch(error => {
+          if (error.status === 401) throw error;
+          return null;
+        });
+        state.connection = device?.connection ?? 'offline';
+        state.updated = device?.last_state_at_ms;
+        state.simulated = device?.state?.simulated === true;
+        state.diagnosticOnly = device?.state?.config?.diagnostic_only === true;
+      }
       if (this.connectionError) state.error = '';
       this.connectionError = false;
       return;
@@ -229,17 +252,33 @@ class BackendDashboard {
     state.referenceCursor = result.next_cursor;
     this.referencesLoaded = true;
   }
+  async loadHistorySamples(id, before) {
+    const first = await this.api.history(id, 'keyframes', { limit: 200, before });
+    if (before || !first.next_cursor) return first;
+    const older = await this.api.history(id, 'keyframes', { limit: 200, before: first.next_cursor }).catch(() => null);
+    return older ? { ...older, items: [...first.items, ...older.items] } : first;
+  }
   async loadDetail(id, more) {
     const details = this.state.historyDetails;
     const previous = details[id];
     if (more && (!previous || !['samples', 'events'].includes(more) || !previous.cursors[more])) return;
-    const [detail, samples, events] = await Promise.all([
-      this.api.session(id),
-      !more || more === 'samples' ? this.api.history(id, 'keyframes', { limit: 100, before: more ? previous.cursors.samples : undefined }) : null,
-      !more || more === 'events' ? this.api.history(id, 'events', { limit: 100, before: more ? previous.cursors.events : undefined }) : null
+    const detailRequest = this.api.session(id).then(detail => {
+      if (this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
+      return detail;
+    });
+    const [detail, samples, events, angleStats] = await Promise.all([
+      detailRequest,
+      !more || more === 'samples' ? this.loadHistorySamples(id, more ? previous.cursors.samples : undefined) : null,
+      !more || more === 'events' ? this.api.history(id, 'events', { limit: 100, before: more ? previous.cursors.events : undefined }) : null,
+      detailRequest.then(async detail => {
+        if (detail.summary?.angle_stats) return detail.summary.angle_stats;
+        if (more) return previous.angleStats;
+        if (typeof this.api.trendSession !== 'function') return undefined;
+        const report = await this.api.trendSession(id).catch(() => null);
+        return reportedAngleStats(report);
+      })
     ]);
     const view = sessionView(detail.meta, detail.summary);
-    if (this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
     const startUs = detail.meta.started_at_mono_us ?? detail.summary?.coverage_start_mono_us ?? 0;
     const eventTime = mono => mono == null ? null : view.started + (mono - startUs) / 1000;
     const config = detail.config_snapshot;
@@ -255,7 +294,7 @@ class BackendDashboard {
     const conditions = config ? [config.reference_rev ?? (config.diagnostic_only ? 'Chẩn đoán cảm biến' : 'Chỉ đo'),
       config.calibration_rev, config.distances_mm && `${config.distances_mm.join(' / ')} mm`].filter(Boolean).join(' · ') : '';
     if (Object.keys(details).length >= 3 && !previous) delete details[Object.keys(details)[0]];
-    details[id] = { ...view, samples: allSamples, eventLog: allEvents, gaps: allEvents.filter(event => event.type === 'data_gap'),
+    details[id] = { ...view, angleStats, samples: allSamples, eventLog: allEvents, gaps: allEvents.filter(event => event.type === 'data_gap'),
       reference: referenceView(config?.reference ?? null, detail.meta.device_id || this.state.deviceId),
       conditions,
       cursors: { samples: samples ? samples.next_cursor : previous.cursors.samples, events: events ? events.next_cursor : previous.cursors.events } };

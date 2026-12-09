@@ -76,6 +76,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await evaluate("document.querySelector('.history-row').click()");
       await waitFor("document.querySelector('.history-session-title') !== null");
       assert.equal(await evaluate("document.querySelector('.history-session-title').textContent"), title);
+      await waitFor("(() => { const bounds = document.querySelector('.history-session-title').getBoundingClientRect(); return bounds.top >= 0 && bounds.bottom <= innerHeight; })()");
     };
     const saveTargetPosture = async () => {
       await waitFor("document.querySelector('.seated-confirmation input:not(:disabled)') !== null");
