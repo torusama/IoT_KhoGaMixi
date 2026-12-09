@@ -70,9 +70,9 @@ Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng 
 
 ## Lấy mốc với bốn MPU trên mạch thật
 
-1. Gắn và xác nhận đúng bốn kênh P1–P4. Dùng số đo thật d12/d23/d34, bật `SPT_MOUNTING_CONFIRMED` rồi nạp firmware đã build cho `esp32dev`.
+1. Gắn bốn MPU cách đều theo thứ tự P1–P4 trên đai và nạp firmware `esp32dev`. Cấu hình mặc định dùng tỷ lệ `1:1:1`. Có thể khai báo cả ba khoảng cách thật nếu muốn hiển thị theo đơn vị vật lý. Đặt `SPT_MOUNTING_CONFIRMED=false` khi chỉ chạy chẩn đoán.
 2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
-3. Bấm **Bắt đầu kiểm tra**. Firmware gửi hình học cung, độ lệch Pitch P1 so với tư thế đã lưu và phân bố thời gian theo độ lệch. Backend kiểm tra dữ liệu theo mốc và cấu hình đã chốt lúc bắt đầu phiên. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
+3. Bấm **Bắt đầu kiểm tra**. Firmware gửi độ lệch Pitch P1 so với mốc đã lưu, phân bố độ lệch và thời gian vượt ngưỡng. Dashboard vẽ hình lưng theo phần trăm chiều dài đai khi dùng tỷ lệ `1:1:1`. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
 
 ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend xác nhận đã nhận. Khi mất nguồn, các cụm chưa được xác nhận sẽ mất.
 

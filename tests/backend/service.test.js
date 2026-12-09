@@ -102,6 +102,32 @@ test('reference requires guidance and confirmed applied config; no-reference sup
   await rejects(f.service.command('esp32_01', { command: 'SET_REFERENCE', guided_confirmation: true }), 'SESSION_LOCKED');
 });
 
+test('a mounted four-sensor device saves a reference and records threshold time without measured distances', async () => {
+  const f = await fixture();
+  const config = { ...snapshot(), distances_mm: null, diagnostic_only: false, reference_supported: true };
+  await rejects(f.ingest(state({ config: { ...config, mounting_confirmed: false } })), 'INVALID_MESSAGE');
+  await f.ingest(state({ config }));
+  await rejects(f.service.command('esp32_01', { command: 'START', mode: 'reference' }), 'REFERENCE_REQUIRED');
+  const capture = await f.service.command('esp32_01', { command: 'SET_REFERENCE', guided_confirmation: true, posture: 'seated' });
+  const referenceRev = capture.payload.reference_rev;
+  const applied = { ...config, reference_rev: referenceRev,
+    reference: { ...snapshot(true).reference, reference_rev: referenceRev, posture: 'seated' } };
+  await f.ingest(ack(capture, { config: applied }));
+  const start = await f.service.command('esp32_01', { command: 'START', mode: 'reference' });
+  await f.ingest(ack(start));
+  await rejects(f.ingest(data(start, { reference_rev: referenceRev })), 'CONFIG_MISMATCH');
+  const metric = 'upper_reference_deviation';
+  await f.ingest(clusterData(start, { reference_rev: referenceRev, pitch_deg: [52, 22, 12, 5], relative_deg: [30, 10, 7],
+    curve_valid: false, curve: null, metric_valid: true, deviation: { metric, value_deg: 20 } }));
+  assert.equal(f.service.device('esp32_01').telemetry.deviation.value_deg, 20);
+
+  const stats = { metric, threshold_deg: 15, reference_rev: referenceRev, above_threshold_ms: 1000, posture_event_count: 1 };
+  await f.ingest(summary(start, { valid_metric_ms: 2000, histogram_ms: [1000, 0, 0, 0, 1000, 0], deviation_stats: stats, is_final: true }));
+  const detail = await f.service.sessionInfo(start.payload.session_id);
+  assert.equal(detail.config_snapshot.distances_mm, null);
+  assert.deepEqual(detail.final.deviation_stats, stats);
+});
+
 test('reminder configuration is validated, applied from ACK and idempotent by command ID', async () => {
   const f = await fixture();
   await f.ingest(state({ config: snapshot(true) }));

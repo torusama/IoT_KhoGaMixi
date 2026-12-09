@@ -356,7 +356,8 @@ class PostureService extends EventEmitter {
     for (const rev of ['config_rev', 'geometry_rev', 'calibration_rev', 'reference_rev', 'algorithm_version']) {
       assert(message[rev] === snapshot[rev], 'CONFIG_MISMATCH', `Frame ${rev} differs from frozen session snapshot`);
     }
-    assert(!snapshot.diagnostic_only || !message.curve_valid, 'CONFIG_MISMATCH', 'Diagnostic frame cannot claim geometry');
+    assert(!message.curve_valid || (!snapshot.diagnostic_only && snapshot.distances_mm !== null),
+      'CONFIG_MISMATCH', 'A frame needs measured distances to claim geometry in millimetres');
     assert(!message.metric_valid || session.meta.mode === 'reference', 'METRIC_MODE_MISMATCH', 'Measurement-only session cannot claim a reference metric');
     const values = evaluateFrame(message, snapshot, session.meta.mode);
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');

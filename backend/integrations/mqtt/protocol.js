@@ -57,7 +57,9 @@ function configSnapshot(value) {
   if (value.diagnostic_only === true) {
     assert(value.distances_mm === null && value.mounting_confirmed === false && value.reference_rev === null,
       'INVALID_CONFIG', 'Diagnostic configuration requires unconfirmed mounting and no geometry or reference');
-  } else array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
+  } else if (value.distances_mm !== null || value.mounting_confirmed !== true) {
+    array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
+  }
   array(value.sensor_map, 4, n => Number.isInteger(n) && n >= 0 && n < 8, 'sensor_map');
   assert(new Set(value.sensor_map).size === 4, 'INVALID_CONFIG', 'Duplicate sensor channels');
   assert(typeof value.mounting_confirmed === 'boolean', 'INVALID_CONFIG', 'Missing mounting confirmation');

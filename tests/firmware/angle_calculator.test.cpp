@@ -214,6 +214,19 @@ int main() {
     assert(metricCoverage.validMetricMs == 100 && metricCoverage.histogramMs[2] == 100);
     std::puts("PASS: valid metric duration and deviation histogram accumulate by cluster interval");
 
+    const bool thresholdTestGaps[] = {false, false, true, false};
+    for (const bool gapBefore : thresholdTestGaps) {
+        metricCluster.startUs += 100000;
+        metricCluster.timeUs += 100000;
+        metricCluster.firstSampleSeq += 5;
+        metricCluster.sampleSeq += 5;
+        metricCluster.gapBefore = gapBefore;
+        assert(metricCoverage.record(metricCluster, gap) && gap == gapBefore);
+    }
+    assert(metricCoverage.validMetricMs == 400 && metricCoverage.aboveThresholdMs == 300);
+    assert(metricCoverage.postureEventCount == 2);
+    std::puts("PASS: gaps split above-threshold episodes without adding missing time");
+
     clusters = ClusterProcessor();
     ready = false;
     for (uint64_t seq = 1; seq <= 8; ++seq) {

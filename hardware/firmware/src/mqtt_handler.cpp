@@ -267,7 +267,7 @@ void addConfigSnapshot(JsonObject config) {
     config["reference_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["email_events_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["vibration_supported"] = SPT_VIBRATION_ENABLED != 0;
-    if (diagnostic) config["distances_mm"] = nullptr;
+    if (diagnostic || !HasMeasuredDistances) config["distances_mm"] = nullptr;
     else {
         JsonArray distances = config["distances_mm"].to<JsonArray>();
         for (float distance : DistancesMm) distances.add(distance);
@@ -436,6 +436,14 @@ void summary(uint64_t end, bool final) {
     doc["is_final"] = final;
     JsonArray histogram = doc["histogram_ms"].to<JsonArray>();
     for (uint8_t index = 0; index < 6; ++index) histogram.add(measurement.histogramMs[index]);
+    if (referenceMode && measurement.validMetricMs > 0) {
+        JsonObject stats = doc["deviation_stats"].to<JsonObject>();
+        stats["metric"] = "upper_reference_deviation";
+        stats["reference_rev"] = storedReference.referenceRev;
+        stats["threshold_deg"] = measurement.thresholdDeg;
+        stats["above_threshold_ms"] = measurement.aboveThresholdMs;
+        stats["posture_event_count"] = measurement.postureEventCount;
+    }
     if (!enqueue(SummaryTopic, doc, final)) Serial.println(final ? "Final summary queue failure" : "Skipped intermediate summary: outbox full");
     lastSummaryAt = end;
 }
@@ -537,7 +545,7 @@ void telemetryFrame(JsonObject doc, const SensorCluster &cluster, uint64_t seque
     angles(doc, cluster);
     SpineCurve curve;
     const bool measurementValid = hasCompleteMeasurement(cluster);
-    const bool curveValid = !diagnostic && buildSpineCurve(cluster, DistancesMm, curve);
+    const bool curveValid = !diagnostic && HasMeasuredDistances && buildSpineCurve(cluster, DistancesMm, curve);
     doc["curve_valid"] = curveValid;
     doc["measurement_valid"] = measurementValid;
     doc["metric_valid"] = cluster.metricValid && measurementValid;
@@ -915,13 +923,17 @@ void setupMQTT(const ProcessingQueues &queues) {
     diagnostic = !SPT_MOUNTING_CONFIRMED || !usesMultiplexer();
     uint32_t geometryHash = 2166136261u;
     for (uint8_t channel : SensorChannels) geometryHash = (geometryHash ^ channel) * 16777619u;
-    if (!diagnostic) {
+    if (!diagnostic && HasMeasuredDistances) {
         for (float distance : DistancesMm) {
             uint32_t bits;
             memcpy(&bits, &distance, sizeof(bits));
             geometryHash = (geometryHash ^ bits) * 16777619u;
         }
-    } else geometryHash = (geometryHash ^ (usesMultiplexer() ? 8 : DirectSensorIndex)) * 16777619u;
+    } else {
+        // Keep reference revisions distinct for diagnostic and equal-spacing layouts.
+        const uint8_t layout = !diagnostic ? 9 : usesMultiplexer() ? 8 : DirectSensorIndex;
+        geometryHash = (geometryHash ^ layout) * 16777619u;
+    }
     snprintf(geometryRev, sizeof(geometryRev), "geometry_%08lx", static_cast<unsigned long>(geometryHash));
     snprintf(configRev, sizeof(configRev), "cfg_%s_%08lx", diagnostic ? "bench" : "mounted", static_cast<unsigned long>(geometryHash));
     referenceAvailable = false;
@@ -965,7 +977,8 @@ bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed)
     if (phase == Phase::Preflight) {
         const uint64_t now = monoUs();
         if (cluster.startUs < commandAt || now >= preflightEnd || !fresh(frame, now)) return false;
-        const bool valid = diagnostic ? hasValidSensor(frame) : hasCompleteMeasurement(frame);
+        const bool requireComplete = referenceMode || (!diagnostic && HasMeasuredDistances);
+        const bool valid = requireComplete ? hasCompleteMeasurement(frame) : hasValidSensor(frame);
         if (!valid) {
             stableSince = 0;
             return false;
@@ -977,6 +990,7 @@ bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed)
         if (frame.timeUs - stableSince < PreflightStableUs) return false;
         measurement = {};
         measurement.startedUs = frame.timeUs;
+        measurement.thresholdDeg = reminderConfig.triggerDeg;
         gapStartedUs = 0;
         lastSummaryAt = measurement.startedUs;
         telemetrySeq = 0;
