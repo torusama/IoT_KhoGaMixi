@@ -73,8 +73,8 @@ uint64_t processedSensorSequence() { return processedSequence.load(); }
 uint32_t clusterOverflowCount() { return clusterOverflows.load(); }
 uint32_t clusterGapCount() { return clusterGaps.load(); }
 uint32_t partialClusterDropCount() { return droppedPartials.load(); }
-bool peekProcessedCluster(SensorCluster &cluster) { return committedClusters.peek(cluster); }
-void acknowledgeProcessedCluster() { committedClusters.acknowledge(); }
+bool peekProcessedCluster(SensorCluster &cluster, uint32_t offset) { return committedClusters.peek(cluster, offset); }
+void acknowledgeProcessedClusters(uint32_t count) { committedClusters.acknowledge(count); }
 bool processedClustersEmpty() { return committedClusters.empty(); }
 
 void processingTask(void *argument) {

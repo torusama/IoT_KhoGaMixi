@@ -99,6 +99,24 @@ function validateMessage(topic, raw) {
   const type = match[2];
   if (type === 'state' && message.online === false) return { type, message };
   integer(message.t_mono_us, 't_mono_us');
+  if (type === 'data' && message.frames !== undefined) {
+    id(message.session_id, 'session_id'); id(message.message_id, 'message_id');
+    assert(Array.isArray(message.frames) && message.frames.length >= 1 && message.frames.length <= 10,
+      'INVALID_MESSAGE', 'Expected one to ten telemetry clusters');
+    const ids = new Set();
+    let previous;
+    for (const frame of message.frames) {
+      assert(frame && frame.frames === undefined && frame.message_id && frame.boot_id === message.boot_id && frame.session_id === message.session_id,
+        'INVALID_MESSAGE', 'Batch frames must be clusters from the same boot and session');
+      validateMessage(topic, frame);
+      assert(!ids.has(frame.message_id) && (!previous || (frame.telemetry_seq === previous.telemetry_seq + 1 &&
+        frame.sample_seq_first > previous.sample_seq && frame.cluster_start_mono_us > previous.t_mono_us)),
+        'INVALID_MESSAGE', 'Batch frames must have distinct IDs and ordered samples');
+      ids.add(frame.message_id);
+      previous = frame;
+    }
+    return { type, message };
+  }
   if (message.ts_unix_ms != null) integer(message.ts_unix_ms, 'ts_unix_ms');
   if (message.started_at_mono_us != null) {
     integer(message.started_at_mono_us, 'started_at_mono_us');

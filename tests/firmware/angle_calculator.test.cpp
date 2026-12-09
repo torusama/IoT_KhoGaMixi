@@ -293,7 +293,12 @@ int main() {
     assert(ring.acknowledge());
     SensorCluster second = {};
     assert(ring.peek(second) && second.sampleSeq == 2);
-    std::puts("PASS: 256-entry cluster ring retains its head until receipt acknowledgment");
+    assert(ring.peek(repeated, 9) && repeated.sampleSeq == 11);
+    assert(ring.peek(second) && second.sampleSeq == 2);
+    assert(!ring.acknowledge(ClusterRingCapacity));
+    assert(ring.acknowledge(10));
+    assert(ring.peek(second) && second.sampleSeq == 12);
+    std::puts("PASS: 256-entry cluster ring retains individual and batched samples until receipt");
     runVibrationControllerTests();
     checkEmailAlertEpisode();
 }

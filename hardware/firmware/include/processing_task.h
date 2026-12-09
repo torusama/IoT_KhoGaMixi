@@ -53,8 +53,8 @@ struct ProcessingQueues {
 };
 
 void processingTask(void *argument);
-bool peekProcessedCluster(SensorCluster &cluster);
-void acknowledgeProcessedCluster();
+bool peekProcessedCluster(SensorCluster &cluster, uint32_t offset = 0);
+void acknowledgeProcessedClusters(uint32_t count = 1);
 bool processedClustersEmpty();
 void noteSensorQueueDrop();
 void noteSensorFrameProduced(uint64_t sampleSeq);

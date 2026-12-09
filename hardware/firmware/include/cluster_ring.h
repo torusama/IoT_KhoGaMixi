@@ -19,17 +19,17 @@ public:
         return true;
     }
 
-    bool peek(SensorCluster &cluster) const {
+    bool peek(SensorCluster &cluster, uint32_t offset = 0) const {
         const uint32_t tail = tail_.load(std::memory_order_relaxed);
-        if (tail == head_.load(std::memory_order_acquire)) return false;
-        cluster = entries_[tail % ClusterRingCapacity];
+        if (offset >= head_.load(std::memory_order_acquire) - tail) return false;
+        cluster = entries_[(tail + offset) % ClusterRingCapacity];
         return true;
     }
 
-    bool acknowledge() {
+    bool acknowledge(uint32_t count = 1) {
         const uint32_t tail = tail_.load(std::memory_order_relaxed);
-        if (tail == head_.load(std::memory_order_acquire)) return false;
-        tail_.store(tail + 1, std::memory_order_release);
+        if (!count || count > head_.load(std::memory_order_acquire) - tail) return false;
+        tail_.store(tail + count, std::memory_order_release);
         return true;
     }
 

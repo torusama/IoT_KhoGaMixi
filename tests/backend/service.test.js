@@ -145,6 +145,20 @@ test('a final stored ahead of STOP ACK does not confirm the command', async () =
   assert.equal((await f.service.sessionInfo(sessionId)).meta.status, 'stopped');
 });
 
+test('a STOP retry sends identical MQTT JSON after storage reorders the payload keys', async () => {
+  const f = await running();
+  const stop = await f.service.command('esp32_01', { command: 'STOP', session_id: f.command.payload.session_id });
+  const firstWirePayload = JSON.stringify(f.transport.sent.at(-1).payload);
+  const reordered = Object.fromEntries(Object.entries(stop.payload).reverse());
+  await f.store.update({ [`commands/${stop.command_id}/payload`]: reordered });
+
+  f.advance(2500);
+  await f.service.tick();
+  const stopPublishes = f.transport.sent.filter(item => item.payload.command_id === stop.command_id);
+  assert.equal(stopPublishes.length, 2);
+  assert.equal(JSON.stringify(stopPublishes[1].payload), firstWirePayload);
+});
+
 test('summary deduplication, cumulative totals, regression and histogram validation', async () => {
   const f = await running(); const one = summary(f.command);
   await f.ingest(one); await f.ingest(one);
@@ -224,6 +238,63 @@ test('cluster telemetry is persisted before receipt and deduplicated by immutabl
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 2);
   await rejects(f.ingest({ ...cluster, telemetry_seq: 2 }), 'MESSAGE_CONFLICT');
   await rejects(f.ingest(clusterData(f.command, { message_id: 'cluster_bad', sensor_valid_count: [4, 5, 5, 5] })), 'INVALID_MESSAGE');
+});
+
+test('a telemetry batch commits all clusters together before a single receipt and safely retries', async () => {
+  const f = await running();
+  const first = clusterData(f.command);
+  const second = clusterData(f.command, { message_id: 'cluster_2', telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19,
+    t_mono_us: 3100000, cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
+  const { schema_version, device_id, boot_id, session_id } = first;
+  const batch = { schema_version, device_id, boot_id, session_id, message_id: 'batch_1', t_mono_us: 3100000, frames: [first, second] };
+  const ingest = message => f.service.ingest(`posture/${device_id}/data`, message);
+  await rejects(ingest({ ...batch, frames: [second, first] }), 'INVALID_MESSAGE');
+
+  const save = f.store.update.bind(f.store);
+  const receipts = () => f.transport.sent.filter(item => item.topic.endsWith('/receipt'));
+  let commits = 0;
+  f.store.update = async updates => {
+    if (Object.keys(updates).some(key => key.includes('/data_messages/'))) throw new Error('storage unavailable');
+    return save(updates);
+  };
+  await rejects(ingest(batch), 'STORAGE_UNAVAILABLE');
+  assert.equal(receipts().length, 0);
+  assert.equal(await f.store.get(`sessions/${session_id}/keyframes`), null);
+
+  f.store.update = async updates => {
+    if (Object.keys(updates).some(key => key.includes('/data_messages/'))) {
+      assert.equal(Object.keys(updates).filter(key => key.includes('/keyframes/')).length, 2);
+      commits++;
+    }
+    return save(updates);
+  };
+  await ingest(batch);
+  await ingest(batch);
+  assert.equal(commits, 1);
+  assert.deepEqual(receipts().map(item => item.payload.message_id), ['batch_1', 'batch_1']);
+  assert.equal(f.service.device(device_id).telemetry.telemetry_seq, 2);
+  await rejects(ingest({ ...batch, t_mono_us: 3100001 }), 'MESSAGE_CONFLICT');
+});
+
+test('live cluster telemetry starts at the first sequence of each session on the same boot', async () => {
+  const f = await running();
+  const first = clusterData(f.command, { telemetry_seq: 548 });
+  await f.ingest(first);
+  assert.equal(f.service.device('esp32_01').telemetry.telemetry_seq, first.telemetry_seq);
+
+  const stop = await f.service.command('esp32_01', { command: 'STOP', session_id: first.session_id });
+  await f.ingest(ack(stop, { t_mono_us: 4000000 }));
+  const next = await f.service.command('esp32_01', { command: 'START', command_id: 'start_2' });
+  await f.ingest(ack(next, { t_mono_us: 5000000 }));
+  const initial = clusterData(next, { message_id: 'cluster_2', sample_seq: 19, sample_seq_first: 15, t_mono_us: 6000000,
+    cluster_start_mono_us: 5900000, cluster_end_mono_us: 6000000 });
+  await f.ingest(initial);
+
+  const device = f.service.device('esp32_01');
+  assert.equal(device.telemetry.session_id, next.payload.session_id);
+  assert.equal(device.telemetry.telemetry_seq, 1);
+  assert.deepEqual(device.telemetry.sensor_quality, ['OK', 'OK', 'OK', 'OK']);
+  assert.equal(device.telemetry_stale, false);
 });
 
 test('cluster storage failure issues no receipt and retry stores the same message', async () => {

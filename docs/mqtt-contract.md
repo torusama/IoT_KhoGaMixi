@@ -91,6 +91,8 @@ Firmware ESP32 gửi một cluster cố định 5 mẫu (xấp xỉ 10 cluster/g
 
 Telemetry cluster có `message_id` bất biến, `sample_seq_first`, `sample_seq` (mẫu cuối), `telemetry_seq`, `cluster_start_mono_us`, `cluster_end_mono_us`, `sample_count:5`, `sensor_valid_count[4]` và `sample_gap_before`. Khoảng sequence phải đúng 5 mẫu liên tiếp. Gap hoặc thiếu mẫu không được trộn qua ranh giới cluster; cluster dở dang bị bỏ, cluster kế tiếp đánh dấu gap. Backend lưu từng cluster bền vững theo khóa xác định trước khi gửi receipt. Cùng message ID/nội dung được receipt lại; cùng ID khác nội dung bị từ chối.
 
+ESP32 có thể gửi tối đa 10 cluster cùng phiên và cùng boot trong một bản tin `data`. Bản tin có `schema_version`, `device_id`, `boot_id`, `session_id`, `t_mono_us`, `message_id` của lô và mảng `frames` chứa các cluster theo thứ tự đo. Backend lưu cả lô trong một lần ghi rồi gửi một receipt với ID của lô. ESP32 giữ nguyên các cluster trong bộ đệm tới khi nhận xác nhận. Triển khai backend hỗ trợ lô trước khi nạp firmware này. Firmware gửi từng cluster vẫn được hỗ trợ.
+
 Curve hợp lệ khi đủ bốn sensor: `order:[P4,P3,P2,P1]`, `nodes_mm` là bốn cặp số, `kappa_per_mm` ba số có dấu. Curve không hợp lệ phải null. P4=(0,0), x trước/y trên, giữ θ4 thật. Metric hợp lệ cần đủ bốn sensor, mode reference và reference/calibration/geometry khớp snapshot phiên. Firmware tính `deviation.value_deg = abs(wrap(P1-reference.P1))`; mode measurement_only luôn có `metric_valid:false`. Summary tính thời lượng/histogram metric từ các khoảng giữa cluster liên tiếp còn hợp lệ. Backend không tự dựng curve thay dữ liệu lỗi.
 
 ## Summary/final
