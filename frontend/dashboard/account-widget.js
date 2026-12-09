@@ -74,7 +74,6 @@ module.exports = {
     this.viewDeviceId = null;
     this.viewNotice = '';
     this.localReference = null;
-    this.displayDistances = null;
     if (!this.account || (!deviceId && !['History', 'Progress'].includes(this.page))) return;
     const uid = this.account.uid;
     const { BackendDashboard } = this.accountClasses();

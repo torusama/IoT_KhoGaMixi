@@ -5,15 +5,14 @@
   'use strict';
   const finite = Number.isFinite;
   const validDistances = values => Array.isArray(values) && values.length === 3 && values.every(value => finite(value) && value > 0 && value <= 1000);
-  function dimensions(state, displayDistances) {
-    if (validDistances(displayDistances)) return { values: displayDistances, measured: true, source: 'display' };
+  function dimensions(state) {
     if ((state.mountingConfirmed || state.mode === 'demo') && validDistances(state.distances)) return { values: state.distances, measured: true, source: 'device' };
     return { values: [100, 100, 100], measured: false, source: 'normalized' };
   }
-  function posture(state, pitch, displayDistances) {
+  function posture(state, pitch) {
     if (!state.valid || !Array.isArray(pitch) || pitch.length !== 4 || !pitch.every(finite) ||
         state.sensorStatus?.length !== 4 || !state.sensorStatus.every(value => value === 'ok')) return null;
-    const lengths = dimensions(state, displayDistances);
+    const lengths = dimensions(state);
     const ids = ['P1', 'P2', 'P3', 'P4'];
     const result = core.reconstructSpine2D({ pitchDeg: Object.fromEntries(ids.map((id, i) => [id, pitch[i]])),
       sensorStatus: Object.fromEntries(ids.map(id => [id, 'OK'])),
@@ -117,7 +116,10 @@
       // Dashboard polls once a second; a delayed poll is not itself a lost
       // acquisition frame. Explicit device gaps and null samples remain gaps.
       const gap = sample.gapBefore || (previous && (sample.t - previous.t > 5000 || sample.t <= previous.t));
-      path += `${previous && !gap ? ' L' : ' M'} ${(sample.t - first) * 720 / duration} ${110 - value * 92 / limit}`;
+      const connects = previous && !gap;
+      path += `${connects ? ' L' : ' M'} ${(sample.t - first) * 720 / duration} ${110 - value * 92 / limit}`;
+      // A zero-length stroke with a round cap draws an isolated sample as a dot.
+      if (!connects) path += ' h 0';
       previous = sample;
     }
     return path;

@@ -18,7 +18,7 @@ test('generated Dashboard widget uses shared core, wraps angles and clears inval
   const sandbox = vm.createContext({});
   vm.runInContext(script.replace('export default', 'globalThis.component ='), sandbox);
   const methods = sandbox.component.methods;
-  const context = s => ({ s, displayDistances: null, viewMath: methods.viewMath });
+  const context = s => ({ s, viewMath: methods.viewMath });
   const method = methods.geometry;
   const s = { mode: 'demo', valid: true, distances: [70, 70, 70], sensorStatus: ['ok', 'ok', 'ok', 'ok'] };
   const result = method.call(context(s), [30, 30, 30, 30]);

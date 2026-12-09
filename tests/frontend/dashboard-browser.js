@@ -234,6 +234,13 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await screenshot('account-menu-desktop.png');
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.account-alerts li') !== null");
+      const settingsHeadingAbovePanels = `(() => {
+        const heading = document.querySelector('.spt .heading');
+        const panels = [...document.querySelectorAll('.account-shell .account-panel')];
+        return heading?.querySelector('h1')?.textContent === 'Cài đặt' && panels.length === 2 &&
+          panels.every(panel => heading.getBoundingClientRect().bottom <= panel.getBoundingClientRect().top);
+      })()`;
+      assert.equal(await evaluate(settingsHeadingAbovePanels), true);
       assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
       let expectedDevice = device;
       if (process.env.SPT_TEST_USB_DEVICE) {
@@ -257,6 +264,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         expectedDevice = pairingDevice;
       }
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
+      assert.equal(await evaluate(settingsHeadingAbovePanels), true);
       assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.account-menu-label')).display"), 'none');
       await openAccountMenu();
@@ -954,9 +962,8 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor(compactReference);
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.spt .event-row')?.textContent.includes('Ngồi')");
-      await waitFor(compactReference);
-      await evaluate("document.querySelector('.seated-setup-toggle').click()");
-      assert.equal(await evaluate("document.querySelector('.seated-setup-guide').getBoundingClientRect().height > 0"), true);
+      assert.equal(await evaluate("document.querySelector('.spt h1')?.textContent"), 'Cài đặt');
+      assert.equal(await evaluate("document.querySelector('.seated-setup, .geometry-settings') === null"), true);
       await screenshot('connected-settings.png');
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 1000, deviceScaleFactor: 1, mobile: false });
       await evaluate('new Promise(resolve=>setTimeout(resolve,300))');
@@ -965,6 +972,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
 
       await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
+      await waitFor(compactReference);
       await waitFor("document.querySelector('.start-session:not([disabled])') !== null");
       await evaluate("document.querySelector('.start-session').click()");
       await waitFor("document.querySelector('.stop-session:not([disabled])') !== null");
@@ -1088,7 +1096,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       }
       assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, page + ' overflows');
     }
-    await waitFor(compactReference);
+    assert.equal(await evaluate("document.querySelector('.seated-setup, .geometry-settings') === null"), true);
     await screenshot('settings-mobile.png');
     await evaluate("[...document.querySelectorAll('.spt button')].find(button=>button.textContent==='Bật nhắc rung').click()");
     await waitFor("[...document.querySelectorAll('.spt button')].some(button=>button.textContent==='Tắt nhắc rung')");

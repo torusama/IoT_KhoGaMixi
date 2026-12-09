@@ -13,7 +13,8 @@ test('four live sensors produce an illustration even in diagnostic mode without 
   assert.equal(drawing.backRibbon, drawing.path);
 });
 test('measured distances affect proportions, while straight tilt keeps its real angle', () => {
-  const drawing = view.posture(state, [20, 20, 20, 20], [70, 85, 95]);
+  const mounted = { ...state, diagnosticOnly: false, mountingConfirmed: true, distances: [70, 85, 95] };
+  const drawing = view.posture(mounted, [20, 20, 20, 20]);
   assert.equal(drawing.lengths.measured, true);
   assert.ok(Math.abs(drawing.lean - 20) < 1e-10);
   assert.ok(Math.abs(drawing.offsetMm - 250 * Math.sin(20 * Math.PI / 180)) < 1e-9);
@@ -37,9 +38,9 @@ test('display references compare signed angles with wraparound and preserve unav
   assert.deepEqual(view.differences([10, -5, 179, null], [8, 0, -179, 0]), [2, -5, -2, null]);
 });
 test('profile comparison fits both curves on one scale from the P4 origin', () => {
-  const distances = [70, 85, 95];
-  const current = view.posture(state, [25, 20, 10, 5], distances);
-  const reference = view.posture(state, [-120, -115, -110, -105], distances);
+  const mounted = { ...state, diagnosticOnly: false, mountingConfirmed: true, distances: [70, 85, 95] };
+  const current = view.posture(mounted, [25, 20, 10, 5]);
+  const reference = view.posture(mounted, [-120, -115, -110, -105]);
   const comparison = view.profileComparison(current, reference);
   const [originX, originY, scale] = comparison.transform.match(/-?[\d.]+/g).map(Number);
   assert.equal(comparison.unit, 'cm');
@@ -73,7 +74,10 @@ test('latest sample stays at the right and earlier samples move left as time adv
 test('chart preserves explicit gaps, null samples and long time gaps', () => {
   const samples = [{t:1000,pitch:[5]}, {t:2000,pitch:[null]}, {t:3000,pitch:[7]},
     {t:4000,pitch:[8],gapBefore:true}, {t:10000,pitch:[9]}];
-  assert.equal((view.timeline(samples, 0, 10).match(/M /g) || []).length, 4);
+  const path = view.timeline(samples, 0, 10);
+  assert.equal((path.match(/M /g) || []).length, 4);
+  assert.equal((path.match(/h 0/g) || []).length, 4);
+  assert.doesNotMatch(path, / L /);
   assert.equal(view.validDistances([70, 0, 80]), false);
   assert.equal(view.validDistances(['70', 80, 90]), false);
 });

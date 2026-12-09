@@ -92,3 +92,52 @@ test('connected dashboard only shows a running session while the device is onlin
   assert.equal(state.session, 'idle');
   assert.equal(state.history[0].status, 'Đã kết thúc');
 });
+
+test('connected dashboard keeps the last reading from the closing session and then uses idle readings', async () => {
+  const sessionId = 'spt_closing';
+  const telemetry = { session_id: sessionId, sensor_quality: ['OK', 'OK', 'OK', 'OK'], pitch_deg: [1, 2, 3, 4] };
+  const idleSample = { t_mono_us: 6990000, sensor_quality: ['OK', 'OK', 'MISSING', 'OK'], pitch_deg: [5, 6, null, 8] };
+  const device = { connection: 'online', state: { state: 'STOPPING', session_id: sessionId }, telemetry, telemetry_stale: false };
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', api: {
+    async device() { return device; },
+    async sessions() { return { items: [] }; }
+  } });
+
+  let state = await dashboard.handle({ kind: 'tick' });
+  assert.equal(state.session, 'stopping');
+  assert.deepEqual(state.sensorStatus, ['ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(state.pitch, telemetry.pitch_deg);
+
+  device.telemetry_stale = true;
+  state = await dashboard.handle({ kind: 'tick' });
+  assert.deepEqual(state.sensorStatus, ['ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(state.pitch, telemetry.pitch_deg);
+
+  device.telemetry = { ...telemetry, session_id: 'spt_previous' };
+  state = await dashboard.handle({ kind: 'tick' });
+  assert.deepEqual(state.sensorStatus, []);
+  assert.equal(state.pitch, null);
+
+  device.state = { state: 'IDLE', t_mono_us: 7000000, idle_sample: idleSample };
+  state = await dashboard.handle({ kind: 'tick' });
+  assert.equal(state.session, 'idle');
+  assert.deepEqual(state.sensorStatus, ['ok', 'ok', 'missing', 'ok']);
+  assert.deepEqual(state.pitch, idleSample.pitch_deg);
+});
+
+test('manual vibration sends one bounded pulse and confirms the device acknowledgement', async () => {
+  const sent = [];
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', api: {
+    async device() { return { connection: 'online', state: { state: 'IDLE', config: { vibration_supported: true } } }; },
+    async sessions() { return { items: [] }; },
+    async references() { return { items: [] }; },
+    async send(deviceId, command, fields) { sent.push({ deviceId, command, fields }); },
+    async command() { return { status: 'applied', payload: { command: 'TEST_VIBRATION' } }; }
+  } });
+  const connected = await dashboard.handle({ kind: 'tick' });
+  assert.equal(connected.vibrationSupported, true);
+  const tested = await dashboard.handle({ kind: 'command', command: 'TEST_VIBRATION' });
+  assert.deepEqual(sent, [{ deviceId: 'esp32_01', command: 'TEST_VIBRATION', fields: { duration_ms: 200 } }]);
+  assert.match(tested.notice, /ESP32 đã xác nhận/);
+  assert.equal(tested.pending, null);
+});

@@ -142,6 +142,9 @@ class BackendDashboard {
       if (['applied', 'rejected', 'cancelled'].includes(command.status)) {
         state.pending = null;
         this.request = null;
+        if (command.status === 'applied' && command.payload?.command === 'TEST_VIBRATION') {
+          state.notice = 'ESP32 đã xác nhận lệnh thử rung.';
+        }
         state.error = command.status === 'applied' ? '' :
           command.result?.reason === 'SENSOR_INVALID' && state.diagnosticOnly ? 'Chưa nhận được mẫu hợp lệ từ MPU.' :
           REASONS[command.result?.reason] || command.result?.reason || 'Lệnh chưa thực hiện được.';
@@ -155,11 +158,12 @@ class BackendDashboard {
     let session = 'idle';
     if (online) {
       if (reportedRunning) session = 'active';
-      else if (wire?.state === 'PREFLIGHT' || wire?.state === 'STOPPING') session = 'waiting';
+      else if (wire?.state === 'STOPPING') session = 'stopping';
+      else if (wire?.state === 'PREFLIGHT') session = 'waiting';
     }
     let frame = null;
     if (online && session === 'idle' && wire?.idle_sample && wire.t_mono_us - wire.idle_sample.t_mono_us <= 250000) frame = wire.idle_sample;
-    if (online && session === 'active' && !device.telemetry_stale && device.telemetry?.session_id === wire.session_id) frame = device.telemetry;
+    if ((session === 'stopping' || (session === 'active' && !device.telemetry_stale)) && device.telemetry?.session_id === wire.session_id) frame = device.telemetry;
     const reference = config?.reference;
     const sensorStatus = frame?.sensor_quality.map(quality => quality.toLowerCase()) ?? [];
     Object.assign(state, {
@@ -169,6 +173,7 @@ class BackendDashboard {
       diagnosticOnly: config?.diagnostic_only === true,
       diagnosticSensorReady: sensorStatus.some(quality => quality === 'ok'),
       referenceSupported: config?.reference_supported !== false,
+      vibrationSupported: config?.vibration_supported,
       curveReady: session === 'idle' ? !!frame && wire.simulated === true : frame?.curve_valid === true,
       pitch: frame?.pitch_deg ?? null, relative: frame?.relative_deg ?? null, deviation: frame?.metric_valid ? frame.deviation : null,
       updated: frame?.received_at_ms ?? device.last_state_at_ms, distances: config?.distances_mm ?? [],
