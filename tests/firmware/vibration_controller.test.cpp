@@ -9,11 +9,16 @@ static ReminderMetric reminderMetric(uint64_t timeUs, float deviation, bool vali
 }
 
 void runVibrationControllerTests() {
-    assert(DefaultReminderConfig.triggerDeg == 15);
-    assert(DefaultReminderConfig.releaseDeg == 10);
-    assert(DefaultReminderConfig.holdMs == 30000);
+    assert(DefaultReminderConfig.enabled);
+    assert(DefaultReminderConfig.triggerDeg == 5);
+    assert(DefaultReminderConfig.releaseDeg == 4);
+    assert(DefaultReminderConfig.holdMs == 0);
     assert(DefaultReminderConfig.cooldownMs == 1000);
     assert(DefaultReminderConfig.pulseMs == 200);
+
+    VibrationController immediateController(DefaultReminderConfig);
+    immediateController.observe(reminderMetric(500000, 5));
+    assert(immediateController.motorOn(500000));
 
     ReminderConfig config = {true, 15, 10, 100, 300, 100};
     VibrationController controller(config);

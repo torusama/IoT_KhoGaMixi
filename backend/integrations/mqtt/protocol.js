@@ -6,7 +6,7 @@ const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
 const TYPES = ['state', 'ack', 'data', 'summary', 'event'];
 const DEFAULT_REMINDER_CONFIG = Object.freeze({
-  enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200
+  enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200
 });
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 function id(value, label = 'id') { assert(typeof value === 'string' && ID.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value), 'INVALID_MESSAGE', `Invalid ${label}`); return value; }
