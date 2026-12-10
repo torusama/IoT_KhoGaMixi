@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { FileStore } = require('../../backend/integrations/firebase/store');
-const { validateMessage } = require('../../backend/integrations/mqtt/protocol');
+const { validateMessage, DEFAULT_REMINDER_CONFIG } = require('../../backend/integrations/mqtt/protocol');
 const { localDay } = require('../../backend/logic/service');
 const { encode, decode } = require('../../backend/integrations/firebase/store');
 const { fixture, running, state, snapshot, ack, summary, event, data, clusterData, removeTestDir } = require('./helpers');
@@ -145,6 +145,25 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
   assert.deepEqual(f.service.device('esp32_01').state.reminder_config, appliedConfig);
   await rejects(f.service.command('esp32_01', { command: 'SET_REMINDER', enabled: true,
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
+});
+
+test('hardware reminder defaults wait 30 seconds and allow an explicit quick-test preset', async () => {
+  assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
+    enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 120000, pulse_ms: 200
+  });
+  const f = await fixture();
+  await f.ingest(state({ config: snapshot(true) }));
+  const defaults = await f.service.command('esp32_01', { command: 'SET_REMINDER', enabled: true });
+  assert.deepEqual({
+    enabled: defaults.payload.enabled, trigger_deg: defaults.payload.trigger_deg,
+    release_deg: defaults.payload.release_deg, hold_ms: defaults.payload.hold_ms,
+    cooldown_ms: defaults.payload.cooldown_ms, pulse_ms: defaults.payload.pulse_ms
+  }, { ...DEFAULT_REMINDER_CONFIG, enabled: true });
+  await f.ingest(ack(defaults, { reminder_config: { ...DEFAULT_REMINDER_CONFIG, enabled: true } }));
+
+  const quickTest = { enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200 };
+  const command = await f.service.command('esp32_01', { command: 'SET_REMINDER', ...quickTest });
+  assert.deepEqual(Object.fromEntries(Object.keys(quickTest).map(field => [field, command.payload[field]])), quickTest);
 });
 
 test('STOP targets exact session; final saved differs from STOP applied', async () => {

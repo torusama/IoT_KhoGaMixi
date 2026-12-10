@@ -82,6 +82,8 @@ Firmware mặc định dùng GPIO25, active HIGH: `SPT_VIBRATION_PIN` và `SPT_V
 
 `SET_REMINDER` mặc định dùng ngưỡng 15°, ngưỡng nhả 10° và thời gian chờ 30 giây. Mỗi lần nhắc có năm nhịp 200 ms, nghỉ 120 ms giữa các nhịp. Sau khi cụm rung kết thúc, motor nghỉ ít nhất 2 phút trước lần nhắc tiếp theo. Firmware ghi và đọc lại cấu hình trong NVS trước khi xác nhận. Chỉ bật nhắc rung khi có mốc hợp lệ. `TEST_VIBRATION` phát một nhịp 20–1000 ms và lệnh gửi lại với cùng ID chỉ thực hiện một lần. Mẫu không hợp lệ, khoảng mất mẫu hoặc STOP đặt lại bộ đếm và dừng rung. Firmware lưu một sự kiện cho mỗi lần nhắc, rồi gửi lại cùng ID đến khi backend xác nhận lưu. STOP đợi sự kiện được xếp vào hàng đợi trước khi xác nhận.
 
+Để thử rung tự động trên bàn, gửi [cấu hình kiểm thử qua API](api.md) với ngưỡng 5°, ngưỡng nhả 4° và thời gian chờ 0 ms. Sau khi thử, lưu lại cấu hình sử dụng thường ngày.
+
 Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
 
 Kiểm thử thay đổi: từ `hardware/firmware`, chạy `pio run -e esp32dev`; từ `backend`, chạy `npm test`. `node tests/firmware/run-tests.js` kiểm tra circular mean, xử lý gap và cửa sổ reference bằng native C++.

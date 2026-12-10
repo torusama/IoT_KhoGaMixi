@@ -45,6 +45,14 @@ Các lệnh còn lại:
 
 `SET_REMINDER` có thể nhận thêm `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định lần lượt là 15°, 10°, 30000 ms, 120000 ms và 200 ms. ESP32 tính `cooldown_ms` từ khi cụm rung kết thúc. Giới hạn `0 <= release_deg < trigger_deg <= 180`, hold tối đa 3600000 ms, pulse 20–1000 ms và cooldown từ pulse đến 3600000 ms. Bật nhắc yêu cầu thiết bị hỗ trợ motor và có mốc hợp lệ. Thiết bị xác nhận `applied` sau khi lưu NVS thành công và giữ lại cấu hình cho lệnh `SET_REMINDER` sau.
 
+Khi thử trên bàn, có thể gửi cấu hình rung ngay ở 5°. ESP32 sẽ lưu các giá trị kiểm thử vào NVS. Sau khi thử, gửi lại cấu hình sử dụng thường ngày.
+
+```json
+{"command":"SET_REMINDER","command_id":"ui_reminder_test_001","enabled":true,"trigger_deg":5,"release_deg":4,"hold_ms":0,"cooldown_ms":1000,"pulse_ms":200}
+```
+
+Lệnh `TEST_VIBRATION` có thể dùng khi nhắc rung tự động đã tắt.
+
 Các dòng trên là những request JSON riêng. Nếu không gửi command_id, backend tạo ID mới. Frontend nên tạo và giữ ID trước request để retry HTTP dùng **cùng ID và cùng body**, tránh mất response rồi tạo thao tác mới. Thiết bị dedupe lệnh theo ID/nội dung; cùng ID nhưng body khác bị conflict. Backend chỉ cho một pending command/device; lỗi xung đột trả 409.
 
 Frontend giữ trạng thái chờ đến command applied hoặc state mới phù hợp. accepted chỉ là thiết bị đang xử lý. unknown nghĩa là chưa xác định, không phải thất bại chắc chắn. Chuyển từ unknown sang rejected/applied dựa vào ACK/state đối chiếu; không tự giải phóng reservation trên UI rồi phát START mới.
