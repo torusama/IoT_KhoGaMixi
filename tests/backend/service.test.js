@@ -23,6 +23,39 @@ test('retained state cannot authorize commands; heartbeat sequence controls fres
   assert.equal(f.transport.sent.length, 0);
 });
 
+test('live heartbeat and idle preview stay fresh while Firebase state writes are blocked', async () => {
+  const f = await fixture(); await f.ingest(state());
+  const update = f.store.update.bind(f.store);
+  let release, started;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const writing = new Promise(resolve => { started = resolve; });
+  f.store.update = async updates => { started(); await blocked; await update(updates); };
+  const sendState = (seq, pitch) => f.ingest(state({ state_seq: seq, t_mono_us: seq * 1000000, idle_sample: {
+    t_mono_us: seq * 1000000 - 10000, sensor_quality: ['OK', 'OK', 'OK', 'OK'],
+    pitch_deg: [pitch, 3, 2, 1], relative_deg: [pitch - 3, 1, 1]
+  } }));
+  f.advance(1000);
+  const first = sendState(2, 4);
+  await writing;
+  f.advance(6500);
+  const latest = sendState(3, 5);
+  let offline;
+  try {
+    const device = f.service.device('esp32_01');
+    assert.equal(device.connection, 'online');
+    assert.equal(device.state_age_ms, 0);
+    assert.equal(device.state.idle_sample.pitch_deg[0], 5);
+    assert.equal((await f.store.get('devices/esp32_01/state')).state_seq, 1);
+    offline = f.ingest(state({ online: false }));
+    assert.equal(f.service.device('esp32_01').connection, 'offline');
+  } finally { release(); await Promise.all([first, latest, offline]); }
+  assert.equal(f.service.device('esp32_01').connection, 'offline');
+  await f.ingest(state({ state_seq: 3 }));
+  assert.equal(f.service.device('esp32_01').connection, 'offline');
+  await sendState(4, 6);
+  assert.equal(f.service.device('esp32_01').connection, 'online');
+});
+
 test('HTTP idempotency and one pending command; accepted is not applied', async () => {
   const f = await fixture(); await f.ingest(state());
   const request = { command: 'START', command_id: 'start_1' };

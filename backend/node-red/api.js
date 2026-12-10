@@ -70,7 +70,7 @@ async function accountRoute(runtime, req, res, clients) {
       const deviceId = id(url.searchParams.get('device_id'), 'device_id');
       const owner = runtime.ownerOf(deviceId);
       const service = owner ? (await runtime.forUser(owner)).service : null;
-      const device = service?.devices.has(deviceId) ? service.device(deviceId) : null;
+      const device = service?.hasDevice(deviceId) ? service.device(deviceId) : null;
       health.device = { linked: !!owner, connection: device?.connection || 'offline', simulated: device?.state?.simulated === true };
     }
     return health;
