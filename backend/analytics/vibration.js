@@ -15,6 +15,10 @@ function eventAnchor(event) {
   if(finite(event.triggered_at_mono_us))return {us:event.triggered_at_mono_us,quality:'trigger_only'};
   return null;
 }
+function motorExclusionEnd(event, anchorUs, minimumMs) {
+  const minimumUs = anchorUs + minimumMs * 1000;
+  return event.type === 'reminder' && finite(event.ended_at_mono_us) ? Math.max(minimumUs, event.ended_at_mono_us) : minimumUs;
+}
 function windowMean(frames,start,end,session,config) {
   let weight=0,sum=0;
   for(let i=1;i<frames.length;i++) {
@@ -35,12 +39,12 @@ function analyzeVibrations(session,frames,events,options={}) {
   const items=candidates.map(event=>{
     const anchor=eventAnchor(event), item={id:event.event_id,eligible:false,anchorUs:anchor?.us??null,timestampQuality:anchor?.quality??null,before:null,after:null,delta:null,direction:null};
     let reason;
-    const a=anchor?.us-config.beforeMs*1000,b=anchor?.us+config.motorExclusionMs*1000,c=b+config.afterMs*1000;
+    const a=anchor?.us-config.beforeMs*1000,b=motorExclusionEnd(event,anchor?.us,config.motorExclusionMs),c=b+config.afterMs*1000;
     if(!anchor) reason='timestamp_missing';
     else if(session.meta.mode!=='reference')reason='not_reference';
     else if(!referenceMatches(session.config))reason='reference_missing';
     else if(a<session.startUs || c>session.startUs+(session.summary?.elapsed_ms||0)*1000)reason='partial_window';
-    else if(motors.some(other=>other.event.event_id!==event.event_id && other.anchor && other.anchor.us+config.motorExclusionMs*1000>a && other.anchor.us<c))reason='overlap';
+    else if(motors.some(other=>other.event.event_id!==event.event_id && other.anchor && motorExclusionEnd(other.event,other.anchor.us,config.motorExclusionMs)>a && other.anchor.us<c))reason='overlap';
     else if(normalized.some(frame=>frame.t_mono_us>=a&&frame.t_mono_us<=c&&['config_rev','reference_rev','geometry_rev','calibration_rev'].some(key=>frame[key]!==session.config[key])))reason='config_changed';
     else {
       item.before=windowMean(normalized,a,anchor.us,session,config); item.after=windowMean(normalized,b,c,session,config);
@@ -57,4 +61,4 @@ function analyzeVibrations(session,frames,events,options={}) {
     distribution:Object.fromEntries(['decreased','unchanged','increased'].map(key=>[key,eligible.filter(item=>item.direction===key).length])),
     note:'Đối chiếu quan sát trước/sau; không chứng minh rung gây ra sự thay đổi.'};
 }
-module.exports={DEFAULTS,REASONS,isAutomatic,eventAnchor,analyzeVibrations};
+module.exports={DEFAULTS,REASONS,isAutomatic,eventAnchor,motorExclusionEnd,analyzeVibrations};

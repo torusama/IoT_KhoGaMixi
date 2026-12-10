@@ -18,7 +18,7 @@ test('generated Dashboard widget uses shared core, wraps angles and clears inval
   const sandbox = vm.createContext({});
   vm.runInContext(script.replace('export default', 'globalThis.component ='), sandbox);
   const methods = sandbox.component.methods;
-  const context = s => ({ s, displayDistances: null, viewMath: methods.viewMath });
+  const context = s => ({ s, viewMath: methods.viewMath });
   const method = methods.geometry;
   const s = { mode: 'demo', valid: true, distances: [70, 70, 70], sensorStatus: ['ok', 'ok', 'ok', 'ok'] };
   const result = method.call(context(s), [30, 30, 30, 30]);
@@ -35,6 +35,25 @@ test('generated Dashboard widget uses shared core, wraps angles and clears inval
   assert.equal(normalized.lengths.measured, false);
   assert.equal(normalized.offsetMm, null);
   assert.equal(method.call(context({ ...s, mode: 'production' }), [30, 30, 30, 30]), null);
+});
+test('saved history plots each sensor across partial clusters and breaks at missing samples', () => {
+  const nodes = JSON.parse(fs.readFileSync(path.join(root, 'frontend/dashboard/flows_spt_frontend.json'), 'utf8'));
+  const script = nodes.find(node => node.id === 'u0').format.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const sandbox = vm.createContext({});
+  vm.runInContext(script.replace('export default', 'globalThis.component ='), sandbox);
+  const { methods, computed } = sandbox.component;
+  const sample = (t, seq, pitch, gapBefore) => ({ t, mono: t * 1000, firstSeq: seq - 4, seq, pitch, gapBefore });
+  const session = {
+    started: 1000, elapsedMs: 600,
+    angleStats: { pitch: [null] },
+    samples: [sample(1100, 5, [null, 80]), sample(1200, 10, [10, 80]), sample(1300, 15, [null, 80]),
+      sample(1500, 25, [12, 40]), sample(1600, 30, [13, 40], true)],
+    gaps: [{ startMono: 1100000, endMono: 1300000 }]
+  };
+  const paths = computed.historyPaths.call({ chosen: session, elapsed: methods.elapsed, historyLine: methods.historyLine });
+  assert.match(paths[1], /M 100 10 h 0 L 200 10 L 300 10 M 500 50 h 0 M 600 50 h 0/);
+  assert.equal((paths[0].match(/ h 0/g) || []).length, 3);
+  assert.equal(paths[2], '');
 });
 test('UMD browser entry and Node entry give identical numerical results', () => {
   const sandbox = vm.createContext({});

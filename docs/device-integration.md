@@ -70,9 +70,9 @@ Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng 
 
 ## Lấy mốc với bốn MPU trên mạch thật
 
-1. Gắn và xác nhận đúng bốn kênh P1–P4. Dùng số đo thật d12/d23/d34, bật `SPT_MOUNTING_CONFIRMED` rồi nạp firmware đã build cho `esp32dev`.
+1. Gắn bốn MPU cách đều theo thứ tự P1–P4 trên đai và nạp firmware `esp32dev`. Cấu hình mặc định dùng tỷ lệ `1:1:1`. Có thể khai báo cả ba khoảng cách thật nếu muốn hiển thị theo đơn vị vật lý. Đặt `SPT_MOUNTING_CONFIRMED=false` khi chỉ chạy chẩn đoán.
 2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
-3. Bấm **Bắt đầu kiểm tra**. Firmware gửi hình học cung, độ lệch Pitch P1 so với tư thế đã lưu và phân bố thời gian theo độ lệch. Backend kiểm tra dữ liệu theo mốc và cấu hình đã chốt lúc bắt đầu phiên. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
+3. Bấm **Bắt đầu kiểm tra**. Firmware gửi độ lệch Pitch P1 so với mốc đã lưu, phân bố độ lệch và thời gian vượt ngưỡng. Dashboard vẽ hình lưng theo phần trăm chiều dài đai khi dùng tỷ lệ `1:1:1`. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
 
 ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend xác nhận đã nhận. Khi mất nguồn, các cụm chưa được xác nhận sẽ mất.
 
@@ -80,7 +80,9 @@ ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend x
 
 Firmware mặc định dùng GPIO25, active HIGH: `SPT_VIBRATION_PIN` và `SPT_VIBRATION_ACTIVE_HIGH` có thể override trong `device_config.local.h`; đặt `SPT_VIBRATION_ENABLED=0` để công bố không hỗ trợ. Nối GND chung, chân IN vào GPIO25, và VCC theo thông số module 3–5.3 V. Xác nhận IN nhận mức logic 3.3 V của ESP32. Không cấp dòng motor từ GPIO; module phải có tầng driver phù hợp hoặc dùng driver/nguồn ngoài theo tài liệu phần cứng.
 
-`SET_REMINDER` mặc định cho kiểm thử được bật: trigger 5°, release 4°, hold 0 ms, cooldown 1000 ms, pulse 200 ms; vì hold bằng 0, cluster hợp lệ đầu tiên ở trigger trở lên đủ điều kiện rung. Chỉ auto-reminder dùng cờ `enabled`; đặt false sẽ tắt rung tự động dù vượt ngưỡng, nhưng `TEST_VIBRATION` vẫn hoạt động. Chỉ kích hoạt auto-reminder trong phiên reference có metric hợp lệ. Cấu hình mới được ghi/đọc xác nhận từ NVS trước ACK applied; preset NVS cũ 15°/10°/30 giây được nâng một lần sang preset test, cấu hình NVS tùy chỉnh khác được giữ nguyên. `TEST_VIBRATION` phát một xung hữu hạn 20–1000 ms; retry cùng command ID không tạo xung thứ hai. Auto reminder xử lý ở luồng cluster, không đợi MQTT receipt; invalid metric, gap hoặc STOP reset bộ đếm và dừng rung. Sau mỗi xung tự động, firmware xếp event reminder đã xác nhận rung vào outbox và retry cùng message ID đến receipt `stored`; STOP đợi event được xếp vào outbox trước khi ACK applied.
+`SET_REMINDER` mặc định dùng ngưỡng 15°, ngưỡng nhả 10° và thời gian chờ 30 giây. Mỗi lần nhắc có năm nhịp 200 ms, nghỉ 120 ms giữa các nhịp. Sau khi cụm rung kết thúc, motor nghỉ ít nhất 2 phút trước lần nhắc tiếp theo. Firmware ghi và đọc lại cấu hình trong NVS trước khi xác nhận. Chỉ bật nhắc rung khi có mốc hợp lệ. `TEST_VIBRATION` phát một nhịp 20–1000 ms và lệnh gửi lại với cùng ID chỉ thực hiện một lần. Mẫu không hợp lệ, khoảng mất mẫu hoặc STOP đặt lại bộ đếm và dừng rung. Firmware lưu một sự kiện cho mỗi lần nhắc, rồi gửi lại cùng ID đến khi backend xác nhận lưu. STOP đợi sự kiện được xếp vào hàng đợi trước khi xác nhận.
+
+Để thử rung tự động trên bàn, gửi [cấu hình kiểm thử qua API](api.md) với ngưỡng 5°, ngưỡng nhả 4° và thời gian chờ 0 ms. Sau khi thử, lưu lại cấu hình sử dụng thường ngày.
 
 Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
 

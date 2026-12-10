@@ -19,7 +19,7 @@
     <div v-if="!report.current.totals.sessionCount" class="trend-empty"><h3>Chưa có phiên đã lưu trong khoảng này</h3><p>{{preview?'Bấm Bắt đầu rồi Kết thúc để lưu phiên, hoặc tạo 14 phiên mẫu.':'Thử đổi khoảng thời gian hoặc nguồn dữ liệu.'}}</p></div>
     <template v-else>
       <div class="trend-kpis">
-        <article class="trend-kpi"><span>Thời gian hợp lệ</span><strong>{{time(report.current.totals.validMs)}}</strong><small>{{report.current.totals.sessionCount}} phiên · {{number(report.current.totals.validRate)}}% dữ liệu hợp lệ</small></article>
+        <article class="trend-kpi"><span>Thời gian đo hợp lệ</span><strong>{{time(report.current.totals.validMs)}}</strong><small>{{report.current.totals.sessionCount}} phiên · {{number(report.current.totals.validRate)}}% dữ liệu hợp lệ</small></article>
         <article class="trend-kpi accent"><span>Tỷ lệ vượt ngưỡng</span><strong>{{number(report.current.totals.aboveRate)}}<em v-if="report.current.totals.aboveRate!==null">%</em></strong><small>{{report.current.totals.metricMs>0?time(report.current.totals.aboveMs)+' / '+time(report.current.totals.metricMs):'Chưa có dữ liệu theo mốc'}}</small></article>
         <article class="trend-kpi"><span>Lệch kéo dài / giờ</span><strong>{{number(report.current.totals.eventRate)}}</strong><small>{{report.current.totals.eventCount}} sự kiện</small></article>
         <article class="trend-kpi"><span>Độ lệch sau − trước rung</span><strong>{{number(report.vibration.delta)}}<em v-if="report.vibration.delta!==null">°</em></strong><small>{{report.vibration.items.length?report.vibration.eligibleCount+' đủ dữ liệu · '+report.vibration.excludedCount+' bị loại':'Chưa có sự kiện rung'}}</small></article>

@@ -65,7 +65,7 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
   let startUs = 0, lastCommandId = null, lastClosed = null, lastData = 0, lastSummary = 0;
   let stats, capture, savingReference, idleSample, lastSampleUs, interval = 100;
   let clusterSamples = [], clusterQueue = [], clusterGap = false, dataInFlight = null;
-  let reminderConfig = { ...DEFAULT_REMINDER_CONFIG }, badSinceUs = 0, lastReminderPulseUs = 0;
+  let reminderConfig = { ...DEFAULT_REMINDER_CONFIG }, badSinceUs = 0, nextReminderUs = 0;
   let automaticPulseUntilUs = 0, testPulseUntilUs = 0, vibrationPulses = 0, stopping = false, stopPending = null;
   let snapshot = { config_rev: 'cfg_1', geometry_rev: 'g_1', calibration_rev: 'c_1', reference_rev: null,
     algorithm_version: 'arc2d_v1', distances_mm: [70, 70, 70], sensor_map: [0, 1, 2, 3], mounting_confirmed: true,
@@ -112,10 +112,9 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
     if (deviation <= reminderConfig.release_deg) { badSinceUs = 0; automaticPulseUntilUs = 0; return; }
     if (!badSinceUs && deviation >= reminderConfig.trigger_deg) badSinceUs = nowUs || 1;
     if (!badSinceUs || nowUs - badSinceUs < reminderConfig.hold_ms * 1000) return;
-    if ((!lastReminderPulseUs || nowUs - lastReminderPulseUs >= reminderConfig.cooldown_ms * 1000) &&
-      nowUs >= automaticPulseUntilUs) {
+    if (nowUs >= nextReminderUs) {
       automaticPulseUntilUs = nowUs + reminderConfig.pulse_ms * 1000;
-      lastReminderPulseUs = nowUs;
+      nextReminderUs = automaticPulseUntilUs + reminderConfig.cooldown_ms * 1000;
       vibrationPulses++;
     }
   }

@@ -62,7 +62,10 @@ class PostureService extends EventEmitter {
   async persist(updates) {
     try {
       await this.store.update(updates); this.lastStorageError = null;
-      for (const key of Object.keys(updates)) if (key.startsWith('sessions/')) this.sessionCache.delete(key.split('/')[1]);
+      for (const path of Object.keys(updates)) {
+        const match = /^sessions\/([^/]+)(?:\/(meta|config_snapshot|latest_summary|final)(?:\/|$)|$)/.exec(path);
+        if (match) this.sessionCache.delete(match[1]);
+      }
     }
     catch (error) { this.lastStorageError = 'STORAGE_UNAVAILABLE'; throw new AppError('STORAGE_UNAVAILABLE', 'Durable storage failed; no storage receipt issued', 503); }
   }
@@ -276,7 +279,8 @@ class PostureService extends EventEmitter {
   async sendCommand(command) {
     command.attempts++; command.last_attempt_at_ms = this.now();
     await this.persist({ [`commands/${command.command_id}`]: command });
-    try { await this.transport.publish(`posture/${command.device_id}/cmd`, command.payload); }
+    // ESP32 compares the serialized command when the same ID is retried.
+    try { await this.transport.publish(`posture/${command.device_id}/cmd`, JSON.parse(canonical(command.payload))); }
     catch { /* Durable pending remains; maintenance retries the same ID, never a new session. */ }
   }
   async finishCommand(record, command, status, result, updates = {}) {
@@ -317,7 +321,9 @@ class PostureService extends EventEmitter {
     } else if (payload.command === 'STOP') {
       assert(message.state === 'IDLE', 'ACK_MISMATCH', 'STOP applied must report IDLE');
       const session = await this.ownedSession({ ...message, session_id: payload.session_id });
-      session.meta.status = 'stopped'; session.meta.ended_at_ms = message.ts_unix_ms ?? time;
+      session.meta.status = 'stopped';
+      session.meta.ended_at_ms = session.final && Number.isFinite(session.meta.started_at_ms)
+        ? session.meta.started_at_ms + session.final.elapsed_ms : message.ts_unix_ms ?? time;
       updates[`sessions/${payload.session_id}/meta`] = session.meta;
     } else if (payload.command === 'SET_REFERENCE') {
       assert(message.state === 'IDLE' && message.config && message.config.reference_rev === payload.reference_rev, 'ACK_MISMATCH', 'SET_REFERENCE requires confirmed IDLE config with requested reference revision');
@@ -345,46 +351,25 @@ class PostureService extends EventEmitter {
     record.state = nextState;
     if (payload.session_id) this.emitLive('session', command.device_id, (await this.sessionInfo(payload.session_id)).meta);
   }
-  async onData(message) {
-    const session = await this.ownedSession(message);
+  frameValues(message, session) {
     const snapshot = session.config_snapshot;
     for (const rev of ['config_rev', 'geometry_rev', 'calibration_rev', 'reference_rev', 'algorithm_version']) {
       assert(message[rev] === snapshot[rev], 'CONFIG_MISMATCH', `Frame ${rev} differs from frozen session snapshot`);
     }
-    assert(!snapshot.diagnostic_only || !message.curve_valid, 'CONFIG_MISMATCH', 'Diagnostic frame cannot claim geometry');
+    assert(!message.curve_valid || (!snapshot.diagnostic_only && snapshot.distances_mm !== null),
+      'CONFIG_MISMATCH', 'A frame needs measured distances to claim geometry in millimetres');
     assert(!message.metric_valid || session.meta.mode === 'reference', 'METRIC_MODE_MISMATCH', 'Measurement-only session cannot claim a reference metric');
     const values = evaluateFrame(message, snapshot, session.meta.mode);
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');
     if (message.deviation) assert(Math.abs(message.deviation.value_deg - values.deviation.value_deg) < 0.05, 'METRIC_MISMATCH', 'Deviation differs from the frozen reference');
+    return values;
+  }
+  async onData(message) {
+    const session = await this.ownedSession(message);
     const record = this.devices.get(message.device_id);
     if ((record && record.state.boot_id !== message.boot_id) || ['rejected', 'pending'].includes(session.meta.status)) return;
-    const clustered = message.message_id !== undefined;
-    if (clustered) {
-      const digest = hash(message);
-      const known = await this.store.get(`sessions/${message.session_id}/data_messages/${message.message_id}`);
-      if (known) {
-        assert(known === digest, 'MESSAGE_CONFLICT', 'Telemetry message ID reused with different content');
-        await this.receipt(message); return;
-      }
-      if (session.final) assert(message.sample_seq <= session.final.last_sample_seq, 'SESSION_CLOSED', 'Cluster exceeds final cutoff');
-      const time = this.now();
-      const frame = { ...message, received_at_ms: time, measurement_valid: values.measurement_valid,
-        deviation: message.metric_valid ? values.deviation : null, payload_hash: digest };
-      const frameKey = `${message.boot_id}_${String(message.sample_seq).padStart(12, '0')}`;
-      await this.persist({
-        [`sessions/${message.session_id}/keyframes/${frameKey}`]: frame,
-        [`sessions/${message.session_id}/data_messages/${message.message_id}`]: digest
-      });
-      await this.receipt(message);
-      if (!session.final && record?.state.session_id === message.session_id && record.state.state === 'RUNNING' &&
-        (!record.telemetry || message.telemetry_seq > record.telemetry.telemetry_seq)) {
-        record.telemetry = frame;
-        this.emitLive('telemetry', message.device_id, frame);
-        await this.recordAlert(frame, session);
-        await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
-      }
-      return;
-    }
+    if (message.message_id !== undefined) return this.storeClusters(message, session, record);
+    const values = this.frameValues(message, session);
     if (!record || ['rejected', 'pending'].includes(session.meta.status) || session.final) return;
     if (record.telemetry?.session_id === message.session_id && message.telemetry_seq <= record.telemetry.telemetry_seq) return;
     // Late frames may belong to an old session, but must never replace the current live view.
@@ -402,6 +387,48 @@ class PostureService extends EventEmitter {
     this.emitLive('telemetry', message.device_id, frame);
     await this.recordAlert(frame, session);
     await this.recordAnalytics(() => this.analyticsRecorder.record(session,frame));
+  }
+  async storeClusters(message, session, record) {
+    const root = `sessions/${message.session_id}`;
+    const batchPath = message.frames ? `${root}/data_batches/${message.message_id}` : null;
+    const time = this.now();
+    const candidates = (message.frames ?? [message]).map(cluster => {
+      const values = this.frameValues(cluster, session);
+      const digest = hash(cluster);
+      return { path: `${root}/data_messages/${cluster.message_id}`, digest, frame: {
+        ...cluster, received_at_ms: time, measurement_valid: values.measurement_valid,
+        deviation: cluster.metric_valid ? values.deviation : null, payload_hash: digest
+      } };
+    });
+    const [knownBatch, ...known] = await Promise.all([
+      batchPath ? this.store.get(batchPath) : null, ...candidates.map(candidate => this.store.get(candidate.path))
+    ]);
+    const updates = {};
+    if (batchPath) {
+      const digest = hash(message);
+      assert(!knownBatch || knownBatch === digest, 'MESSAGE_CONFLICT', 'Telemetry batch ID reused with different content');
+      if (!knownBatch) updates[batchPath] = digest;
+    }
+    const accepted = [];
+    for (const [index, { path, digest, frame }] of candidates.entries()) {
+      assert(!known[index] || known[index] === digest, 'MESSAGE_CONFLICT', 'Telemetry message ID reused with different content');
+      if (known[index]) continue;
+      if (session.final) assert(frame.sample_seq <= session.final.last_sample_seq, 'SESSION_CLOSED', 'Cluster exceeds final cutoff');
+      const frameKey = `${frame.boot_id}_${String(frame.sample_seq).padStart(12, '0')}`;
+      updates[`${root}/keyframes/${frameKey}`] = frame;
+      updates[path] = digest;
+      accepted.push(frame);
+    }
+    if (Object.keys(updates).length) await this.persist(updates);
+    await this.receipt(message);
+    if (session.final || record?.state.session_id !== message.session_id || !['RUNNING', 'STOPPING'].includes(record.state.state)) return;
+    for (const frame of accepted) {
+      if (record.telemetry?.session_id === frame.session_id && frame.telemetry_seq <= record.telemetry.telemetry_seq) continue;
+      record.telemetry = frame;
+      this.emitLive('telemetry', frame.device_id, frame);
+      if (record.state.state === 'RUNNING') await this.recordAlert(frame, session);
+      await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
+    }
   }
   async recordAlert(frame, session) {
     try { await this.alerts?.observe(frame, session); }
@@ -453,6 +480,7 @@ class PostureService extends EventEmitter {
     if (advances) updates[`sessions/${message.session_id}/latest_summary`] = saved;
     if (message.is_final) {
       session.meta.storage_status = 'saved'; session.meta.cloud_status = this.store.kind === 'firebase' ? 'saved' : 'not_configured';
+      if (session.meta.status === 'stopped' && Number.isFinite(session.meta.started_at_ms)) session.meta.ended_at_ms = session.meta.started_at_ms + message.elapsed_ms;
       updates[`sessions/${message.session_id}/final`] = saved;
       updates[`sessions/${message.session_id}/meta`] = session.meta;
     }

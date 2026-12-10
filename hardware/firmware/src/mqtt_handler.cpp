@@ -38,7 +38,10 @@ constexpr uint64_t RetryUs = 5000000;
 constexpr uint64_t ReceiptRetryUs = ClusterReceiptRetryUs;
 constexpr uint64_t PreflightStableUs = 200000;
 constexpr size_t CommandSize = 640;
-constexpr size_t MessageSize = 1400;
+constexpr size_t OutboxMessageSize = 1400;
+constexpr uint8_t TelemetryBatchMax = 10;
+constexpr uint64_t TelemetryBatchWaitUs = 900000;
+constexpr size_t MqttPayloadSize = TelemetryBatchMax * OutboxMessageSize + 512;
 constexpr size_t IdSize = 65;
 
 enum class Phase { Idle, Preflight, Running, Stopping };
@@ -63,7 +66,7 @@ struct PendingMessage {
     const char *topic;
     char id[24];
     char session[IdSize];
-    char payload[MessageSize];
+    char payload[OutboxMessageSize];
     size_t size;
     uint64_t lastAttempt;
 };
@@ -94,7 +97,9 @@ ProlongedDeviationEvent pendingEmailEvent;
 uint16_t emailThresholdDeg = 0;
 uint32_t emailHoldSeconds = 0;
 SensorFrame latestFrame;
-SensorCluster pendingTelemetryCluster;
+SensorCluster pendingTelemetryClusters[TelemetryBatchMax];
+// The MQTT task serializes each publish into this buffer and sends it synchronously.
+char mqttPayload[MqttPayloadSize];
 StoredReference storedReference = {};
 ReminderConfig reminderConfig = DefaultReminderConfig;
 ProcessingResult referenceProgress = {};
@@ -116,6 +121,7 @@ uint64_t lastSummaryAt = 0;
 uint64_t lastTelemetryAt = 0;
 uint64_t pendingTelemetryAttempt = 0;
 uint64_t stopBarrierSequence = 0;
+uint64_t stopRequestedUs = 0;
 uint64_t nextWifi = 0;
 uint64_t nextMqtt = 0;
 std::atomic<uint32_t> sampleGeneration{0};
@@ -126,7 +132,7 @@ char pendingTelemetrySession[IdSize] = {};
 bool referenceAvailable = false;
 bool referenceCaptureActive = false;
 bool referenceMode = false;
-bool pendingTelemetry = false;
+uint8_t pendingTelemetryCount = 0;
 bool stopFlushSent = false;
 bool stopFlushDone = false;
 bool vibrationStopDone = true;
@@ -137,7 +143,6 @@ bool diagnostic = true;
 bool credentialsReady = false;
 bool hadWifi = false;
 bool stateDirty = true;
-bool sourceGap = false;
 
 uint64_t monoUs() { return esp_timer_get_time(); }
 
@@ -170,7 +175,8 @@ const char *qualityName(SensorQuality quality) {
     }
 }
 
-void envelope(JsonDocument &doc, uint64_t time) {
+template <typename Json>
+void envelope(Json &doc, uint64_t time) {
     doc["schema_version"] = 2;
     doc["device_id"] = DeviceId;
     doc["boot_id"] = bootId;
@@ -207,10 +213,12 @@ void angles(JsonObject object, const SensorFrame &frame) {
 }
 
 bool publish(const char *topic, const JsonDocument &doc, bool retained = false) {
-    char payload[MessageSize];
-    const size_t size = serializeJson(doc, payload, sizeof(payload));
-    return !doc.overflowed() && size > 0 && size < sizeof(payload) &&
-        mqtt.publish(topic, reinterpret_cast<const uint8_t *>(payload), size, retained);
+    const size_t size = serializeJson(doc, mqttPayload, sizeof(mqttPayload));
+    if (doc.overflowed() || !size || size >= sizeof(mqttPayload)) {
+        Serial.printf("MQTT JSON exceeds payload buffer on %s\n", topic);
+        return false;
+    }
+    return mqtt.publish(topic, reinterpret_cast<const uint8_t *>(mqttPayload), size, retained);
 }
 
 bool fresh(const SensorFrame &frame, uint64_t now) {
@@ -259,7 +267,7 @@ void addConfigSnapshot(JsonObject config) {
     config["reference_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["email_events_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["vibration_supported"] = SPT_VIBRATION_ENABLED != 0;
-    if (diagnostic) config["distances_mm"] = nullptr;
+    if (diagnostic || !HasMeasuredDistances) config["distances_mm"] = nullptr;
     else {
         JsonArray distances = config["distances_mm"].to<JsonArray>();
         for (float distance : DistancesMm) distances.add(distance);
@@ -397,9 +405,9 @@ void receipt(const uint8_t *payload, unsigned int length) {
     JsonDocument doc;
     if (deserializeJson(doc, payload, length) || doc["schema_version"].as<JsonVariantConst>() != 2 ||
         doc["device_id"] != DeviceId || doc["boot_id"] != bootId || doc["status"] != "stored") return;
-    if (pendingTelemetry && doc["session_id"] == pendingTelemetrySession && doc["message_id"] == pendingTelemetryId) {
-        acknowledgeProcessedCluster();
-        pendingTelemetry = false;
+    if (pendingTelemetryCount && doc["session_id"] == pendingTelemetrySession && doc["message_id"] == pendingTelemetryId) {
+        acknowledgeProcessedClusters(pendingTelemetryCount);
+        pendingTelemetryCount = 0;
         pendingTelemetryAttempt = 0;
         pendingTelemetryId[0] = '\0';
         stateDirty = true;
@@ -428,6 +436,14 @@ void summary(uint64_t end, bool final) {
     doc["is_final"] = final;
     JsonArray histogram = doc["histogram_ms"].to<JsonArray>();
     for (uint8_t index = 0; index < 6; ++index) histogram.add(measurement.histogramMs[index]);
+    if (referenceMode && measurement.validMetricMs > 0) {
+        JsonObject stats = doc["deviation_stats"].to<JsonObject>();
+        stats["metric"] = "upper_reference_deviation";
+        stats["reference_rev"] = storedReference.referenceRev;
+        stats["threshold_deg"] = measurement.thresholdDeg;
+        stats["above_threshold_ms"] = measurement.aboveThresholdMs;
+        stats["posture_event_count"] = measurement.postureEventCount;
+    }
     if (!enqueue(SummaryTopic, doc, final)) Serial.println(final ? "Final summary queue failure" : "Skipped intermediate summary: outbox full");
     lastSummaryAt = end;
 }
@@ -510,38 +526,33 @@ void ensureVibrationStopCommand() {
     stopVibrationCommandSent = xQueueSend(processingQueues.vibration.commands, &stop, 0) == pdTRUE;
 }
 
-void sendTelemetry(uint64_t now) {
-    if (!pendingTelemetry || !mqtt.connected()) return;
-    if (pendingTelemetryAttempt) {
-        if (!clusterRetryDue(now, pendingTelemetryAttempt)) return;
-    } else if (!firstClusterPublishDue(now, lastTelemetryAt, publishIntervalMs)) return;
-    pendingTelemetryAttempt = now;
-    JsonDocument doc;
-    envelope(doc, pendingTelemetryCluster.timeUs);
+void telemetryFrame(JsonObject doc, const SensorCluster &cluster, uint64_t sequence) {
+    envelope(doc, cluster.timeUs);
     doc["session_id"] = pendingTelemetrySession;
-    doc["message_id"] = pendingTelemetryId;
-    doc["sample_seq"] = pendingTelemetryCluster.sampleSeq;
-    doc["sample_seq_first"] = pendingTelemetryCluster.firstSampleSeq;
-    doc["telemetry_seq"] = pendingTelemetrySeq;
-    doc["cluster_start_mono_us"] = pendingTelemetryCluster.startUs;
-    doc["cluster_end_mono_us"] = pendingTelemetryCluster.timeUs;
-    doc["sample_count"] = pendingTelemetryCluster.sampleCount;
-    doc["sample_gap_before"] = pendingTelemetryCluster.gapBefore;
+    char frameId[64];
+    snprintf(frameId, sizeof(frameId), "cl_%s_%llu", bootId, static_cast<unsigned long long>(cluster.sampleSeq));
+    doc["message_id"] = String(frameId);
+    doc["sample_seq"] = cluster.sampleSeq;
+    doc["sample_seq_first"] = cluster.firstSampleSeq;
+    doc["telemetry_seq"] = sequence;
+    doc["cluster_start_mono_us"] = cluster.startUs;
+    doc["cluster_end_mono_us"] = cluster.timeUs;
+    doc["sample_count"] = cluster.sampleCount;
+    doc["sample_gap_before"] = cluster.gapBefore;
     JsonArray validCounts = doc["sensor_valid_count"].to<JsonArray>();
-    for (uint8_t count : pendingTelemetryCluster.validCount) validCounts.add(count);
-    JsonObject root = doc.as<JsonObject>();
-    revisions(root);
-    angles(root, pendingTelemetryCluster);
+    for (uint8_t count : cluster.validCount) validCounts.add(count);
+    revisions(doc);
+    angles(doc, cluster);
     SpineCurve curve;
-    const bool measurementValid = hasCompleteMeasurement(pendingTelemetryCluster);
-    const bool curveValid = !diagnostic && buildSpineCurve(pendingTelemetryCluster, DistancesMm, curve);
+    const bool measurementValid = hasCompleteMeasurement(cluster);
+    const bool curveValid = !diagnostic && HasMeasuredDistances && buildSpineCurve(cluster, DistancesMm, curve);
     doc["curve_valid"] = curveValid;
     doc["measurement_valid"] = measurementValid;
-    doc["metric_valid"] = pendingTelemetryCluster.metricValid && measurementValid;
-    if (pendingTelemetryCluster.metricValid && measurementValid) {
+    doc["metric_valid"] = cluster.metricValid && measurementValid;
+    if (cluster.metricValid && measurementValid) {
         JsonObject deviation = doc["deviation"].to<JsonObject>();
         deviation["metric"] = "upper_reference_deviation";
-        deviation["value_deg"] = pendingTelemetryCluster.deviation;
+        deviation["value_deg"] = cluster.deviation;
     } else doc["deviation"] = nullptr;
     if (!curveValid) doc["curve"] = nullptr;
     else {
@@ -557,10 +568,23 @@ void sendTelemetry(uint64_t now) {
         JsonArray kappa = geometry["kappa_per_mm"].to<JsonArray>();
         for (double value : curve.kappaPerMm) kappa.add(value);
     }
-    if (publish(DataTopic, doc)) {
-        lastTelemetryAt = now;
-        sourceGap = false;
+}
+
+void sendTelemetry(uint64_t now) {
+    if (!pendingTelemetryCount || !mqtt.connected()) return;
+    if (pendingTelemetryAttempt) {
+        if (!clusterRetryDue(now, pendingTelemetryAttempt)) return;
+    } else if (phase != Phase::Stopping && !firstClusterPublishDue(now, lastTelemetryAt, publishIntervalMs)) return;
+    pendingTelemetryAttempt = now;
+    JsonDocument batch;
+    envelope(batch, pendingTelemetryClusters[pendingTelemetryCount - 1].timeUs);
+    batch["session_id"] = pendingTelemetrySession;
+    batch["message_id"] = pendingTelemetryId;
+    JsonArray frames = batch["frames"].to<JsonArray>();
+    for (uint8_t offset = 0; offset < pendingTelemetryCount; ++offset) {
+        telemetryFrame(frames.add<JsonObject>(), pendingTelemetryClusters[offset], pendingTelemetrySeq + offset);
     }
+    if (publish(DataTopic, batch)) lastTelemetryAt = now;
 }
 
 void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t now) {
@@ -578,7 +602,7 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         if (!strcmp(mode, "reference") && (!referenceAvailable || diagnostic ||
             strcmp(storedReference.calibrationRev, CalibrationRev) || strcmp(storedReference.geometryRev, geometryRev)))
             return acknowledge(command, "rejected", "REFERENCE_REQUIRED");
-        if (pendingTelemetry || !outboxFree()) return acknowledge(command, "rejected", "OUTBOX_FULL");
+        if (pendingTelemetryCount || !outboxFree()) return acknowledge(command, "rejected", "OUTBOX_FULL");
         const uint32_t timeout = doc["preflight_timeout_ms"] | 5000u;
         if (timeout < 250 || timeout > 5000) return acknowledge(command, "rejected", "INVALID_COMMAND");
         const JsonVariantConst email = doc["email_alert"];
@@ -604,6 +628,7 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         if (phase != Phase::Running || strcmp(command.session, sessionId))
             return acknowledge(command, "rejected", "SESSION_MISMATCH");
         phase = Phase::Stopping;
+        stopRequestedUs = now;
         sampleGeneration.store(0);
         ProcessingControl stopMetric = {};
         stopMetric.type = ProcessingControlType::StopSessionMetric;
@@ -801,7 +826,7 @@ void processVibrationResults() {
 
     VibrationResult result = {};
     while (xQueueReceive(processingQueues.vibration.results, &result, 0) == pdTRUE) {
-        if (result.type == VibrationResultType::AutomaticPulseEnded) {
+        if (result.type == VibrationResultType::AutomaticReminderEnded) {
             if (!enqueueReminderEvent(result)) {
                 queuedReminderEvent = result;
                 pendingReminderEvent = true;
@@ -898,13 +923,17 @@ void setupMQTT(const ProcessingQueues &queues) {
     diagnostic = !SPT_MOUNTING_CONFIRMED || !usesMultiplexer();
     uint32_t geometryHash = 2166136261u;
     for (uint8_t channel : SensorChannels) geometryHash = (geometryHash ^ channel) * 16777619u;
-    if (!diagnostic) {
+    if (!diagnostic && HasMeasuredDistances) {
         for (float distance : DistancesMm) {
             uint32_t bits;
             memcpy(&bits, &distance, sizeof(bits));
             geometryHash = (geometryHash ^ bits) * 16777619u;
         }
-    } else geometryHash = (geometryHash ^ (usesMultiplexer() ? 8 : DirectSensorIndex)) * 16777619u;
+    } else {
+        // Keep reference revisions distinct for diagnostic and equal-spacing layouts.
+        const uint8_t layout = !diagnostic ? 9 : usesMultiplexer() ? 8 : DirectSensorIndex;
+        geometryHash = (geometryHash ^ layout) * 16777619u;
+    }
     snprintf(geometryRev, sizeof(geometryRev), "geometry_%08lx", static_cast<unsigned long>(geometryHash));
     snprintf(configRev, sizeof(configRev), "cfg_%s_%08lx", diagnostic ? "bench" : "mounted", static_cast<unsigned long>(geometryHash));
     referenceAvailable = false;
@@ -929,7 +958,7 @@ void setupMQTT(const ProcessingQueues &queues) {
     network.setCACert(SPT_MQTT_CA_CERT);
     network.setHandshakeTimeout(5);
 #endif
-    if (!mqtt.setBufferSize(2048)) {
+    if (!mqtt.setBufferSize(MqttPayloadSize + 96)) {
         credentialsReady = false;
         Serial.println("MQTT buffer allocation failed");
         return;
@@ -942,28 +971,29 @@ void setupMQTT(const ProcessingQueues &queues) {
     nextWifi = monoUs() + RetryUs;
 }
 
-void handleSensorCluster(const SensorCluster &cluster) {
+bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed) {
     latestFrame = static_cast<const SensorFrame &>(cluster);
     const SensorFrame &frame = cluster;
     if (phase == Phase::Preflight) {
         const uint64_t now = monoUs();
-        if (cluster.startUs < commandAt || now >= preflightEnd || !fresh(frame, now)) return;
-        const bool valid = diagnostic ? hasValidSensor(frame) : hasCompleteMeasurement(frame);
+        if (cluster.startUs < commandAt || now >= preflightEnd || !fresh(frame, now)) return false;
+        const bool requireComplete = referenceMode || (!diagnostic && HasMeasuredDistances);
+        const bool valid = requireComplete ? hasCompleteMeasurement(frame) : hasValidSensor(frame);
         if (!valid) {
             stableSince = 0;
-            return;
+            return false;
         }
         if (!stableSince || cluster.gapBefore || cluster.firstSampleSeq != stableLastSeq + 1 ||
             frame.timeUs - stableLastTime > MaxSampleGapUs) stableSince = cluster.startUs;
         stableLastSeq = frame.sampleSeq;
         stableLastTime = frame.timeUs;
-        if (frame.timeUs - stableSince < PreflightStableUs) return;
+        if (frame.timeUs - stableSince < PreflightStableUs) return false;
         measurement = {};
         measurement.startedUs = frame.timeUs;
+        measurement.thresholdDeg = reminderConfig.triggerDeg;
         gapStartedUs = 0;
         lastSummaryAt = measurement.startedUs;
         telemetrySeq = 0;
-        sourceGap = false;
         lastTelemetryAt = 0;
         const uint32_t nextGeneration = runningGeneration + 1;
         ProcessingControl activate = {};
@@ -982,7 +1012,7 @@ void handleSensorCluster(const SensorCluster &cluster) {
             stateDirty = true;
             acknowledge(*preflightCommand, "rejected", "PROCESSOR_BUSY");
             preflightCommand = nullptr;
-            return;
+            return false;
         }
         runningGeneration = nextGeneration;
         sampleGeneration.store(runningGeneration);
@@ -991,8 +1021,8 @@ void handleSensorCluster(const SensorCluster &cluster) {
         acknowledge(*preflightCommand, "applied", nullptr, measurement.startedUs);
         preflightCommand = nullptr;
     }
-    if ((phase != Phase::Running && phase != Phase::Stopping) || frame.sessionGeneration != runningGeneration) return;
-    SensorCluster processed = cluster;
+    if ((phase != Phase::Running && phase != Phase::Stopping) || frame.sessionGeneration != runningGeneration) return false;
+    processed = cluster;
     processed.metricValid = referenceMode && !diagnostic && referenceAvailable && hasCompleteMeasurement(processed) &&
         !strcmp(storedReference.calibrationRev, CalibrationRev) && !strcmp(storedReference.geometryRev, geometryRev);
     if (processed.metricValid) {
@@ -1008,30 +1038,48 @@ void handleSensorCluster(const SensorCluster &cluster) {
     const uint64_t previousUs = measurement.previousUs;
     const bool previousComplete = measurement.previousComplete;
     bool newGap = false;
-    if (!measurement.record(processed, newGap)) return;
-    sourceGap = sourceGap || newGap;
+    if (!measurement.record(processed, newGap)) return false;
     if (newGap || !measurement.previousComplete) {
         if (!gapStartedUs) gapStartedUs = previousUs ? previousUs : measurement.startedUs;
     } else if (previousComplete) closeGap(previousUs, "recovered");
-    if (pendingTelemetry) return;
-    pendingTelemetryCluster = processed;
-    pendingTelemetryCluster.gapBefore = pendingTelemetryCluster.gapBefore || newGap || sourceGap;
-    snprintf(pendingTelemetryId, sizeof(pendingTelemetryId), "cl_%s_%llu", bootId,
-        static_cast<unsigned long long>(processed.sampleSeq));
-    strcpy(pendingTelemetrySession, sessionId);
-    pendingTelemetrySeq = ++telemetrySeq;
-    pendingTelemetryAttempt = 0;
-    pendingTelemetry = true;
+    processed.gapBefore = processed.gapBefore || newGap;
+    return true;
 }
 
-void finishStop(uint64_t now) {
-    if (phase != Phase::Stopping || !stopCommand || !stopFlushDone || pendingTelemetry ||
+void collectTelemetry(uint64_t now) {
+    if (pendingTelemetryCount) return;
+    SensorCluster cluster;
+    if (!peekProcessedCluster(cluster)) return;
+    SensorCluster tail;
+    if (phase == Phase::Running && cluster.sessionGeneration == runningGeneration &&
+        !peekProcessedCluster(tail, TelemetryBatchMax - 1) &&
+        (now < cluster.timeUs || now - cluster.timeUs < TelemetryBatchWaitUs)) return;
+
+    while (pendingTelemetryCount < TelemetryBatchMax && peekProcessedCluster(cluster, pendingTelemetryCount)) {
+        if (!handleSensorCluster(cluster, pendingTelemetryClusters[pendingTelemetryCount])) {
+            if (!pendingTelemetryCount) acknowledgeProcessedClusters();
+            break;
+        }
+        ++pendingTelemetryCount;
+    }
+    if (!pendingTelemetryCount) return;
+    snprintf(pendingTelemetryId, sizeof(pendingTelemetryId), "batch_%s_%llu", bootId,
+        static_cast<unsigned long long>(pendingTelemetryClusters[0].sampleSeq));
+    strcpy(pendingTelemetrySession, sessionId);
+    pendingTelemetrySeq = telemetrySeq + 1;
+    telemetrySeq += pendingTelemetryCount;
+    pendingTelemetryAttempt = 0;
+}
+
+void finishStop() {
+    if (phase != Phase::Stopping || !stopCommand || !stopFlushDone || pendingTelemetryCount ||
         pendingReminderEvent || pendingEmailEvent.qualifiedUs || uxQueueMessagesWaiting(processingQueues.emailAlerts) ||
         !vibrationStopDone || !processedClustersEmpty()) return;
-    if (!gapStartedUs && (!measurement.previousComplete || now - measurement.previousUs > MaxSampleGapUs))
+    const uint64_t end = max(stopRequestedUs, measurement.previousUs);
+    if (!gapStartedUs && (!measurement.previousComplete || end - measurement.previousUs > MaxSampleGapUs))
         gapStartedUs = measurement.previousUs ? measurement.previousUs : measurement.startedUs;
-    closeGap(now, "session_stop");
-    summary(now, true);
+    closeGap(end, "session_stop");
+    summary(end, true);
     strcpy(lastClosedSession, sessionId);
     *sessionId = '\0';
     phase = Phase::Idle;
@@ -1077,19 +1125,13 @@ void loopMQTT() {
         stopFlushSent = xQueueSend(processingQueues.controls, &flush, 0) == pdTRUE;
     }
     if (phase == Phase::Stopping) ensureVibrationStopCommand();
-    if (!pendingTelemetry) {
-        SensorCluster cluster;
-        if (peekProcessedCluster(cluster)) {
-            handleSensorCluster(cluster);
-            if (!pendingTelemetry) acknowledgeProcessedCluster();
-        }
-    }
+    collectTelemetry(now);
     queuePendingEmailEvent();
-    finishStop(now);
-    if (phase == Phase::Running && now - lastSummaryAt >= 5000000 && measurement.previousUs > lastSummaryAt)
+    finishStop();
+    if (phase == Phase::Running && measurement.previousUs >= lastSummaryAt + 5000000)
         summary(measurement.previousUs, false);
     if (!mqtt.connected()) return;
     if (stateDirty || now - lastStateAt >= HeartbeatUs) publishState(now);
-    if (pendingTelemetry) sendTelemetry(now);
+    if (pendingTelemetryCount) sendTelemetry(now);
     sendOutbox(now);
 }

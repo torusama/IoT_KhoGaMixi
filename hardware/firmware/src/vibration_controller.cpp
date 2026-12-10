@@ -5,6 +5,8 @@
 namespace {
 constexpr uint64_t MaxMetricGapUs = 250000;
 constexpr uint32_t MaxReminderDurationMs = 3600000;
+constexpr uint64_t ReminderPulseGapUs = 120000;
+constexpr uint8_t ReminderPulseCount = 5;
 }
 
 bool validReminderConfig(const ReminderConfig &config) {
@@ -27,42 +29,21 @@ bool VibrationController::configure(const ReminderConfig &config, uint64_t nowUs
 }
 
 void VibrationController::observe(const ReminderMetric &metric, uint64_t actuationUs) {
+    const uint64_t nowUs = actuationUs ? actuationUs : metric.timeUs;
     if (!metric.sessionActive || !metric.metricValid || metric.gap || !isfinite(metric.deviationDeg) ||
         metric.deviationDeg < 0 || metric.deviationDeg > 180) {
-        badSinceUs_ = 0;
+        clearAutomaticReminder(nowUs);
         lastMetricUs_ = 0;
-        trackingBad_ = false;
-        automaticPulseUntilUs_ = 0;
-        automaticPulseStartedUs_ = 0;
-        automaticPeakDeg_ = 0;
         testPulseUntilUs_ = 0;
         return;
     }
 
-    if (lastMetricUs_ && (metric.timeUs <= lastMetricUs_ || metric.timeUs - lastMetricUs_ >= MaxMetricGapUs)) {
-        badSinceUs_ = 0;
-        trackingBad_ = false;
-        automaticPulseUntilUs_ = 0;
-        automaticPulseStartedUs_ = 0;
-        automaticPeakDeg_ = 0;
-    }
+    if (lastMetricUs_ && (metric.timeUs <= lastMetricUs_ || metric.timeUs - lastMetricUs_ >= MaxMetricGapUs))
+        clearAutomaticReminder(nowUs);
     lastMetricUs_ = metric.timeUs;
 
-    if (!config_.enabled) {
-        badSinceUs_ = 0;
-        trackingBad_ = false;
-        automaticPulseUntilUs_ = 0;
-        automaticPulseStartedUs_ = 0;
-        automaticPeakDeg_ = 0;
-        return;
-    }
-
-    if (metric.deviationDeg <= config_.releaseDeg) {
-        badSinceUs_ = 0;
-        trackingBad_ = false;
-        automaticPulseUntilUs_ = 0;
-        automaticPulseStartedUs_ = 0;
-        automaticPeakDeg_ = 0;
+    if (!config_.enabled || metric.deviationDeg <= config_.releaseDeg) {
+        clearAutomaticReminder(nowUs);
         return;
     }
 
@@ -73,53 +54,74 @@ void VibrationController::observe(const ReminderMetric &metric, uint64_t actuati
     if (!trackingBad_ || metric.timeUs < badSinceUs_ ||
         metric.timeUs - badSinceUs_ < uint64_t(config_.holdMs) * 1000) return;
 
-    const uint64_t nowUs = actuationUs ? actuationUs : metric.timeUs;
-    if (automaticPulseActive(nowUs)) automaticPeakDeg_ = fmaxf(automaticPeakDeg_, metric.deviationDeg);
-    const bool cooldownElapsed = !lastPulseUs_ ||
-        (nowUs >= lastPulseUs_ && nowUs - lastPulseUs_ >= uint64_t(config_.cooldownMs) * 1000);
-    if (cooldownElapsed && nowUs >= automaticPulseUntilUs_ && nowUs >= testPulseUntilUs_) {
-        automaticPulseStartedUs_ = nowUs;
-        automaticPulseUntilUs_ = nowUs + uint64_t(config_.pulseMs) * 1000;
+    if (automaticReminderActive(nowUs)) automaticPeakDeg_ = fmaxf(automaticPeakDeg_, metric.deviationDeg);
+    if (nowUs >= nextReminderUs_ && nowUs >= testPulseUntilUs_) {
+        const uint64_t pulseUs = uint64_t(config_.pulseMs) * 1000;
+        const uint64_t seriesDurationUs = ReminderPulseCount * pulseUs + (ReminderPulseCount - 1) * ReminderPulseGapUs;
+        automaticReminderStartedUs_ = nowUs;
+        automaticReminderUntilUs_ = nowUs + seriesDurationUs;
         automaticPeakDeg_ = metric.deviationDeg;
-        lastPulseUs_ = nowUs;
+        nextReminderUs_ = automaticReminderUntilUs_ + reminderRestUs();
     }
 }
 
 bool VibrationController::testPulse(uint32_t durationMs, uint64_t nowUs) {
-    if (durationMs < MinTestPulseMs || durationMs > MaxTestPulseMs || motorOn(nowUs)) return false;
+    if (durationMs < MinTestPulseMs || durationMs > MaxTestPulseMs ||
+        automaticReminderActive(nowUs) || nowUs < testPulseUntilUs_) return false;
     testPulseUntilUs_ = nowUs + uint64_t(durationMs) * 1000;
     return true;
 }
 
-void VibrationController::stop(uint64_t) {
+void VibrationController::clearAutomaticReminder(uint64_t nowUs) {
+    if (automaticReminderActive(nowUs)) nextReminderUs_ = nowUs + reminderRestUs();
     badSinceUs_ = 0;
-    lastMetricUs_ = 0;
-    lastPulseUs_ = 0;
-    automaticPulseUntilUs_ = 0;
-    automaticPulseStartedUs_ = 0;
-    testPulseUntilUs_ = 0;
+    automaticReminderUntilUs_ = 0;
+    automaticReminderStartedUs_ = 0;
     automaticPeakDeg_ = 0;
     trackingBad_ = false;
 }
 
+void VibrationController::stop(uint64_t nowUs) {
+    clearAutomaticReminder(nowUs);
+    lastMetricUs_ = 0;
+    nextReminderUs_ = 0;
+    testPulseUntilUs_ = 0;
+}
+
 void VibrationController::expire(uint64_t nowUs) {
-    if (automaticPulseUntilUs_ && nowUs >= automaticPulseUntilUs_) automaticPulseUntilUs_ = 0;
+    if (automaticReminderUntilUs_ && nowUs >= automaticReminderUntilUs_) {
+        automaticReminderUntilUs_ = 0;
+        nextReminderUs_ = nowUs + reminderRestUs();
+    }
+    if (automaticReminderActive(nowUs) && nowUs >= lastMetricUs_ + MaxMetricGapUs) clearAutomaticReminder(nowUs);
     if (testPulseUntilUs_ && nowUs >= testPulseUntilUs_) testPulseUntilUs_ = 0;
 }
 
+uint64_t VibrationController::reminderRestUs() const {
+    const uint64_t cooldownUs = uint64_t(config_.cooldownMs) * 1000;
+    return cooldownUs > ReminderPulseGapUs ? cooldownUs : ReminderPulseGapUs;
+}
+
 bool VibrationController::motorOn(uint64_t nowUs) const {
-    return nowUs < automaticPulseUntilUs_ || nowUs < testPulseUntilUs_;
+    if (nowUs < testPulseUntilUs_) return true;
+    if (!automaticReminderActive(nowUs)) return false;
+    const uint64_t pulseUs = uint64_t(config_.pulseMs) * 1000;
+    return (nowUs - automaticReminderStartedUs_) % (pulseUs + ReminderPulseGapUs) < pulseUs;
 }
 
-bool VibrationController::automaticPulseActive(uint64_t nowUs) const {
-    return nowUs < automaticPulseUntilUs_;
+bool VibrationController::automaticReminderActive(uint64_t nowUs) const {
+    return nowUs >= automaticReminderStartedUs_ && nowUs < automaticReminderUntilUs_;
 }
 
-uint64_t VibrationController::automaticPulseStartedUs() const { return automaticPulseStartedUs_; }
+uint64_t VibrationController::automaticReminderStartedUs() const { return automaticReminderStartedUs_; }
 float VibrationController::automaticPeakDeg() const { return automaticPeakDeg_; }
 
-uint64_t VibrationController::nextDeadlineUs() const {
-    if (!automaticPulseUntilUs_) return testPulseUntilUs_;
-    if (!testPulseUntilUs_) return automaticPulseUntilUs_;
-    return automaticPulseUntilUs_ < testPulseUntilUs_ ? automaticPulseUntilUs_ : testPulseUntilUs_;
+uint64_t VibrationController::nextDeadlineUs(uint64_t nowUs) const {
+    if (!automaticReminderActive(nowUs)) return testPulseUntilUs_;
+    const uint64_t pulseUs = uint64_t(config_.pulseMs) * 1000;
+    const uint64_t periodUs = pulseUs + ReminderPulseGapUs;
+    const uint64_t phaseUs = (nowUs - automaticReminderStartedUs_) % periodUs;
+    const uint64_t nextEdgeUs = nowUs - phaseUs + (phaseUs < pulseUs ? pulseUs : periodUs);
+    const uint64_t freshnessDeadlineUs = lastMetricUs_ + MaxMetricGapUs;
+    return freshnessDeadlineUs < nextEdgeUs ? freshnessDeadlineUs : nextEdgeUs;
 }

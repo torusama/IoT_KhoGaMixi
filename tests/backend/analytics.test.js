@@ -150,6 +150,30 @@ test('F04 before/after uses two continuous weighted windows and excludes motor d
   const {s,frames,event}=vibrationFixture(),out=analyzeVibrations(s,frames,[event,event]);
   assert.equal(out.eligibleCount,1);assert.equal(out.before,20);assert.equal(out.after,5);assert.equal(out.delta,-15);assert.equal(out.distribution.decreased,1);
 });
+test('F04 starts the after window after the final pulse of a reminder', () => {
+  const { r, s, frames, event } = vibrationFixture();
+  const duringMotor = frames.map(sample => sample.t_mono_us >= 16500000 && sample.t_mono_us < 16900000
+    ? frame(r, (sample.t_mono_us - s.startUs) / 1000, [62, 22, 12, 5]) : sample);
+  const out = analyzeVibrations(s, duringMotor, [{ ...event, ended_at_mono_us: 16900000 }]);
+  assert.equal(out.eligibleCount, 1);
+  assert.equal(out.after, 5);
+});
+test('consecutive reminders persist only their own analysis window on arrival', async () => {
+  const { r, frames, event } = vibrationFixture();
+  const store = await new FileStore().init();
+  const writes = [];
+  const recorder = new AnalyticsRecorder(store, async updates => {
+    writes.push(Object.keys(updates));
+    await store.update(updates);
+  });
+  await recorder.record(r, frames[0]);
+  const root = `sessions/${r.meta.session_id}/analytics_v1/event_windows`;
+  await recorder.event(r, event);
+  await recorder.event(r, { ...event, event_id: 'second' });
+  assert.deepEqual(writes, [[`${root}/auto`], [`${root}/second`]]);
+  await recorder.close();
+  assert.deepEqual(Object.keys(await store.get(root)), ['auto', 'second']);
+});
 test('F04 excludes manual/test motors from the automatic population',()=>{
   const {s,frames,event}=vibrationFixture();const out=analyzeVibrations(s,frames,[{...event,origin:'manual'},{...event,event_id:'test',origin:'test'}]);assert.equal(out.items.length,0);
 });

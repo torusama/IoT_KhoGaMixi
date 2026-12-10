@@ -67,6 +67,7 @@ bool MeasurementTime::record(const SensorFrame &frame, bool &gapBefore) {
     previousSeq = frame.sampleSeq;
     previousComplete = complete;
     previousMetricValid = false;
+    previousIntervalAboveThreshold = false;
     return true;
 }
 
@@ -77,13 +78,20 @@ bool MeasurementTime::record(const SensorCluster &cluster, bool &gapBefore) {
         (cluster.firstSampleSeq != previousSeq + 1 || cluster.timeUs - previousUs > MaxSampleGapUs));
     if (previousSeq && previousComplete && complete && !gapBefore)
         validMs += elapsedMs(cluster.timeUs) - elapsedMs(previousUs);
+    bool intervalAboveThreshold = false;
     if (previousSeq && previousMetricValid && complete && cluster.metricValid && !gapBefore) {
         const uint64_t interval = elapsedMs(cluster.timeUs) - elapsedMs(previousUs);
         validMetricMs += interval;
         const uint8_t bin = previousDeviation < 5 ? 0 : previousDeviation < 10 ? 1 :
             previousDeviation < 15 ? 2 : previousDeviation < 20 ? 3 : previousDeviation < 25 ? 4 : 5;
         histogramMs[bin] += interval;
+        intervalAboveThreshold = interval > 0 && previousDeviation >= thresholdDeg;
+        if (intervalAboveThreshold) {
+            aboveThresholdMs += interval;
+            if (!previousIntervalAboveThreshold) ++postureEventCount;
+        }
     }
+    previousIntervalAboveThreshold = intervalAboveThreshold;
     previousUs = cluster.timeUs;
     previousSeq = cluster.sampleSeq;
     previousComplete = complete;

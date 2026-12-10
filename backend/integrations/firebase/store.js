@@ -119,7 +119,15 @@ class FirebaseStore {
     query = orderBy ? query.orderByChild(orderBy) : query.orderByKey();
     if (equalTo !== undefined) query = query.equalTo(equalTo);
     else if (before) query = query.endBefore(before);
-    return decode((await this.wait(query.limitToLast(limit).get())).val()) || {};
+    query = query.limitToLast(limit);
+    let snapshot;
+    try { snapshot = await this.wait(query.get()); }
+    catch (error) {
+      if (!orderBy || !/\bIndex not defined\b/i.test(error.message)) throw error;
+      // Firebase's listener can apply the same query locally when an index is unavailable.
+      snapshot = await this.wait(query.once('value'));
+    }
+    return decode(snapshot.val()) || {};
   }
   async update(updates) {
     for (const key of Object.keys(updates)) parts(key);

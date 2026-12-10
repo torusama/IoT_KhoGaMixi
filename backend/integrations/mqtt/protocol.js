@@ -6,7 +6,7 @@ const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
 const TYPES = ['state', 'ack', 'data', 'summary', 'event'];
 const DEFAULT_REMINDER_CONFIG = Object.freeze({
-  enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200
+  enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 120000, pulse_ms: 200
 });
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 function id(value, label = 'id') { assert(typeof value === 'string' && ID.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value), 'INVALID_MESSAGE', `Invalid ${label}`); return value; }
@@ -57,7 +57,9 @@ function configSnapshot(value) {
   if (value.diagnostic_only === true) {
     assert(value.distances_mm === null && value.mounting_confirmed === false && value.reference_rev === null,
       'INVALID_CONFIG', 'Diagnostic configuration requires unconfirmed mounting and no geometry or reference');
-  } else array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
+  } else if (value.distances_mm !== null || value.mounting_confirmed !== true) {
+    array(value.distances_mm, 3, n => finite(n) && n > 0 && n <= 1000, 'distances_mm');
+  }
   array(value.sensor_map, 4, n => Number.isInteger(n) && n >= 0 && n < 8, 'sensor_map');
   assert(new Set(value.sensor_map).size === 4, 'INVALID_CONFIG', 'Duplicate sensor channels');
   assert(typeof value.mounting_confirmed === 'boolean', 'INVALID_CONFIG', 'Missing mounting confirmation');
@@ -99,6 +101,24 @@ function validateMessage(topic, raw) {
   const type = match[2];
   if (type === 'state' && message.online === false) return { type, message };
   integer(message.t_mono_us, 't_mono_us');
+  if (type === 'data' && message.frames !== undefined) {
+    id(message.session_id, 'session_id'); id(message.message_id, 'message_id');
+    assert(Array.isArray(message.frames) && message.frames.length >= 1 && message.frames.length <= 10,
+      'INVALID_MESSAGE', 'Expected one to ten telemetry clusters');
+    const ids = new Set();
+    let previous;
+    for (const frame of message.frames) {
+      assert(frame && frame.frames === undefined && frame.message_id && frame.boot_id === message.boot_id && frame.session_id === message.session_id,
+        'INVALID_MESSAGE', 'Batch frames must be clusters from the same boot and session');
+      validateMessage(topic, frame);
+      assert(!ids.has(frame.message_id) && (!previous || (frame.telemetry_seq === previous.telemetry_seq + 1 &&
+        frame.sample_seq_first > previous.sample_seq && frame.cluster_start_mono_us > previous.t_mono_us)),
+        'INVALID_MESSAGE', 'Batch frames must have distinct IDs and ordered samples');
+      ids.add(frame.message_id);
+      previous = frame;
+    }
+    return { type, message };
+  }
   if (message.ts_unix_ms != null) integer(message.ts_unix_ms, 'ts_unix_ms');
   if (message.started_at_mono_us != null) {
     integer(message.started_at_mono_us, 'started_at_mono_us');

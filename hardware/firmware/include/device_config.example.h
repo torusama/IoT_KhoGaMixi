@@ -13,9 +13,9 @@
 // Use the broker DNS name covered by the certificate in SPT_MQTT_HOST.
 // Optionally define SPT_MQTT_NTP_SERVER for the clock used by TLS.
 
-// Keep false for bench tests. For a mounted device, enter the measured
-// P1–P2, P2–P3 and P3–P4 distances in millimetres before enabling it.
-#define SPT_MOUNTING_CONFIRMED false
+// Use false for bench tests. A wearable with four sensors can save and use
+// a reference with equal spacing. Enter all three distances only for geometry in mm.
+#define SPT_MOUNTING_CONFIRMED true
 #define SPT_DISTANCES_MM {0, 0, 0}
 #define SPT_TCA_CHANNELS {0, 1, 2, 3}
 // When no TCA is detected, a direct MPU is reported as P4 (index 3).

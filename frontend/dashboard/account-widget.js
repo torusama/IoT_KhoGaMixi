@@ -74,7 +74,6 @@ module.exports = {
     this.viewDeviceId = null;
     this.viewNotice = '';
     this.localReference = null;
-    this.displayDistances = null;
     if (!this.account || (!deviceId && !['History', 'Progress'].includes(this.page))) return;
     const uid = this.account.uid;
     const { BackendDashboard } = this.accountClasses();
@@ -92,7 +91,7 @@ module.exports = {
       }
     };
     this.accountAdapter = globalThis.Vue.markRaw(new BackendDashboard({
-      api, deviceId: this.page === 'History' ? undefined : deviceId || undefined
+      api, ...(this.page === 'History' ? { statusDeviceId: deviceId } : { deviceId: deviceId || undefined })
     }));
     void this.accountDispatch({ kind: 'tick' });
   },

@@ -33,6 +33,71 @@ test('connected diagnostic history displays a saved session without configured d
   assert.equal(state.historyDetails[sessionId].conditions, 'Chẩn đoán cảm biến · imu_pitch_v1');
 });
 
+test('connected history restores saved angle statistics and fetches earlier samples without rereading the report', async () => {
+  const sessionId = 'spt_cluster_history';
+  const frame = sample_seq => ({ sample_seq, sample_seq_first: sample_seq - 4, t_mono_us: sample_seq * 20000, pitch_deg: [null, 10, 15, 20] });
+  const keyframeReads = [];
+  let reportReads = 0;
+  const dashboard = new BackendDashboard({ api: {
+    async session() {
+      return { meta: { session_id: sessionId, started_at_ms: 1000, diagnostic_only: true }, summary: { valid_metric_ms: 0 } };
+    },
+    async trendSession(id) {
+      assert.equal(id, sessionId);
+      reportReads++;
+      return { angles: Array.from({ length: 7 }, (_, i) => ({ mean: i, min: i - 1, max: i + 1, weightMs: i === 2 ? 0 : 2000 })) };
+    },
+    async history(id, type, { before, limit }) {
+      if (type === 'events') return { items: [] };
+      assert.equal(limit, 200);
+      keyframeReads.push(before);
+      if (!before) return { items: [frame(15)], next_cursor: 'latest' };
+      if (before === 'latest') return { items: [frame(10)], next_cursor: 'older' };
+      return { items: [frame(5)], next_cursor: null };
+    }
+  } });
+  const result = await dashboard.handle({ kind: 'historyDetail', id: sessionId });
+  const detail = result.historyDetails[sessionId];
+  assert.deepEqual(detail.samples.map(sample => [sample.firstSeq, sample.seq]), [[6, 10], [11, 15]]);
+  assert.equal(detail.cursors.samples, 'older');
+  assert.deepEqual(detail.angleStats.pitch[0], { mean_deg: 0, min_deg: -1, max_deg: 1 });
+  assert.equal(detail.angleStats.pitch[2], null);
+  assert.equal(detail.angleStats.relative[2].mean_deg, 6);
+  assert.equal(detail.events, undefined);
+
+  const more = await dashboard.handle({ kind: 'historyDetail', id: sessionId, more: 'samples' });
+  assert.equal(more.historyDetails[sessionId].samples[0].seq, 5);
+  assert.deepEqual(more.historyDetails[sessionId].angleStats, detail.angleStats);
+  assert.deepEqual(keyframeReads, [undefined, 'latest', 'older']);
+  assert.equal(reportReads, 1);
+});
+
+test('account history shows the selected device status and opens saved sessions from another device', async () => {
+  const sessionId = 'spt_old_history';
+  const meta = { session_id: sessionId, device_id: 'previous_device', status: 'stopped', storage_status: 'saved' };
+  let connection = 'online';
+  const dashboard = new BackendDashboard({ statusDeviceId: 'esp32_01', api: {
+    async device(id) {
+      assert.equal(id, 'esp32_01');
+      return { connection };
+    },
+    async sessions(query) {
+      assert.equal(query.device_id, undefined);
+      return { items: [meta] };
+    },
+    async session() { return { meta }; },
+    async history() { return { items: [] }; }
+  } });
+
+  const connected = await dashboard.handle({ kind: 'tick' });
+  assert.equal(connected.connection, 'online');
+  assert.equal(connected.history[0].id, sessionId);
+  connection = 'offline';
+  assert.equal((await dashboard.handle({ kind: 'tick' })).connection, 'offline');
+  const detail = await dashboard.handle({ kind: 'historyDetail', id: sessionId });
+  assert.equal(detail.historyDetails[sessionId].saved, true);
+});
+
 test('connected dashboard only shows a running session while the device is online', async () => {
   const sessionId = 'spt_previous_session';
   const started = Date.UTC(2026, 10, 28);
@@ -92,4 +157,53 @@ test('connected dashboard only shows a running session while the device is onlin
   state = await poll();
   assert.equal(state.session, 'idle');
   assert.equal(state.history[0].status, 'Đã kết thúc');
+});
+
+test('connected dashboard keeps the last reading from the closing session and then uses idle readings', async () => {
+  const sessionId = 'spt_closing';
+  const telemetry = { session_id: sessionId, sensor_quality: ['OK', 'OK', 'OK', 'OK'], pitch_deg: [1, 2, 3, 4] };
+  const idleSample = { t_mono_us: 6990000, sensor_quality: ['OK', 'OK', 'MISSING', 'OK'], pitch_deg: [5, 6, null, 8] };
+  const device = { connection: 'online', state: { state: 'STOPPING', session_id: sessionId }, telemetry, telemetry_stale: false };
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', api: {
+    async device() { return device; },
+    async sessions() { return { items: [] }; }
+  } });
+
+  let state = await dashboard.handle({ kind: 'tick' });
+  assert.equal(state.session, 'stopping');
+  assert.deepEqual(state.sensorStatus, ['ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(state.pitch, telemetry.pitch_deg);
+
+  device.telemetry_stale = true;
+  state = await dashboard.handle({ kind: 'tick' });
+  assert.deepEqual(state.sensorStatus, ['ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(state.pitch, telemetry.pitch_deg);
+
+  device.telemetry = { ...telemetry, session_id: 'spt_previous' };
+  state = await dashboard.handle({ kind: 'tick' });
+  assert.deepEqual(state.sensorStatus, []);
+  assert.equal(state.pitch, null);
+
+  device.state = { state: 'IDLE', t_mono_us: 7000000, idle_sample: idleSample };
+  state = await dashboard.handle({ kind: 'tick' });
+  assert.equal(state.session, 'idle');
+  assert.deepEqual(state.sensorStatus, ['ok', 'ok', 'missing', 'ok']);
+  assert.deepEqual(state.pitch, idleSample.pitch_deg);
+});
+
+test('manual vibration sends one bounded pulse and confirms the device acknowledgement', async () => {
+  const sent = [];
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', api: {
+    async device() { return { connection: 'online', state: { state: 'IDLE', config: { vibration_supported: true } } }; },
+    async sessions() { return { items: [] }; },
+    async references() { return { items: [] }; },
+    async send(deviceId, command, fields) { sent.push({ deviceId, command, fields }); },
+    async command() { return { status: 'applied', payload: { command: 'TEST_VIBRATION' } }; }
+  } });
+  const connected = await dashboard.handle({ kind: 'tick' });
+  assert.equal(connected.vibrationSupported, true);
+  const tested = await dashboard.handle({ kind: 'command', command: 'TEST_VIBRATION' });
+  assert.deepEqual(sent, [{ deviceId: 'esp32_01', command: 'TEST_VIBRATION', fields: { duration_ms: 200 } }]);
+  assert.match(tested.notice, /ESP32 đã xác nhận/);
+  assert.equal(tested.pending, null);
 });
