@@ -104,7 +104,7 @@ test('F04 invalid filter dates and unavailable history do not create empty succe
 test('F04 Demo preview uses the same pipeline without writing to history',async()=>{
   const {previewReport}=require('../../backend/analytics/preview'),{DemoSession}=require('../../backend/analytics/demo-session');const start=dayStart('2026-12-02');
   const recorder=new DemoSession({id:'demo_one',start,reference:[0,0,0,0]});
-  [{t:start,pitch:[0,0,0,0]},{t:start+100,pitch:[20,0,0,0]},{t:start+200,pitch:[20,0,0,0]}].forEach(sample=>recorder.record(sample));
+  [{t:start,pitch:[0,0,0,0]},{t:start+100,pitch:[40,0,0,0]},{t:start+200,pitch:[40,0,0,0]}].forEach(sample=>recorder.record(sample));
   const first=JSON.parse(JSON.stringify(recorder.finish(start+200)));
   const out=await previewReport({sessions:[first],filters:{preset:'all',grouping:'session'}});
   assert.equal(out.storage,'memory');assert.equal(out.source,'simulated');assert.equal(out.current.totals.validMs,200);assert.equal(out.current.totals.aboveRate,50);assert.equal(out.preview,true);
@@ -113,7 +113,7 @@ test('F04 Demo preview uses the same pipeline without writing to history',async(
   second.record({t:start+1000,pitch:[5,0,0,0]});second.record({t:start+1100,pitch:[5,0,0,0]});
   const report=await previewReport({sessions:[first,second.finish(start+1100)],filters:{preset:'all',grouping:'session'}});
   assert.equal(report.current.rows.length,2);assert.equal(report.current.totals.validMs,300);
-  assert.ok(Math.abs(report.current.rows[0].angles[0].mean-10)<0.001);
+  assert.ok(Math.abs(report.current.rows[0].angles[0].mean-20)<0.001);
   assert.ok(Math.abs(report.current.rows[1].angles[0].mean-5)<0.001);
   assert.equal(report.angleTimeline,undefined);
   const daily=await previewReport({sessions:[first,second.finish(start+1100)],filters:{preset:'all',grouping:'day'}});
@@ -123,7 +123,7 @@ test('F04 Demo preview uses the same pipeline without writing to history',async(
 test('F04 Demo recorder excludes gaps, freezes the reference and retains the whole session',async()=>{
   const {DemoSession}=require('../../backend/analytics/demo-session'),{previewReport}=require('../../backend/analytics/preview');const start=dayStart('2026-12-02'),reference=[0,0,0,0];
   const recorder=new DemoSession({id:'demo_long',start,reference});reference[0]=100;
-  for(let i=0;i<=1200;i++)recorder.record({t:start+i*100,pitch:[20,0,0,0],gapBefore:i===500});
+  for(let i=0;i<=1200;i++)recorder.record({t:start+i*100,pitch:[40,0,0,0],gapBefore:i===500});
   const record=recorder.finish(start+120000);
   assert.equal(record.final.valid_measurement_ms,119900);
   assert.equal(record.config_snapshot.reference.pitch_deg[0],0);

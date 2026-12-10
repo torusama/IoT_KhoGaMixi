@@ -80,9 +80,9 @@ ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend x
 
 Firmware mặc định dùng GPIO25, active HIGH: `SPT_VIBRATION_PIN` và `SPT_VIBRATION_ACTIVE_HIGH` có thể override trong `device_config.local.h`; đặt `SPT_VIBRATION_ENABLED=0` để công bố không hỗ trợ. Nối GND chung, chân IN vào GPIO25, và VCC theo thông số module 3–5.3 V. Xác nhận IN nhận mức logic 3.3 V của ESP32. Không cấp dòng motor từ GPIO; module phải có tầng driver phù hợp hoặc dùng driver/nguồn ngoài theo tài liệu phần cứng.
 
-`SET_REMINDER` mặc định dùng ngưỡng 15°, ngưỡng nhả 10° và thời gian chờ 30 giây. Mỗi lần nhắc có năm nhịp 200 ms, nghỉ 120 ms giữa các nhịp. Sau khi cụm rung kết thúc, motor nghỉ ít nhất 2 phút trước lần nhắc tiếp theo. Firmware ghi và đọc lại cấu hình trong NVS trước khi xác nhận. Chỉ bật nhắc rung khi có mốc hợp lệ. `TEST_VIBRATION` phát một nhịp 20–1000 ms và lệnh gửi lại với cùng ID chỉ thực hiện một lần. Mẫu không hợp lệ, khoảng mất mẫu hoặc STOP đặt lại bộ đếm và dừng rung. Firmware lưu một sự kiện cho mỗi lần nhắc, rồi gửi lại cùng ID đến khi backend xác nhận lưu. STOP đợi sự kiện được xếp vào hàng đợi trước khi xác nhận.
+`SET_REMINDER` mặc định tắt với trigger 15°, release 10°, hold 30000 ms, cooldown 120000 ms và pulse 200 ms. Cấu hình mới được ghi/đọc xác nhận từ NVS trước ACK applied; chỉ bật reminder khi có reference hợp lệ. Mỗi lần nhắc tự động gồm năm nhịp 200 ms, nghỉ 120 ms giữa nhịp; sau cụm rung, motor nghỉ ít nhất cooldown. `TEST_VIBRATION` phát xung hữu hạn 20–2000 ms; retry cùng command ID không tạo xung thứ hai. Auto reminder dùng metric RMS, không chờ MQTT receipt; metric invalid, gap hoặc STOP reset bộ đếm và dừng rung. Sau mỗi xung, firmware xếp reminder event vào outbox và retry cùng message ID đến receipt `stored`; STOP đợi event được xếp hàng trước ACK applied.
 
-Để thử rung tự động trên bàn, gửi [cấu hình kiểm thử qua API](api.md) với ngưỡng 5°, ngưỡng nhả 4° và thời gian chờ 0 ms. Sau khi thử, lưu lại cấu hình sử dụng thường ngày.
+Để thử rung tự động trên bàn, gửi [cấu hình kiểm thử qua API](api.md) với trigger 5°, release 4° và hold 0 ms. Sau khi thử, khôi phục cấu hình sử dụng thường ngày.
 
 Firmware có tùy chọn xác minh TLS bằng `SPT_MQTT_CA_CERT` với tên DNS broker khớp chứng chỉ; triển khai Internet cần broker TLS, HTTPS và kiểm thử riêng.
 

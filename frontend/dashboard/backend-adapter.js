@@ -2,7 +2,8 @@
 const { randomUUID } = require('node:crypto');
 
 const COMMANDS = {
-  START_SESSION: ['START', (payload, state) => ({ mode: payload.mode ?? (state.referenceReady ? 'reference' : 'measurement_only') })],
+  START_SESSION: ['START', (payload, state) => state.personalCalibration ? { mode: 'measurement_only', personal_calibration: true }
+    : { mode: payload.mode ?? (state.referenceReady ? 'reference' : 'measurement_only') }],
   STOP_SESSION: ['STOP', (_payload, state) => ({ session_id: state.sessionId })],
   SAVE_REFERENCE: ['SET_REFERENCE', payload => ({ guided_confirmation: payload.guided_confirmation === true, posture: payload.posture })],
   SET_REMINDER: ['SET_REMINDER', payload => ({ enabled: payload.enabled })],
@@ -30,14 +31,28 @@ function referenceView(reference, deviceId) {
 }
 
 function sessionView(meta, summary) {
+  const metric = summary?.deviation_stats?.metric ?? summary?.metric ??
+    (summary?.valid_metric_ms > 0 ? 'upper_reference_deviation' : null);
+  const metricVersion = summary?.deviation_stats?.metric_version ?? summary?.metric_version ?? null;
+  const metricLabel = metric === 'rms_reference_deviation' && metricVersion === 1
+    ? 'RMS bốn cảm biến' : metric === 'upper_reference_deviation' && metricVersion === null
+      ? 'P1-only (lịch sử cũ)' : null;
   return {
     id: meta.session_id, started: meta.started_at_ms ?? meta.created_at_ms, ended: meta.ended_at_ms,
     elapsedMs: summary?.elapsed_ms, validMs: summary?.valid_measurement_ms, invalidMs: summary?.invalid_ms,
     histogram: summary?.histogram_ms, angleStats: summary?.angle_stats, deviationStats: summary?.deviation_stats,
+    metric, metricVersion, metricLabel,
     validMetricMs: summary?.valid_metric_ms, events: summary?.deviation_stats?.posture_event_count,
     status: LABELS[meta.status] || meta.status, saved: meta.storage_status === 'saved', diagnosticOnly: meta.diagnostic_only === true,
     simulated: meta.simulated === true || summary?.simulated === true
   };
+}
+function eventMetricLabel(event) {
+  const typeLabel = { posture: 'Vượt ngưỡng', reminder: 'Nhắc rung', prolonged: 'Lệch kéo dài' }[event.type] || event.type;
+  if (event.type === 'data_gap') return 'Mất dữ liệu';
+  if (event.metric === 'upper_reference_deviation') return `${typeLabel} · P1-only (lịch sử cũ)`;
+  if (event.metric === 'rms_reference_deviation' && event.metric_version === 1) return `${typeLabel} · RMS bốn cảm biến`;
+  return typeLabel;
 }
 
 function keyframe(frame, started, startUs) {
@@ -58,11 +73,44 @@ function reportedAngleStats(report) {
 }
 
 class BackendDashboard {
-  constructor({ api, deviceId, statusDeviceId }) {
+  acceptLive(frame) {
+    if (frame.device_id!==this.state.deviceId || !Number.isSafeInteger(frame.sample_seq) ||
+        !Array.isArray(frame.pitch_deg) || frame.pitch_deg.length!==4 || !Array.isArray(frame.sensor_quality) || frame.sensor_quality.length!==4) return null;
+    if (this.liveFrame?.boot_id===frame.boot_id && this.liveFrame.sample_seq>=frame.sample_seq) return null;
+    this.liveFrame=frame;this.liveReceived=Date.now();
+    const patch=this.livePatch();
+    if (patch) {
+      // Preview charts also run while IDLE. Keep them separate from durable session samples.
+      const context=[frame.boot_id,frame.config_rev,frame.geometry_rev,frame.calibration_rev].join('/');
+      const samples=this.liveChartContext===context ? this.state.liveSamples : [];
+      const previous=samples.at(-1), t=this.liveReceived;
+      const entry={t,seq:frame.sample_seq,
+        pitch:frame.pitch_deg.map((value,index)=>patch.sensorStatus[index]==='ok' && Number.isFinite(value) ? value : null),
+        gapBefore:!!previous && (t-previous.t>800 || t<=previous.t)};
+      entry.relative=[0,1,2].map(index=>Number.isFinite(entry.pitch[index]) && Number.isFinite(entry.pitch[index+1]) &&
+        Number.isFinite(frame.relative_deg?.[index]) ? frame.relative_deg[index] : null);
+      this.liveChartContext=context;
+      patch.liveSamples=[...samples.filter(sample=>sample.t>=t-60000),entry].slice(-1500);
+      Object.assign(this.state,patch);
+    }
+    return patch;
+  }
+  livePatch() {
+    const f=this.liveFrame,s=this.state;
+    if (!f || Date.now()-this.liveReceived>800 || f.boot_id!==s.bootId || f.config_rev!==s.configRev ||
+        f.geometry_rev!==s.geometryRev || f.calibration_rev!==s.calibrationRev) return null;
+    const quality=f.sensor_quality.map(q=>q.toLowerCase());
+    return {pitch:f.pitch_deg,relative:f.relative_deg,sensorStatus:quality,
+      valid:quality.every(q=>q==='ok')&&f.pitch_deg.every(Number.isFinite),
+      diagnosticSensorReady:quality.some(q=>q==='ok'),updated:f.received_at_ms,livePreview:true,liveReceived:this.liveReceived,
+      liveSamples:this.state.liveSamples};
+  }
+  constructor({ api, deviceId, statusDeviceId, personalCalibration = false, allHistory = false }) {
     this.api = api;
     this.statusDeviceId = statusDeviceId;
+    this.allHistory = allHistory;
     this.tail = Promise.resolve();
-    this.state = { mode: 'connected', deviceId, connection: 'offline', session: 'idle', samples: [], history: [],
+    this.state = { mode: 'connected', deviceId, personalCalibration, setupChecked: false, connection: 'offline', session: 'idle', samples: [], liveSamples: [], history: [],
       historyDetails: {}, references: [], distances: [], pending: null };
   }
   handle(input = {}) {
@@ -71,6 +119,7 @@ class BackendDashboard {
       const state = this.state;
       try {
         if (input.kind === 'tick') await this.poll();
+        if (state.personalCalibration && !state.personalReferenceReady && input.kind !== 'tick') return structuredClone(state);
         if (input.kind === 'command') { await this.submit(input); await this.poll(); }
         if (input.kind === 'historyRefresh') {
           await this.loadHistory();
@@ -85,6 +134,7 @@ class BackendDashboard {
       } catch (error) {
         state.error = REASONS[error.code] || (error.status ? error.message : 'Không nhận được phản hồi từ backend.');
       }
+      const live=this.livePatch();if(live)Object.assign(state,live);
       return structuredClone(state);
     });
     this.tail = work.catch(() => {});
@@ -140,6 +190,7 @@ class BackendDashboard {
   async poll() {
     const state = this.state;
     if (!state.deviceId) {
+      if (state.personalCalibration && !this.allHistory) state.setupChecked = true;
       if (!this.historyLoaded) await this.loadHistory();
       if (this.statusDeviceId) {
         const device = await this.api.device(this.statusDeviceId).catch(error => {
@@ -200,9 +251,10 @@ class BackendDashboard {
     if (online && session === 'idle' && wire?.idle_sample && wire.t_mono_us - wire.idle_sample.t_mono_us <= 250000) frame = wire.idle_sample;
     if ((session === 'stopping' || (session === 'active' && !device.telemetry_stale)) && device.telemetry?.session_id === wire.session_id) frame = device.telemetry;
     const reference = config?.reference;
+    const personal = state.personalCalibration ? await this.api.request(`/devices/${encodeURIComponent(state.deviceId)}/calibration`) : null;
     const sensorStatus = frame?.sensor_quality.map(quality => quality.toLowerCase()) ?? [];
     Object.assign(state, {
-      connection: device.connection, session, sessionId: wire?.session_id ?? null, simulated: wire?.simulated === true,
+      connection: device.connection, session, saving: online && wire?.state === 'STOPPING', sessionId: wire?.session_id ?? null, simulated: wire?.simulated === true,
       started: null,
       valid: sensorStatus.length === 4 && sensorStatus.every(quality => quality === 'ok'), sensorStatus,
       diagnosticOnly: config?.diagnostic_only === true,
@@ -214,7 +266,11 @@ class BackendDashboard {
       updated: frame?.received_at_ms ?? device.last_state_at_ms, distances: config?.distances_mm ?? [],
       mountingConfirmed: config?.mounting_confirmed === true,
       geometryRev: config?.geometry_rev, calibrationRev: config?.calibration_rev,
+      bootId:wire?.boot_id,configRev:config?.config_rev,livePreview:false,
       reference: referenceView(reference ?? null, state.deviceId), referenceCapture: online ? wire?.reference_capture : null,
+      personalReference: referenceView(personal?.reference ?? null, state.deviceId), personalReferenceReady: personal?.ready === true,
+      personalCapture: personal?.capture ?? null,
+      setupChecked: state.personalCalibration ? true : state.setupChecked,
       referenceReady: !!reference && (reference.calibration_rev == null || reference.calibration_rev === config.calibration_rev) &&
         (reference.geometry_rev == null || reference.geometry_rev === config.geometry_rev),
       reminder: wire?.reminder_enabled === true
@@ -231,6 +287,8 @@ class BackendDashboard {
         ?? wire.started_at_unix_ms ?? startFromHeartbeat;
       state.validMs = detail?.summary?.valid_measurement_ms ?? state.validMs ?? 0;
       state.sessionDetailError = live.error === true;
+      if (state.personalCalibration && detail?.personal_reference)
+        state.personalReference = referenceView(detail.personal_reference, state.deviceId);
       if (frame && frame.sample_seq !== state.frameSeq) {
         const frameTime = frame.ts_unix_ms ?? (Number.isFinite(state.started) && Number.isFinite(startUs)
           ? state.started + (frame.t_mono_us - startUs) / 1000 : frame.received_at_ms);
@@ -261,7 +319,8 @@ class BackendDashboard {
   }
   async loadHistory(before) {
     const state = this.state;
-    const result = await this.api.sessions({ device_id: state.deviceId, before });
+    if (state.personalCalibration && state.deviceId && !state.personalReferenceReady) return;
+    const result = await this.api.sessions({ device_id: this.allHistory ? undefined : state.deviceId, before });
     const items = result.items.map(meta => sessionView(meta, meta.summary));
     state.history = before ? [...state.history, ...items] : items;
     state.historyCursor = result.next_cursor;
@@ -269,6 +328,7 @@ class BackendDashboard {
   }
   async loadReferences(before) {
     const state = this.state;
+    if (!state.deviceId || state.personalCalibration && !state.personalReferenceReady) return;
     const result = await this.api.references(state.deviceId, { before });
     const items = result.items.map(reference => referenceView(reference, state.deviceId));
     state.references = before ? [...state.references, ...items] : items;
@@ -302,13 +362,14 @@ class BackendDashboard {
       })
     ]);
     const view = sessionView(detail.meta, detail.summary);
+    if (!this.allHistory && this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
     const startUs = detail.meta.started_at_mono_us ?? detail.summary?.coverage_start_mono_us ?? 0;
     const eventTime = mono => mono == null ? null : view.started + (mono - startUs) / 1000;
     const config = detail.config_snapshot;
     const eventLog = events ? events.items.map(event => ({
       id: event.event_id, type: event.type, start: eventTime(event.started_at_mono_us),
       end: eventTime(event.ended_at_mono_us), durationMs: event.duration_ms, peak: event.type === 'data_gap' ? null : event.peak_deg,
-      metric: { data_gap: 'Mất dữ liệu', posture: 'Vượt ngưỡng P1', reminder: 'Nhắc rung', prolonged: 'Lệch kéo dài' }[event.type],
+      metric: eventMetricLabel(event),
       vibrated: event.vibrated, startMono: event.started_at_mono_us, endMono: event.ended_at_mono_us
     })) : [];
     const allEvents = events ? [...(more ? previous.eventLog : []), ...eventLog].sort((a,b) => b.start - a.start) : previous.eventLog;
@@ -318,7 +379,7 @@ class BackendDashboard {
       config.calibration_rev, config.distances_mm && `${config.distances_mm.join(' / ')} mm`].filter(Boolean).join(' · ') : '';
     if (Object.keys(details).length >= 3 && !previous) delete details[Object.keys(details)[0]];
     details[id] = { ...view, angleStats, samples: allSamples, eventLog: allEvents, gaps: allEvents.filter(event => event.type === 'data_gap'),
-      reference: referenceView(config?.reference ?? null, detail.meta.device_id || this.state.deviceId),
+      reference: referenceView(detail.personal_reference ?? config?.reference ?? null, detail.meta.device_id || this.state.deviceId),
       conditions,
       cursors: { samples: samples ? samples.next_cursor : previous.cursors.samples, events: events ? events.next_cursor : previous.cursors.events } };
   }

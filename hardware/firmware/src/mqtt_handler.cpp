@@ -11,6 +11,7 @@
 #include "device_config.h"
 #include "cluster_retry.h"
 #include "measurement.h"
+#include "reference_deviation.h"
 #include "reference_store.h"
 #include "sensor_setup.h"
 
@@ -25,6 +26,7 @@
 namespace {
 constexpr char DeviceId[] = SPT_DEVICE_ID;
 constexpr char StateTopic[] = "posture/" SPT_DEVICE_ID "/state";
+constexpr char LiveTopic[] = "posture/" SPT_DEVICE_ID "/live";
 constexpr char CommandTopic[] = "posture/" SPT_DEVICE_ID "/cmd";
 constexpr char AckTopic[] = "posture/" SPT_DEVICE_ID "/ack";
 constexpr char DataTopic[] = "posture/" SPT_DEVICE_ID "/data";
@@ -97,10 +99,15 @@ ProlongedDeviationEvent pendingEmailEvent;
 uint16_t emailThresholdDeg = 0;
 uint32_t emailHoldSeconds = 0;
 SensorFrame latestFrame;
+SensorFrame liveFrame;
+portMUX_TYPE liveFrameMux = portMUX_INITIALIZER_UNLOCKED;
+uint64_t lastLiveAt = 0;
+uint64_t lastLiveSequence = 0;
 SensorCluster pendingTelemetryClusters[TelemetryBatchMax];
-// The MQTT task serializes each publish into this buffer and sends it synchronously.
 char mqttPayload[MqttPayloadSize];
 StoredReference storedReference = {};
+StoredReference personalSessionReference = {};
+bool personalSessionReferenceActive = false;
 ReminderConfig reminderConfig = DefaultReminderConfig;
 ProcessingResult referenceProgress = {};
 Phase phase = Phase::Idle;
@@ -187,11 +194,22 @@ void envelope(Json &doc, uint64_t time) {
 #endif
 }
 
+const StoredReference *activeReference() {
+    if (personalSessionReferenceActive && phase != Phase::Idle) return &personalSessionReference;
+    return referenceAvailable ? &storedReference : nullptr;
+}
+
+bool activeReferenceMatches() {
+    const StoredReference *reference = activeReference();
+    return reference && (personalSessionReferenceActive || !diagnostic) &&
+        !strcmp(reference->calibrationRev, CalibrationRev) && !strcmp(reference->geometryRev, geometryRev);
+}
+
 void revisions(JsonObject object) {
     object["config_rev"] = configRev;
     object["geometry_rev"] = geometryRev;
     object["calibration_rev"] = CalibrationRev;
-    if (referenceAvailable) object["reference_rev"] = storedReference.referenceRev;
+    if (activeReference()) object["reference_rev"] = activeReference()->referenceRev;
     else object["reference_rev"] = nullptr;
     object["algorithm_version"] = AlgorithmVersion;
 }
@@ -213,9 +231,16 @@ void angles(JsonObject object, const SensorFrame &frame) {
 }
 
 bool publish(const char *topic, const JsonDocument &doc, bool retained = false) {
+    const size_t expectedSize = measureJson(doc);
+    if (doc.overflowed() || expectedSize == 0 || expectedSize >= sizeof(mqttPayload)) {
+        Serial.printf("MQTT payload too large for %s: %u bytes (capacity %u)\n",
+            topic, static_cast<unsigned>(expectedSize), static_cast<unsigned>(sizeof(mqttPayload)));
+        return false;
+    }
     const size_t size = serializeJson(doc, mqttPayload, sizeof(mqttPayload));
-    if (doc.overflowed() || !size || size >= sizeof(mqttPayload)) {
-        Serial.printf("MQTT JSON exceeds payload buffer on %s\n", topic);
+    if (size != expectedSize) {
+        Serial.printf("MQTT payload serialization truncated for %s: expected %u bytes, wrote %u\n",
+            topic, static_cast<unsigned>(expectedSize), static_cast<unsigned>(size));
         return false;
     }
     return mqtt.publish(topic, reinterpret_cast<const uint8_t *>(mqttPayload), size, retained);
@@ -265,6 +290,7 @@ void addConfigSnapshot(JsonObject config) {
     config["diagnostic_only"] = diagnostic;
     config["mounting_confirmed"] = !diagnostic;
     config["reference_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
+    config["personal_reference_supported"] = true;
     config["email_events_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["vibration_supported"] = SPT_VIBRATION_ENABLED != 0;
     if (diagnostic || !HasMeasuredDistances) config["distances_mm"] = nullptr;
@@ -274,24 +300,26 @@ void addConfigSnapshot(JsonObject config) {
     }
     JsonArray sensorMap = config["sensor_map"].to<JsonArray>();
     for (uint8_t channel : SensorChannels) sensorMap.add(channel);
-    if (!referenceAvailable) {
+    const StoredReference *active = activeReference();
+    if (!active) {
         config["reference"] = nullptr;
         return;
     }
     JsonObject reference = config["reference"].to<JsonObject>();
-    reference["reference_rev"] = storedReference.referenceRev;
+    reference["reference_rev"] = active->referenceRev;
+    if (personalSessionReferenceActive && phase != Phase::Idle) reference["source"] = "personal_calibration";
     JsonArray pitch = reference["pitch_deg"].to<JsonArray>();
-    for (float value : storedReference.pitch) pitch.add(value);
+    for (float value : active->pitch) pitch.add(value);
     JsonArray relative = reference["relative_deg"].to<JsonArray>();
     for (uint8_t i = 0; i < 3; ++i) {
-        double delta = static_cast<double>(storedReference.pitch[i]) - storedReference.pitch[i + 1];
+        double delta = static_cast<double>(active->pitch[i]) - active->pitch[i + 1];
         if (delta >= 180) delta -= 360;
         if (delta < -180) delta += 360;
         relative.add(delta);
     }
-    reference["posture"] = storedReference.posture;
-    reference["calibration_rev"] = storedReference.calibrationRev;
-    reference["geometry_rev"] = storedReference.geometryRev;
+    reference["posture"] = active->posture;
+    reference["calibration_rev"] = active->calibrationRev;
+    reference["geometry_rev"] = active->geometryRev;
     JsonObject calibration = reference["calibration"].to<JsonObject>();
     calibration["profile"] = "imu_pitch_v1";
     JsonArray offsets = calibration["pitch_offsets_deg"].to<JsonArray>();
@@ -339,6 +367,27 @@ void publishState(uint64_t now) {
         stateDirty = false;
         lastStateAt = now;
     }
+}
+
+void publishLivePose(uint64_t now) {
+    if (now - lastLiveAt < 50000) return;
+    SensorFrame frame;
+    portENTER_CRITICAL(&liveFrameMux);
+    frame = liveFrame;
+    portEXIT_CRITICAL(&liveFrameMux);
+    if (!fresh(frame, now) || frame.sampleSeq == lastLiveSequence) return;
+    JsonDocument doc;
+    envelope(doc, frame.timeUs);
+    doc["sample_seq"] = frame.sampleSeq;
+    doc["state"] = phaseName(phase);
+    if (phase == Phase::Idle) doc["session_id"] = nullptr;
+    else doc["session_id"] = sessionId;
+    doc["config_rev"] = configRev;
+    doc["geometry_rev"] = geometryRev;
+    doc["calibration_rev"] = CalibrationRev;
+    angles(doc.as<JsonObject>(), frame);
+    // Preview is QoS 0, never retained or retried: slow readers must see the latest sample.
+    if (publish(LiveTopic, doc)) { lastLiveAt = now; lastLiveSequence = frame.sampleSeq; }
 }
 
 void publishAck(const CommandRecord &command) {
@@ -430,6 +479,8 @@ void summary(uint64_t end, bool final) {
     doc["coverage_start_mono_us"] = measurement.startedUs;
     doc["coverage_end_mono_us"] = end;
     doc["elapsed_ms"] = elapsed;
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["valid_measurement_ms"] = measurement.validMs;
     doc["valid_metric_ms"] = measurement.validMetricMs;
     doc["invalid_ms"] = elapsed - measurement.validMs;
@@ -479,7 +530,8 @@ void queuePendingEmailEvent() {
     doc["event_id"] = eventId;
     doc["event_seq"] = 1;
     doc["type"] = "prolonged";
-    doc["metric"] = "upper_reference_deviation";
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["started_at_mono_us"] = pendingEmailEvent.startedUs;
     doc["ended_at_mono_us"] = pendingEmailEvent.qualifiedUs;
     doc["ended_reason"] = "hold_met";
@@ -488,7 +540,7 @@ void queuePendingEmailEvent() {
     doc["vibrated"] = false;
     doc["notification_requested"] = true;
     doc["origin"] = "automatic";
-    doc["reference_rev"] = storedReference.referenceRev;
+    doc["reference_rev"] = activeReference()->referenceRev;
     doc["threshold_deg"] = emailThresholdDeg;
     if (enqueue(EventTopic, doc)) pendingEmailEvent = {};
 }
@@ -503,7 +555,8 @@ bool enqueueReminderEvent(const VibrationResult &result) {
     doc["event_id"] = eventId;
     doc["event_seq"] = 1;
     doc["type"] = "reminder";
-    doc["metric"] = "upper_reference_deviation";
+    doc["metric"] = RmsReferenceDeviationMetric;
+    doc["metric_version"] = RmsReferenceDeviationVersion;
     doc["started_at_mono_us"] = result.startedAtUs;
     doc["ended_at_mono_us"] = result.endedAtUs;
     doc["duration_ms"] = result.durationMs;
@@ -512,7 +565,7 @@ bool enqueueReminderEvent(const VibrationResult &result) {
     doc["vibrated_at_mono_us"] = result.startedAtUs;
     doc["notification_requested"] = false;
     doc["origin"] = "automatic";
-    doc["reference_rev"] = storedReference.referenceRev;
+    doc["reference_rev"] = activeReference()->referenceRev;
     doc["threshold_deg"] = result.thresholdDeg;
     if (!enqueue(EventTopic, doc)) return false;
     return true;
@@ -551,7 +604,8 @@ void telemetryFrame(JsonObject doc, const SensorCluster &cluster, uint64_t seque
     doc["metric_valid"] = cluster.metricValid && measurementValid;
     if (cluster.metricValid && measurementValid) {
         JsonObject deviation = doc["deviation"].to<JsonObject>();
-        deviation["metric"] = "upper_reference_deviation";
+        deviation["metric"] = RmsReferenceDeviationMetric;
+        deviation["metric_version"] = RmsReferenceDeviationVersion;
         deviation["value_deg"] = cluster.deviation;
     } else doc["deviation"] = nullptr;
     if (!curveValid) doc["curve"] = nullptr;
@@ -599,7 +653,31 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         const char *mode = doc["mode"] | "";
         if (strcmp(mode, "measurement_only") && strcmp(mode, "reference"))
             return acknowledge(command, "rejected", "INVALID_COMMAND");
-        if (!strcmp(mode, "reference") && (!referenceAvailable || diagnostic ||
+        StoredReference personal = {};
+        const JsonVariantConst personalInput = doc["personal_reference"];
+        const bool usePersonal = !personalInput.isNull();
+        if (usePersonal) {
+            const char *revision = personalInput["reference_rev"] | "";
+            if (strcmp(mode, "reference") || !identifier(revision) ||
+                strcmp(personalInput["calibration_rev"] | "", CalibrationRev) ||
+                strcmp(personalInput["geometry_rev"] | "", geometryRev) ||
+                strcmp(personalInput["posture"] | "", "seated") ||
+                strcmp(personalInput["source"] | "", "personal_calibration"))
+                return acknowledge(command, "rejected", "REFERENCE_STALE");
+            const JsonArrayConst pitch = personalInput["pitch_deg"].as<JsonArrayConst>();
+            if (pitch.size() != 4) return acknowledge(command, "rejected", "INVALID_COMMAND");
+            for (uint8_t index = 0; index < 4; ++index) {
+                if (!pitch[index].is<float>()) return acknowledge(command, "rejected", "INVALID_COMMAND");
+                const float value = pitch[index].as<float>();
+                if (!isfinite(value) || value < -180 || value >= 180) return acknowledge(command, "rejected", "INVALID_COMMAND");
+                personal.pitch[index] = value;
+            }
+            strcpy(personal.referenceRev, revision);
+            strcpy(personal.calibrationRev, CalibrationRev);
+            strcpy(personal.geometryRev, geometryRev);
+            strcpy(personal.posture, "seated");
+        }
+        if (!strcmp(mode, "reference") && !usePersonal && (!referenceAvailable || diagnostic ||
             strcmp(storedReference.calibrationRev, CalibrationRev) || strcmp(storedReference.geometryRev, geometryRev)))
             return acknowledge(command, "rejected", "REFERENCE_REQUIRED");
         if (pendingTelemetryCount || !outboxFree()) return acknowledge(command, "rejected", "OUTBOX_FULL");
@@ -612,6 +690,8 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
             return acknowledge(command, "rejected", "INVALID_COMMAND");
 
         strcpy(sessionId, command.session);
+        personalSessionReference = personal;
+        personalSessionReferenceActive = usePersonal;
         referenceMode = !strcmp(mode, "reference");
         emailThresholdDeg = threshold;
         emailHoldSeconds = hold;
@@ -678,7 +758,7 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         if (!doc["enabled"].is<bool>()) return acknowledge(command, "rejected", "INVALID_COMMAND");
         ReminderConfig next = {};
         if (!readReminderConfig(doc, next)) return acknowledge(command, "rejected", "INVALID_CONFIG");
-        if (next.enabled && (!referenceAvailable || diagnostic))
+        if (next.enabled && !activeReferenceMatches())
             return acknowledge(command, "rejected", "REFERENCE_REQUIRED");
         if (actuatorCommand) return acknowledge(command, "rejected", "COMMAND_PENDING");
         VibrationCommand request = {};
@@ -911,11 +991,17 @@ void connectMQTT(uint64_t now) {
         return;
     }
     stateDirty = true;
+    network.setNoDelay(true);
     Serial.println("MQTT connected (v2)");
 }
 } // namespace
 
 uint32_t currentSessionGeneration() { return sampleGeneration.load(); }
+void noteLiveSensorFrame(const SensorFrame &frame) {
+    portENTER_CRITICAL(&liveFrameMux);
+    liveFrame = frame;
+    portEXIT_CRITICAL(&liveFrameMux);
+}
 
 void setupMQTT(const ProcessingQueues &queues) {
     processingQueues = queues;
@@ -966,6 +1052,7 @@ void setupMQTT(const ProcessingQueues &queues) {
     mqtt.setKeepAlive(15);
     mqtt.setSocketTimeout(2);
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     WiFi.begin(SPT_WIFI_SSID, SPT_WIFI_PASSWORD);
     nextWifi = monoUs() + RetryUs;
@@ -999,12 +1086,10 @@ bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed)
         ProcessingControl activate = {};
         activate.type = ProcessingControlType::SetSessionMetric;
         activate.sessionGeneration = nextGeneration;
-        activate.metricEnabled = referenceMode && !diagnostic && referenceAvailable &&
-            !strcmp(storedReference.calibrationRev, CalibrationRev) &&
-            !strcmp(storedReference.geometryRev, geometryRev);
+        activate.metricEnabled = referenceMode && activeReferenceMatches();
         activate.emailThresholdDeg = emailThresholdDeg;
         activate.emailHoldSeconds = emailHoldSeconds;
-        if (activate.metricEnabled) memcpy(activate.referencePitch, storedReference.pitch, sizeof(activate.referencePitch));
+        if (activate.metricEnabled) memcpy(activate.referencePitch, activeReference()->pitch, sizeof(activate.referencePitch));
         if (xQueueSend(processingQueues.controls, &activate, 0) != pdTRUE) {
             phase = Phase::Idle;
             *sessionId = '\0';
@@ -1023,14 +1108,11 @@ bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed)
     }
     if ((phase != Phase::Running && phase != Phase::Stopping) || frame.sessionGeneration != runningGeneration) return false;
     processed = cluster;
-    processed.metricValid = referenceMode && !diagnostic && referenceAvailable && hasCompleteMeasurement(processed) &&
-        !strcmp(storedReference.calibrationRev, CalibrationRev) && !strcmp(storedReference.geometryRev, geometryRev);
+    processed.metricValid = referenceMode && activeReferenceMatches() && hasCompleteMeasurement(processed);
     if (processed.metricValid) {
-        double delta = static_cast<double>(processed.pitch[0]) - storedReference.pitch[0];
-        while (delta >= 180) delta -= 360;
-        while (delta < -180) delta += 360;
-        processed.deviation = static_cast<float>(fabs(delta));
+        processed.metricValid = calculateRmsReferenceDeviation(processed, activeReference()->pitch, processed.deviation);
     }
+    if (!processed.metricValid) processed.deviation = NAN;
     if (cluster.metricValid != processed.metricValid ||
         (processed.metricValid && fabs(cluster.deviation - processed.deviation) > 0.05f)) {
         Serial.println("Processor metric disagrees with active session reference");
@@ -1132,6 +1214,7 @@ void loopMQTT() {
         summary(measurement.previousUs, false);
     if (!mqtt.connected()) return;
     if (stateDirty || now - lastStateAt >= HeartbeatUs) publishState(now);
+    publishLivePose(now);
     if (pendingTelemetryCount) sendTelemetry(now);
     sendOutbox(now);
 }

@@ -5,6 +5,8 @@ const { emptyTotals, mergeTotals, results } = require('./statistics');
 const { isAutomatic, analyzeVibrations } = require('./vibration');
 const { comparison, insights } = require('./insights');
 const { savedBoutMs, summarizeHabits } = require('./habits');
+const { sessionEvolution } = require('./session-evolution');
+const { compactTimeline } = require('./posture-timeline');
 const { DAY, finite, dayKey, dayStart, weekKey, period } = require('./time');
 const { AppError } = require('../logic/errors');
 const { id } = require('../integrations/mqtt/protocol');
@@ -41,6 +43,7 @@ class HistoryDataService {
     },refresh);
   }
   async events(sessionId,refresh) { return this.cached('events:'+sessionId,()=>this.collection(`sessions/${sessionId}/events`),refresh); }
+  async postureTimeline(sessionId,refresh) {return this.cached('posture:'+sessionId,()=>this.collection(`sessions/${sessionId}/analytics_v1/posture_timeline`,1440),refresh);}
   groupId(session) { return createHash('sha256').update(session.totals.groups[0]).digest('hex').slice(0,16); }
   async report(query={}) {
     const deviceId=id(query.device_id,'device_id');
@@ -52,7 +55,9 @@ class HistoryDataService {
       const sessions=records.map(normalizeSession).filter(s=>s.id&&finite(s.start)&&finite(s.end)&&s.end>=s.start&&s.meta.status!=='rejected'&&s.simulated===(source==='simulated')&&
         (query.completed_only!=='1'||!s.incomplete)).sort((a,b)=>a.start-b.start);
       const candidates=sessions.filter(s=>range.preset==='all'||range.preset==='session'||(s.end>=range.previousFrom&&s.start<range.to));
-      const groups=[...new Map(candidates.map(s=>[this.groupId(s),{id:this.groupId(s),reference:s.config.reference_rev,calibration:s.config.calibration_rev,threshold:s.threshold,mode:s.meta.mode}])).values()];
+      const groups=[...new Map(candidates.map(s=>[this.groupId(s),{id:this.groupId(s),reference:s.config.reference_rev,
+        calibration:s.config.calibration_rev,threshold:s.threshold,mode:s.meta.mode,metric:s.metric,metricVersion:s.metricVersion,
+        metricLabel:s.metric==='rms_reference_deviation'?'RMS bốn cảm biến':s.metric==='upper_reference_deviation'?'P1-only (lịch sử cũ)':null}])).values()];
       const selected=candidates.filter(s=>!query.group||this.groupId(s)===query.group);
       if(range.preset==='all'&&selected.length){range.from=selected[0].start;range.previousFrom=0;range.previousTo=0;range.label=`${dayKey(range.from)} → ${dayKey(range.to-1)}`;}
       let currentIds,previousIds;
@@ -98,7 +103,9 @@ class HistoryDataService {
           const hasPartialBout = data.events.some(event => event.ended_reason === 'hold_met');
           const longestBoutMs=data.truncated?null:bouts.length?Math.max(...bouts):segment.metricMs>0&&!hasPartialBout&&s.totals.postureCount===0?0:null;
           sessionDurations.push({id:s.id,start:s.start,elapsedMs:segment.elapsedMs,validMs:segment.validMs,metricMs:segment.metricMs,
-            aboveMs:segment.aboveKnown&&segment.metricMs>0?segment.aboveMs:null,invalidMs:segment.invalidMs,longestBoutMs,whole:!!whole});
+            aboveMs:segment.aboveKnown&&segment.metricMs>0?segment.aboveMs:null,invalidMs:segment.invalidMs,longestBoutMs,whole:!!whole,
+            complete:!s.incomplete,group:this.groupId(s),aboveRate:results(segment).aboveRate,
+            deviations:results(segment).angles.slice(0,4).map(angle=>angle.absoluteDeviation)});
           // Session totals always use the canonical cumulative summary once, never sum snapshots.
           for(const contribution of contributions)mergeTotals(totals,contribution.totals);
           const sameDay=dayKey(s.start)===dayKey(Math.max(s.start,s.end-1));
@@ -133,6 +140,17 @@ class HistoryDataService {
         return {totals:output,habits:summarizeHabits(output,sessionDurations),rows:[...rows.values()].sort((a,b)=>(a.start??dayStart(a.key))-(b.start??dayStart(b.key))).map(row=>({key:row.key,label:row.label,start:row.start,...results(row.totals),provenance:[...row.provenance]})),excluded};
       };
       const current=summarize(range.from,range.to,currentIds),previous=summarize(range.previousFrom,range.previousTo,previousIds),compare=comparison(current.totals,previous.totals);
+      const postureSessions=[];
+      const recent=current.habits.sessions.slice(-12);
+      for(const item of recent){
+        const session=selected.find(value=>value.id===item.id);
+        const series=await this.postureTimeline(item.id,query.refresh==='1');
+        const reference=session.config.reference?.pitch_deg;
+        postureSessions.push({start:item.start,group:item.group,complete:item.complete,whole:item.whole,
+          reference:Array.isArray(reference)?[...reference,...require('../logic/reference').relativeAngles(reference)]:null,
+          angles:results(session.totals).angles,
+          timeline:compactTimeline(series.items.filter(bucket=>bucket.firstAt>=range.from&&bucket.lastAt<=range.to),item.start,8),truncated:series.truncated});
+      }
       const vibrationItems=[];
       for(const s of selected) {
         if(currentIds?!currentIds.includes(s.id):s.end<=range.from||s.start>=range.to)continue;
@@ -154,9 +172,13 @@ class HistoryDataService {
       if(vibration.excludedCount)notes.push({target:'vibration',text:`Có ${vibration.excludedCount} sự kiện rung bị loại do không đủ điều kiện đối chiếu.`});
       // More precise moments/distributions exist only for the accepted telemetry sidecar.
       return {version:1,updatedAt:this.service.now(),storage:this.store.kind,source,deviceId,range,grouping,groups,
-        current,previous,comparison:compare,insights:notes,vibration,warnings,
+        current,previous,comparison:compare,insights:notes,vibration,warnings,sessionEvolution:sessionEvolution(current.habits.sessions),
+        postureSessions,postureSessionCount:current.habits.sessions.length,
         sessions:selected.map(s=>({id:s.id,start:s.start,end:s.end,group:this.groupId(s),incomplete:s.incomplete,validMs:s.totals.validMs})),
-        definitions:{metric:'upper_reference_deviation',ratioDenominator:'valid_metric_ms',eventRateDenominator:'valid_measurement_ms',event:'prolonged',posture:'posture = khoảng vượt ngưỡng, không đồng nghĩa lệch kéo dài',timezone:range.timezone,week:'Thứ Hai – Chủ nhật',angles:'Trung bình/độ lệch chuẩn tròn có trọng số thời gian; trung vị từ histogram 1° nếu có.'}};
+        definitions:{metric:'rms_reference_deviation',metricVersion:1,legacyMetric:'upper_reference_deviation',
+          ratioDenominator:'valid_metric_ms',eventRateDenominator:'valid_metric_ms',event:'prolonged',
+          posture:'posture = khoảng vượt ngưỡng, không đồng nghĩa lệch kéo dài',timezone:range.timezone,
+          week:'Thứ Hai – Chủ nhật',angles:'Trung bình/độ lệch chuẩn tròn có trọng số thời gian; trung vị từ histogram 1° nếu có.'}};
     },query.refresh==='1');
   }
   async detail(sessionId,query={}) {

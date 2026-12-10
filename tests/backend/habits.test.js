@@ -58,7 +58,7 @@ test('histograms split at midnight and canonical summaries never double-count da
 });
 test('Demo persists real threshold bouts and histogram summaries through the shared History analyzer',async()=>{
   const start=dayStart('2026-12-02'),recorder=new DemoSession({id:'demo_habits',start,reference:[0,0,0,0]});
-  for(let i=0;i<=400;i++)recorder.record({t:start+i*100,pitch:[i<300?20:0,0,0,0]});
+  for(let i=0;i<=400;i++)recorder.record({t:start+i*100,pitch:i<300?[20,20,20,20]:[0,0,0,0]});
   const record=JSON.parse(JSON.stringify(recorder.finish(start+40000)));
   const report=await previewReport({sessions:[record],filters:{preset:'all',grouping:'session'}}),h=report.current.habits;
   assert.equal(h.longestBoutMs,30000);assert.equal(h.distribution.coverageMs,40000);
@@ -73,7 +73,7 @@ test('sample-history opt-in simulates prolonged events only after a continuous 3
   for(let i=0;i<=1000;i++) {
     // First 20-second bout is too short; the second lasts 40 seconds.
     const high=i<200||i>=300&&i<700;
-    recorder.record({t:start+i*100,pitch:[high?20:0,0,0,0]});
+    recorder.record({t:start+i*100,pitch:high?[20,20,20,20]:[0,0,0,0]});
   }
   const record=JSON.parse(JSON.stringify(recorder.finish(start+100000)));
   const simulated=Object.values(record.events).filter(event=>event.type==='prolonged');
@@ -88,7 +88,7 @@ test('sample-history prolonged rule cannot bridge a gap or work without a refere
   const start=dayStart('2026-12-02');
   for(const reference of [[0,0,0,0],null]) {
     const recorder=new DemoSession({id:'demo_gap',start,reference,simulateProlonged:true});
-    for(let i=0;i<=400;i++)recorder.record({t:start+i*100,pitch:[20,0,0,0],gapBefore:i===200});
+    for(let i=0;i<=400;i++)recorder.record({t:start+i*100,pitch:[20,20,20,20],gapBefore:i===200});
     const record=recorder.finish(start+40000);
     assert.equal(Object.values(record.events).filter(event=>event.type==='prolonged').length,0);
   }

@@ -7,3 +7,4 @@
 void setupMQTT(const ProcessingQueues &queues);
 void loopMQTT();
 uint32_t currentSessionGeneration();
+void noteLiveSensorFrame(const SensorFrame &frame);

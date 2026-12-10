@@ -43,15 +43,13 @@ Các lệnh còn lại:
 {"command":"CONFIG","command_id":"ui_rate_001","publish_interval_ms":100}
 ```
 
-`SET_REMINDER` có thể nhận thêm `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định lần lượt là 15°, 10°, 30000 ms, 120000 ms và 200 ms. ESP32 tính `cooldown_ms` từ khi cụm rung kết thúc. Giới hạn `0 <= release_deg < trigger_deg <= 180`, hold tối đa 3600000 ms, pulse 20–1000 ms và cooldown từ pulse đến 3600000 ms. Bật nhắc yêu cầu thiết bị hỗ trợ motor và có mốc hợp lệ. Thiết bị xác nhận `applied` sau khi lưu NVS thành công và giữ lại cấu hình cho lệnh `SET_REMINDER` sau.
+`SET_REMINDER` có thể nhận thêm `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định theo firmware/backend hiện hành lần lượt là tắt, 15°, 10°, 30000 ms, 120000 ms và 200 ms. ESP32 tính `cooldown_ms` từ khi cụm rung kết thúc. Giới hạn: `0 <= release_deg < trigger_deg <= 180`, hold tối đa 3600000 ms, pulse 20–2000 ms và cooldown từ pulse đến 3600000 ms. Bật nhắc yêu cầu thiết bị hỗ trợ motor và có reference hợp lệ. Thiết bị xác nhận `applied` sau khi lưu NVS thành công và giữ cấu hình cho lệnh `SET_REMINDER` sau.
 
-Khi thử trên bàn, có thể gửi cấu hình rung ngay ở 5°. ESP32 sẽ lưu các giá trị kiểm thử vào NVS. Sau khi thử, gửi lại cấu hình sử dụng thường ngày.
+Khi thử trên bàn, có thể gửi cấu hình rung ở 5° với thời gian chờ 0 ms; cấu hình sẽ được lưu vào NVS. Sau khi thử, gửi lại cấu hình sử dụng thường ngày. `TEST_VIBRATION` phát một xung hữu hạn và có thể dùng khi nhắc rung tự động đã tắt.
 
 ```json
 {"command":"SET_REMINDER","command_id":"ui_reminder_test_001","enabled":true,"trigger_deg":5,"release_deg":4,"hold_ms":0,"cooldown_ms":1000,"pulse_ms":200}
 ```
-
-Lệnh `TEST_VIBRATION` có thể dùng khi nhắc rung tự động đã tắt.
 
 Các dòng trên là những request JSON riêng. Nếu không gửi command_id, backend tạo ID mới. Frontend nên tạo và giữ ID trước request để retry HTTP dùng **cùng ID và cùng body**, tránh mất response rồi tạo thao tác mới. Thiết bị dedupe lệnh theo ID/nội dung; cùng ID nhưng body khác bị conflict. Backend chỉ cho một pending command/device; lỗi xung đột trả 409.
 

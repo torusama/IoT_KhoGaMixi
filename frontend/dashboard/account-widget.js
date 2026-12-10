@@ -2,16 +2,23 @@
 
 module.exports = {
   startAccountTimers() {
+    this.liveExpiryTimer=setInterval(()=>{
+      const state=this.accountState;
+      if(state?.livePreview && Date.now()-state.liveReceived>800) this.accountState={...state,livePreview:false,valid:false,pitch:null,relative:null,sensorStatus:[]};
+    },200);
     this.accountTimer = setInterval(() => {
       if (this.accountAdapter) void this.accountDispatch({ kind: 'tick' });
       if (this.accountAction === 'verify') this.authClock = Date.now();
       void this.checkForUsbDevice();
     }, 1000);
     this.alertTimer = setInterval(() => {
-      if (this.account && this.page === 'Settings') void this.loadAlerts();
+      if (this.account && this.page === 'Settings' && !this.setupRequired) void this.loadAlerts();
+      if (this.account && document.visibilityState === 'visible') void this.loadNotifications();
     }, 10000);
   },
   stopAccountTimers() {
+    this.stopLivePose();
+    clearInterval(this.liveExpiryTimer);
     clearInterval(this.accountTimer);
     clearInterval(this.alertTimer);
     this.accountVersion++;
@@ -20,7 +27,7 @@ module.exports = {
   accountApi(uid) {
     const { PostureApi } = this.accountClasses();
     return new PostureApi({ baseUrl: '/spt/account', fetchImpl: (url, options) => fetch(url, {
-      ...options, cache: 'no-store', signal: AbortSignal.timeout(24000),
+      ...options, cache: 'no-store', signal: options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(24000)]) : AbortSignal.timeout(24000),
       headers: { ...options.headers, ...(uid ? { 'X-SPT-Account': uid } : {}) }
     }) });
   },
@@ -30,17 +37,19 @@ module.exports = {
       const profile = await this.accountApi(refresh ? this.account?.uid : undefined).request('/account/me');
       if (version !== this.accountVersion) return;
       if (this.account && this.account.uid !== profile.uid) this.clearAccount();
-      if (this.account?.usb_paired && !profile.usb_paired) {
+      const detached = this.account?.usb_paired && !profile.usb_paired;
+      if (detached) {
         this.usbAutoPaused = true;
         this.usbPairingMessage = '';
-        this.accountNotice = 'Đã ngắt USB. ESP32 đã sẵn sàng ghép với tài khoản khác.';
       }
       this.account = profile;
+      this.adminPreview = profile.role === 'admin' && (()=>{try{return sessionStorage.getItem('spt.admin.preview.'+profile.uid)==='1';}catch(_){return false;}})();
+      if (!refresh || detached) void this.loadNotifications();
       if (!refresh) this.alertPrefs = { ...profile.preferences };
       if (!profile.devices.includes(this.accountDevice) || !this.accountAdapter) {
         this.selectAccountDevice(profile.devices[0] || '');
       }
-      if (!refresh && this.page === 'Settings') void this.loadAlerts();
+      if (!refresh && this.page === 'Settings' && !this.setupRequired) void this.loadAlerts();
     } catch (error) {
       if (version !== this.accountVersion) return;
       if (error.status === 401) this.clearAccount();
@@ -48,6 +57,15 @@ module.exports = {
     } finally { this.accountLoading = false; }
   },
   clearAccount() {
+    if(this.account?.uid)try{sessionStorage.removeItem('spt.admin.preview.'+this.account.uid);}catch(_){}
+    this.adminPreview=false;
+    this.notificationsEpoch++;
+    this.notifications = [];
+    this.notificationUnread = 0;
+    this.notificationsOpen = false;
+    this.notificationsLoading = false;
+    this.notificationsBusy = false;
+    this.notificationsError = '';
     this.account = null;
     this.selectAccountDevice('');
     this.alertPrefs = null;
@@ -61,7 +79,14 @@ module.exports = {
     this.usbAutoPaused = false;
   },
   selectAccountDevice(deviceId) {
+    this.stopLivePose();
     this.accountVersion++;
+    this.closeCalibrationPreview();
+    this.calibrationStep=0;
+    this.calibrationError = '';
+    this.guideExpanded = false;
+    this.targetConfirmed = false;
+    this.calibrationTolerance = 10;
     this.disposeTrends();
     this.dispose3d();
     this.releaseModal();
@@ -74,9 +99,10 @@ module.exports = {
     this.viewDeviceId = null;
     this.viewNotice = '';
     this.localReference = null;
+    this.displayDistances = null;
     if (!this.account || (!deviceId && !['History', 'Progress'].includes(this.page))) return;
     const uid = this.account.uid;
-    const { BackendDashboard } = this.accountClasses();
+    const { BackendDashboard, LiveClient } = this.accountClasses();
     const api = this.accountApi(uid);
     const version = this.accountVersion;
     const request = api.request.bind(api);
@@ -91,8 +117,28 @@ module.exports = {
       }
     };
     this.accountAdapter = globalThis.Vue.markRaw(new BackendDashboard({
-      api, ...(this.page === 'History' ? { statusDeviceId: deviceId } : { deviceId: deviceId || undefined })
+      api,
+      deviceId: this.page === 'History' ? undefined : deviceId || undefined,
+      statusDeviceId: this.page === 'History' ? deviceId : undefined,
+      personalCalibration: true,
+      allHistory: this.page === 'History'
     }));
+    if (deviceId && ['Dashboard','Settings'].includes(this.page)) {
+      const adapter=this.accountAdapter;
+      this.liveClient=new LiveClient({deviceId,uid,fetchImpl:api.fetch,
+        onUnauthorized:()=>{if(version===this.accountVersion)this.clearAccount();},
+        onFrame:frame=>{
+          if(version!==this.accountVersion)return;
+          const patch=adapter.acceptLive(frame);if(!patch)return;
+          this.pendingLivePatch=patch;
+          if(this.liveRenderFrame)return;
+          this.liveRenderFrame=requestAnimationFrame(()=>{
+            this.liveRenderFrame=0;
+            if(version===this.accountVersion && this.accountState) this.accountState={...this.accountState,...this.pendingLivePatch};
+          });
+        }});
+      void this.liveClient.run();
+    }
     void this.accountDispatch({ kind: 'tick' });
   },
   async accountDispatch(payload) {
@@ -100,7 +146,12 @@ module.exports = {
     const adapter = this.accountAdapter;
     if (!adapter) return;
     const state = await adapter.handle(payload);
-    if (version === this.accountVersion) this.accountState = state;
+    if (version === this.accountVersion) this.accountState = { ...state, ...adapter.livePatch() };
+  },
+  stopLivePose() {
+    this.liveClient?.stop();this.liveClient=null;
+    if(this.liveRenderFrame)cancelAnimationFrame(this.liveRenderFrame);
+    this.liveRenderFrame=0;this.pendingLivePatch=null;
   },
   handleLegacyRegistrationLink() {
     if (!window.location.hash.startsWith('#registration=')) return false;
@@ -202,7 +253,7 @@ module.exports = {
       this.pairingCode = '';
       await this.loadAccount();
       if (this.account?.devices.includes(paired.device_id) && this.accountDevice !== paired.device_id) this.selectAccountDevice(paired.device_id);
-      this.accountNotice = `Đã ghép ESP32 (${paired.device_id}) với tài khoản.`;
+      await this.loadNotifications();
     });
   },
   async checkForUsbDevice() {
@@ -225,7 +276,7 @@ module.exports = {
       await this.loadAccount();
       if (this.account?.uid !== account.uid || !this.account.devices.includes(paired.device_id)) return;
       if (this.accountDevice !== paired.device_id) this.selectAccountDevice(paired.device_id);
-      this.accountNotice = `Đã ghép ESP32 (${paired.device_id}) qua USB.`;
+      await this.loadNotifications();
     } catch (error) {
       if (this.accountVersion !== version) return;
       if (error.status === 401) this.clearAccount();
@@ -240,6 +291,50 @@ module.exports = {
     this.nextUsbPairingCheck = 0;
     this.accountNotice = '';
     void this.checkForUsbDevice();
+  },
+  openNotifications(open) {
+    if (open) void this.loadNotifications();
+  },
+  async loadNotifications() {
+    const uid = this.account?.uid;
+    if (!uid || this.notificationsLoading) return;
+    const epoch = this.notificationsEpoch;
+    const revision = this.notificationsRevision;
+    this.notificationsLoading = true;
+    try {
+      const result = await this.accountApi(uid).request('/account/notifications');
+      if (uid !== this.account?.uid || epoch !== this.notificationsEpoch || revision !== this.notificationsRevision) return;
+      this.notifications = result.items;
+      this.notificationUnread = result.unread_count;
+      this.notificationsError = '';
+    } catch (error) {
+      if (uid !== this.account?.uid || epoch !== this.notificationsEpoch) return;
+      if (error.status === 401) this.clearAccount();
+      else this.notificationsError = 'Chưa tải được thông báo. Vui lòng thử lại.';
+    } finally {
+      if (epoch === this.notificationsEpoch) this.notificationsLoading = false;
+    }
+  },
+  async markNotificationsRead(notificationId) {
+    const uid = this.account?.uid;
+    const ids = this.notifications.filter(item => item.read_at_ms === null && (!notificationId || item.id === notificationId)).map(item => item.id);
+    if (!uid || !ids.length || this.notificationsBusy) return;
+    const epoch = this.notificationsEpoch;
+    this.notificationsRevision++;
+    this.notificationsBusy = true;
+    try {
+      const result = await this.accountApi(uid).request('/account/notifications/read', { method: 'POST', body: { ids } });
+      if (uid !== this.account?.uid || epoch !== this.notificationsEpoch) return;
+      this.notifications = result.items;
+      this.notificationUnread = result.unread_count;
+      this.notificationsError = '';
+    } catch (error) {
+      if (uid !== this.account?.uid || epoch !== this.notificationsEpoch) return;
+      if (error.status === 401) this.clearAccount();
+      else this.notificationsError = 'Chưa lưu được trạng thái đã đọc. Vui lòng thử lại.';
+    } finally {
+      if (epoch === this.notificationsEpoch) this.notificationsBusy = false;
+    }
   },
   async saveAlertPreferences() {
     await this.runAccountAction(async () => {
