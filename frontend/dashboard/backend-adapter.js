@@ -83,12 +83,6 @@ class BackendDashboard {
         }
         if (input.kind === 'referenceMore' && state.referenceCursor) await this.loadReferences(state.referenceCursor);
       } catch (error) {
-        if (input.kind === 'tick' || !error.status) {
-          if (state.samples.at(-1)?.pitch) state.samples.push({ t: Date.now(), pitch: null, relative: null });
-          Object.assign(state, { connection: 'offline', session: 'idle', started: null, valid: false,
-            curveReady: false, pitch: null, relative: null, deviation: null, sensorStatus: [] });
-          this.connectionError = true;
-        }
         state.error = REASONS[error.code] || (error.status ? error.message : 'Không nhận được phản hồi từ backend.');
       }
       return structuredClone(state);
@@ -130,6 +124,19 @@ class BackendDashboard {
     }
     return command;
   }
+  refreshLiveSession(id) {
+    if (this.liveSession?.id !== id) this.liveSession = { id };
+    const current = this.liveSession;
+    if (!current.request) {
+      current.request = Promise.resolve().then(() => this.api.session(id)).then(detail => {
+        current.detail = detail;
+        current.error = false;
+      }, () => {
+        current.error = true;
+      }).finally(() => { current.request = null; });
+    }
+    return current;
+  }
   async poll() {
     const state = this.state;
     if (!state.deviceId) {
@@ -149,8 +156,12 @@ class BackendDashboard {
       return;
     }
     const device = await this.api.device(state.deviceId).catch(error => {
-      if (error.status !== 404) throw error;
-      return { connection: 'offline' };
+      if (error.status === 404) return { connection: 'offline' };
+      if (state.samples.at(-1)?.pitch) state.samples.push({ t: Date.now(), pitch: null, relative: null });
+      Object.assign(state, { connection: 'offline', session: 'idle', started: null, valid: false,
+        curveReady: false, pitch: null, relative: null, deviation: null, sensorStatus: [], sessionDetailError: false });
+      this.connectionError = true;
+      throw error;
     });
     if (this.connectionError) {
       state.error = '';
@@ -176,6 +187,7 @@ class BackendDashboard {
       }
     }
     const priorSessionId = state.sessionId;
+    const priorStart = state.started;
     const online = device.connection === 'online';
     const reportedRunning = wire?.state === 'RUNNING';
     let session = 'idle';
@@ -207,16 +219,27 @@ class BackendDashboard {
         (reference.geometry_rev == null || reference.geometry_rev === config.geometry_rev),
       reminder: wire?.reminder_enabled === true
     });
-    if (priorSessionId !== state.sessionId) { state.samples = []; state.validMs = 0; state.frameSeq = null; }
+    if (priorSessionId !== state.sessionId) { state.samples = []; state.validMs = 0; state.frameSeq = null; this.liveSession = null; }
+    state.sessionDetailError = false;
     if (session === 'active') {
-      const detail = await this.api.session(state.sessionId);
-      state.started = detail.meta.started_at_ms ?? detail.meta.created_at_ms;
-      state.validMs = detail.summary?.valid_measurement_ms ?? 0;
+      const live = this.refreshLiveSession(state.sessionId);
+      const detail = live.detail;
+      const startUs = detail?.meta.started_at_mono_us ?? wire.started_at_mono_us;
+      const startFromHeartbeat = Number.isFinite(device.last_state_at_ms) && Number.isFinite(wire.t_mono_us) && Number.isFinite(startUs)
+        ? device.last_state_at_ms - (wire.t_mono_us - startUs) / 1000 : null;
+      state.started = detail?.meta.started_at_ms ?? detail?.meta.created_at_ms ?? (priorSessionId === state.sessionId ? priorStart : null)
+        ?? wire.started_at_unix_ms ?? startFromHeartbeat;
+      state.validMs = detail?.summary?.valid_measurement_ms ?? state.validMs ?? 0;
+      state.sessionDetailError = live.error === true;
       if (frame && frame.sample_seq !== state.frameSeq) {
-        const entry = keyframe(frame, state.started, detail.meta.started_at_mono_us);
-        if (entry.gapBefore) state.samples.push({ t: entry.t, pitch: null, relative: null });
-        state.samples.push(entry);
-        state.frameSeq = frame.sample_seq;
+        const frameTime = frame.ts_unix_ms ?? (Number.isFinite(state.started) && Number.isFinite(startUs)
+          ? state.started + (frame.t_mono_us - startUs) / 1000 : frame.received_at_ms);
+        if (Number.isFinite(frameTime)) {
+          const entry = keyframe({ ...frame, ts_unix_ms: frameTime }, state.started, startUs);
+          if (entry.gapBefore) state.samples.push({ t: entry.t, pitch: null, relative: null });
+          state.samples.push(entry);
+          state.frameSeq = frame.sample_seq;
+        }
       }
     } else if (online && priorSessionId && session === 'idle') {
       this.finishedSession = priorSessionId;

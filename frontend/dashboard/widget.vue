@@ -144,6 +144,7 @@
   </div>
   <template v-if="s">
   <div v-if="s.error && !(page==='History' && chosenId && !chosen)" class="alert" role="alert">{{s.error}}</div><div v-if="s.notice" class="notice">{{s.notice}}</div><div v-if="viewNotice" class="notice" role="status">{{viewNotice}}</div>
+  <p v-if="s.sessionDetailError" class="connection-note" role="status">Tạm thời chưa tải được chi tiết phiên. Hệ thống sẽ tự thử lại.</p>
   <div v-if="page==='Dashboard' || page==='Demo'" class="live-summary">
     <div class="live-summary-title"><h2>Tư thế ngồi của bạn</h2></div>
     <div class="live-session">
