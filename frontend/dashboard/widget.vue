@@ -148,10 +148,6 @@
   <div v-if="page==='Dashboard' || page==='Demo'" class="live-summary">
     <div class="live-summary-title"><h2>Tư thế ngồi của bạn</h2></div>
     <div class="live-session">
-      <button v-if="page==='Dashboard' && s.mode==='connected'" type="button" class="secondary vibration-test"
-        :disabled="s.connection!=='online' || !!s.pending || !['idle','active'].includes(s.session) || s.vibrationSupported===false"
-        :title="s.vibrationSupported===false ? 'Firmware chưa bật motor rung' : undefined"
-        @click="command('TEST_VIBRATION')">Thử rung</button>
       <span class="live-time">{{s.connection==='online' && s.session==='active' && finite(s.started)?clockTime(Date.now()-s.started):'00:00'}}</span>
       <button v-if="s.connection!=='online'" class="session-action start-session" disabled>Chờ kết nối</button>
       <button v-else-if="s.session==='stopping'" class="session-action stop-session" disabled>Đang kết thúc…</button>
@@ -356,7 +352,7 @@
       <div class="card">
         <h2>Tư thế đã lưu gần nhất</h2>
         <template v-if="s.reference">
-          <p>{{postureLabel(s.reference.posture)}} · {{date(s.reference.timestamp)}}<br>Phiên bản {{s.reference.reference_rev}} · Hiệu chuẩn {{s.reference.calibration_rev || '—'}}</p>
+          <p>{{postureLabel(s.reference.posture)}} · {{date(s.reference.timestamp)}}<br>Mốc so sánh tư thế</p>
           <p v-if="!sessionReference">Hãy lưu tư thế ngồi mới để dùng trong phiên kiểm tra.</p>
           <div class="reference-grid"><div v-for="(pitch,i) in s.reference.pitch" :key="i"><small>P{{i+1}}</small><strong>{{degrees(pitch)}}</strong></div></div>
           <p>Góc tương đối P1–P2 / P2–P3 / P3–P4: {{(s.reference.relative || []).map(value=>degrees(value)).join(' / ') || '—'}}</p>
@@ -367,7 +363,7 @@
         <p v-if="!s.references.length">Chưa có tư thế đã lưu.</p>
         <div class="event-row" v-for="reference in s.references" :key="reference.reference_rev">
           <b>{{postureLabel(reference.posture)}} · {{date(reference.timestamp)}}</b>
-          <small>{{reference.reference_rev}} · Hiệu chuẩn {{reference.calibration_rev || '—'}}<template v-if="reference.simulated"> · Mô phỏng</template></small>
+          <small>Mốc so sánh tư thế<template v-if="reference.simulated"> · Mô phỏng</template></small>
           <span>Pitch: {{reference.pitch.map(value=>degrees(value)).join(' / ')}}</span>
           <span v-if="reference.relative">Góc tương đối: {{reference.relative.map(value=>degrees(value)).join(' / ')}}</span>
         </div>
