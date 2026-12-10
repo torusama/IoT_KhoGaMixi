@@ -4,7 +4,7 @@ const { finite } = require('./time');
 // Duration of a saved threshold event, clipped to the analyzed range.
 // Open/partial events and manual motor tests cannot establish a complete bout.
 function savedBoutMs(event,session,from,to) {
-  if(!['posture','prolonged'].includes(event.type)||['manual','test'].includes(event.origin))return null;
+  if(!['posture','prolonged'].includes(event.type)||['manual','test'].includes(event.origin)||event.ended_reason==='hold_met')return null;
   const start=event.started_at_mono_us,end=event.ended_at_mono_us;
   if(!finite(start)||!finite(end)||end<start||!finite(session.startUs))return null;
   const at=session.start+(start-session.startUs)/1000,until=session.start+(end-session.startUs)/1000;

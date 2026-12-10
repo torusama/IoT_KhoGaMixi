@@ -4,6 +4,7 @@
 #include <freertos/queue.h>
 
 #include "data_types.h"
+#include "email_alert.h"
 #include "reference_capture.h"
 #include "vibration_actuator.h"
 
@@ -26,6 +27,8 @@ struct ProcessingControl {
     uint32_t sessionGeneration;
     bool metricEnabled;
     float referencePitch[4];
+    uint16_t emailThresholdDeg;
+    uint32_t emailHoldSeconds;
 };
 
 struct ProcessingResult {
@@ -45,6 +48,7 @@ struct ProcessingQueues {
     QueueHandle_t samples;
     QueueHandle_t controls;
     QueueHandle_t results;
+    QueueHandle_t emailAlerts;
     VibrationQueues vibration;
 };
 

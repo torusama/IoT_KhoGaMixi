@@ -12,14 +12,16 @@
     "simulator": "node --env-file-if-exists=.env scripts/simulator.js",
     "test": "node --test ../tests/backend/*.test.js ../tests/geometry/*.test.js",
     "test:geometry": "node --test ../tests/geometry/*.test.js",
-    "test:firebase": "firebase emulators:exec --only database --project demo-spt --config integrations/firebase/firebase.json \"node scripts/firebase-test-runner.js\"",
-    "emulators": "firebase emulators:start --only database --project demo-spt --config integrations/firebase/firebase.json",
+    "test:firebase": "firebase emulators:exec --only auth,database --project demo-spt --config integrations/firebase/firebase.json \"node scripts/firebase-test-runner.js\"",
+    "emulators": "firebase emulators:start --only auth,database --project demo-spt --config integrations/firebase/firebase.json",
+    "account:pair": "node --env-file-if-exists=.env scripts/pair-device.js",
     "check": "node scripts/check.js"
   },
   "dependencies": {
     "firebase-admin": "14.5.0",
     "mqtt": "5.16.1",
-    "node-red": "5.0.9"
+    "node-red": "5.0.9",
+    "nodemailer": "10.6.3"
   },
   "devDependencies": { "aedes": "1.2.0", "firebase-tools": "15.35.0" }
 }

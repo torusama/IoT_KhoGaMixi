@@ -5,6 +5,7 @@
 #include "mpu_reader.h"
 #include "mqtt_handler.h"
 #include "sensor_setup.h"
+#include "usb_pairing.h"
 
 static ProcessingQueues queues;
 constexpr uint32_t MaxSensorSkewUs = 20000;
@@ -61,6 +62,7 @@ void setup() {
     queues.samples = xQueueCreate(64, sizeof(SensorFrame));
     queues.controls = xQueueCreate(8, sizeof(ProcessingControl));
     queues.results = xQueueCreate(16, sizeof(ProcessingResult));
+    queues.emailAlerts = xQueueCreate(4, sizeof(ProlongedDeviationEvent));
     queues.vibration.metrics = xQueueCreate(16, sizeof(ReminderMetric));
     queues.vibration.commands = xQueueCreate(8, sizeof(VibrationCommand));
     queues.vibration.results = xQueueCreate(8, sizeof(VibrationResult));
@@ -68,7 +70,7 @@ void setup() {
         Serial.println("Reminder config unavailable or invalid; using safe defaults");
         queues.vibration.initialConfig = DefaultReminderConfig;
     }
-    if (!queues.samples || !queues.controls || !queues.results || !queues.vibration.metrics ||
+    if (!queues.samples || !queues.controls || !queues.results || !queues.emailAlerts || !queues.vibration.metrics ||
         !queues.vibration.commands || !queues.vibration.results) {
         Serial.println("Processing queue creation failed");
         return;
@@ -80,4 +82,7 @@ void setup() {
     xTaskCreatePinnedToCore(mqttTask, "MQTTTask", 8192, nullptr, 1, nullptr, 0);
 }
 
-void loop() { vTaskDelay(pdMS_TO_TICKS(1000)); }
+void loop() {
+    pollUsbPairing();
+    vTaskDelay(pdMS_TO_TICKS(20));
+}

@@ -3,7 +3,7 @@ const { loadConfig } = require('../../config/runtime');
 const { createStore } = require('../../integrations/firebase/store');
 const { MqttTransport } = require('../../integrations/mqtt/transport');
 const { PostureService } = require('../../logic/service');
-const { route } = require('../api');
+const { route, accountRoute } = require('../api');
 
 module.exports = function register(RED) {
   function PostureConfig(config) {
@@ -12,7 +12,21 @@ module.exports = function register(RED) {
     node.ready = (async () => {
       const runtime = loadConfig(); const store = await createStore(runtime.store);
       const transport = new MqttTransport(runtime.mqtt);
-      node.service = await new PostureService({ store, transport, config: runtime }).init();
+      try {
+        if (runtime.accounts) {
+          const { getAuth } = require('firebase-admin/auth');
+          const { FirebaseAccounts } = require('../../integrations/firebase/accounts');
+          const { AccountRegistration } = require('../../integrations/firebase/registration');
+          const { AccountRuntime } = require('../../logic/account-runtime');
+          const { createMailSender, createRegistrationSender } = require('../../integrations/email/alerts');
+          const auth = getAuth(store.app);
+          const registration = new AccountRegistration({ store, auth, codeKey: runtime.apiToken,
+            send: createRegistrationSender(runtime.accounts.smtp), warn: () => node.warn('Account registration email could not be sent') });
+          node.service = await new AccountRuntime({ store, transport, config: runtime,
+            accounts: new FirebaseAccounts({ auth, registration, config: runtime.accounts }),
+            send: createMailSender(runtime.accounts.smtp), onError: () => node.warn('Account maintenance failed') }).init();
+        } else node.service = await new PostureService({ store, transport, config: runtime }).init();
+      } catch (error) { await store.close(); throw error; }
       transport.on('fault', () => node.warn('MQTT connection error; reconnecting (see health API)'));
       if (!node.closing) transport.start();
       return node.service;
@@ -68,7 +82,8 @@ module.exports = function register(RED) {
     this.on('input', async (msg, _send, done) => {
       const res = msg.res?._res || msg.res;
       try {
-        const result = await route(await runtime.ready, msg.req, res, runtime.clients);
+        const service = await runtime.ready;
+        const result = await (service.accounts ? accountRoute : route)(service, msg.req, res, runtime.clients);
         if (result !== undefined && !res.writableEnded) res.json(result);
       } catch (error) {
         if (!res.headersSent) res.status(error.status || 500).json({ error: { code: error.code || 'INTERNAL_ERROR', message: error.status ? error.message : 'Request failed' } });

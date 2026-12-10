@@ -4,6 +4,8 @@ Starts the local MQTT broker and Node-RED backend in one terminal.
 .EXAMPLE
 PowerShell -NoProfile -ExecutionPolicy Bypass -File .\backend\run-backend.ps1
 .EXAMPLE
+PowerShell -NoProfile -ExecutionPolicy Bypass -File .\backend\run-backend.ps1 -BrokerHost 192.168.1.149
+.EXAMPLE
 PowerShell -NoProfile -ExecutionPolicy Bypass -File .\backend\run-backend.ps1 -Lan
 #>
 
@@ -20,6 +22,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+if ([version](& $node -p 'process.versions.node') -lt [version]'22.9') {
+    throw 'Node.js 22.9 or later is required.'
+}
+
 . (Join-Path $PSScriptRoot 'scripts/windows-network.ps1')
 $localAddresses = @(Get-SptLocalIPv4)
 $wifi = @(Get-SptWifiConnection)
@@ -48,12 +56,6 @@ if ($BrokerHost -ne '127.0.0.1' -and $BrokerHost -notin $assignedAddresses) {
     $hint = if ($lanAddresses.Count -eq 1) { "Use -Lan to select $($lanAddresses[0])." }
         else { 'Run ipconfig and pass an active IPv4 address using -BrokerHost.' }
     throw "BrokerHost $BrokerHost is not assigned to this PC. $hint"
-}
-
-$node = (Get-Command node.exe -ErrorAction Stop).Source
-$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
-if ([version](& $node -p 'process.versions.node') -lt [version]'22.9') {
-    throw 'Node.js 22.9 or later is required.'
 }
 
 $environment = @{

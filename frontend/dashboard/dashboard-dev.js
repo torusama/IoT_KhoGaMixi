@@ -10,11 +10,11 @@ const watch = !process.argv.includes('--no-watch') && process.env.SPT_WATCH !== 
 const versionFile = path.join(directory, '.runtime', `dev-reload-${process.env.SPT_PORT || 1881}.json`);
 const assetFiles = ['posture-3d.js', 'live-reload.js'];
 const buildFiles = ['widget.vue', 'styles.css', 'view-math.js', 'model.js', 'build-flow.js',
-  'trends-panel.vue', 'trends.css',
+  'trends-panel.vue', 'trends.css', 'account-widget.js', 'backend-adapter.js', '../assets/js/posture-api.js',
   '../../backend/analytics/demo-session.js', '../../backend/logic/session-stats.js', '../../backend/logic/reference.js',
   '../../backend/analytics/adapter.js', '../../backend/analytics/statistics.js', '../../backend/analytics/time.js',
   'fonts/BeVietnamPro-Regular.ttf', 'fonts/BeVietnamPro-SemiBold.ttf', '../../shared/geometry/spine2d.js'];
-const runtimeFiles = ['settings.js', 'backend-adapter.js', 'trends-gateway.js', 'history-api-analytics.js', '../../backend/analytics/preview.js', '../../backend/analytics/history-service.js', '../../backend/analytics/habits.js', '../../backend/analytics/ai-insights.js', '../../backend/analytics/ai-request.js', '../../backend/analytics/ai-memory.js', '../../backend/analytics/ai-jobs.js', '../../backend/analytics/ai-stream.js', 'package.json', '../../backend/.env', '../../shared/geometry/f01-adapter.js'];
+const runtimeFiles = ['settings.js', 'account-gateway.js', 'trends-gateway.js', 'history-api-analytics.js', '../../backend/analytics/preview.js', '../../backend/analytics/history-service.js', '../../backend/analytics/habits.js', '../../backend/analytics/ai-insights.js', '../../backend/analytics/ai-request.js', '../../backend/analytics/ai-memory.js', '../../backend/analytics/ai-jobs.js', '../../backend/analytics/ai-stream.js', 'package.json', '../../backend/.env', '../../shared/geometry/f01-adapter.js'];
 let child, stopping = false, busy = false, pending = false;
 
 function publish() {

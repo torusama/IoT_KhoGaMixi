@@ -90,6 +90,9 @@ PendingMessage outbox[10];
 size_t outboxCursor = 0;
 ProcessingQueues processingQueues = {};
 MeasurementTime measurement;
+ProlongedDeviationEvent pendingEmailEvent;
+uint16_t emailThresholdDeg = 0;
+uint32_t emailHoldSeconds = 0;
 SensorFrame latestFrame;
 SensorCluster pendingTelemetryCluster;
 StoredReference storedReference = {};
@@ -254,6 +257,7 @@ void addConfigSnapshot(JsonObject config) {
     config["diagnostic_only"] = diagnostic;
     config["mounting_confirmed"] = !diagnostic;
     config["reference_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
+    config["email_events_supported"] = SPT_REFERENCE_SUPPORTED && !diagnostic;
     config["vibration_supported"] = SPT_VIBRATION_ENABLED != 0;
     if (diagnostic) config["distances_mm"] = nullptr;
     else {
@@ -449,6 +453,30 @@ void closeGap(uint64_t ended, const char *reason) {
     gapStartedUs = 0;
 }
 
+void queuePendingEmailEvent() {
+    if (!pendingEmailEvent.qualifiedUs) xQueueReceive(processingQueues.emailAlerts, &pendingEmailEvent, 0);
+    if (!pendingEmailEvent.qualifiedUs || outboxFree() <= 1) return;
+    JsonDocument doc;
+    envelope(doc, monoUs());
+    char eventId[40];
+    snprintf(eventId, sizeof(eventId), "email_%llu", static_cast<unsigned long long>(pendingEmailEvent.startedUs));
+    doc["event_id"] = eventId;
+    doc["event_seq"] = 1;
+    doc["type"] = "prolonged";
+    doc["metric"] = "upper_reference_deviation";
+    doc["started_at_mono_us"] = pendingEmailEvent.startedUs;
+    doc["ended_at_mono_us"] = pendingEmailEvent.qualifiedUs;
+    doc["ended_reason"] = "hold_met";
+    doc["duration_ms"] = (pendingEmailEvent.qualifiedUs - pendingEmailEvent.startedUs) / 1000;
+    doc["peak_deg"] = pendingEmailEvent.peakDeg;
+    doc["vibrated"] = false;
+    doc["notification_requested"] = true;
+    doc["origin"] = "automatic";
+    doc["reference_rev"] = storedReference.referenceRev;
+    doc["threshold_deg"] = emailThresholdDeg;
+    if (enqueue(EventTopic, doc)) pendingEmailEvent = {};
+}
+
 bool enqueueReminderEvent(const VibrationResult &result) {
     if ((phase != Phase::Running && phase != Phase::Stopping) || !*sessionId) return true;
     JsonDocument doc;
@@ -553,9 +581,16 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         if (pendingTelemetry || !outboxFree()) return acknowledge(command, "rejected", "OUTBOX_FULL");
         const uint32_t timeout = doc["preflight_timeout_ms"] | 5000u;
         if (timeout < 250 || timeout > 5000) return acknowledge(command, "rejected", "INVALID_COMMAND");
+        const JsonVariantConst email = doc["email_alert"];
+        const uint16_t threshold = email["threshold_deg"] | uint16_t(0);
+        const uint32_t hold = email["hold_seconds"] | 0u;
+        if (!email.isNull() && (strcmp(mode, "reference") || threshold < 1 || threshold > 90 || hold < 30 || hold > 3600))
+            return acknowledge(command, "rejected", "INVALID_COMMAND");
 
         strcpy(sessionId, command.session);
         referenceMode = !strcmp(mode, "reference");
+        emailThresholdDeg = threshold;
+        emailHoldSeconds = hold;
         commandAt = now;
         preflightEnd = min(command.deadline, now + uint64_t(timeout) * 1000);
         stableSince = 0;
@@ -937,6 +972,8 @@ void handleSensorCluster(const SensorCluster &cluster) {
         activate.metricEnabled = referenceMode && !diagnostic && referenceAvailable &&
             !strcmp(storedReference.calibrationRev, CalibrationRev) &&
             !strcmp(storedReference.geometryRev, geometryRev);
+        activate.emailThresholdDeg = emailThresholdDeg;
+        activate.emailHoldSeconds = emailHoldSeconds;
         if (activate.metricEnabled) memcpy(activate.referencePitch, storedReference.pitch, sizeof(activate.referencePitch));
         if (xQueueSend(processingQueues.controls, &activate, 0) != pdTRUE) {
             phase = Phase::Idle;
@@ -989,7 +1026,8 @@ void handleSensorCluster(const SensorCluster &cluster) {
 
 void finishStop(uint64_t now) {
     if (phase != Phase::Stopping || !stopCommand || !stopFlushDone || pendingTelemetry ||
-        pendingReminderEvent || !vibrationStopDone || !processedClustersEmpty()) return;
+        pendingReminderEvent || pendingEmailEvent.qualifiedUs || uxQueueMessagesWaiting(processingQueues.emailAlerts) ||
+        !vibrationStopDone || !processedClustersEmpty()) return;
     if (!gapStartedUs && (!measurement.previousComplete || now - measurement.previousUs > MaxSampleGapUs))
         gapStartedUs = measurement.previousUs ? measurement.previousUs : measurement.startedUs;
     closeGap(now, "session_stop");
@@ -1046,6 +1084,7 @@ void loopMQTT() {
             if (!pendingTelemetry) acknowledgeProcessedCluster();
         }
     }
+    queuePendingEmailEvent();
     finishStop(now);
     if (phase == Phase::Running && now - lastSummaryAt >= 5000000 && measurement.previousUs > lastSummaryAt)
         summary(measurement.previousUs, false);

@@ -14,8 +14,9 @@ const hash = value => createHash('sha256').update(canonical(value)).digest('hex'
 const localDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
 
 class PostureService extends EventEmitter {
-  constructor({ store, transport, config, clock = Date.now }) {
+  constructor({ store, transport, config, clock = Date.now, alerts }) {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
+    this.alerts = alerts;
     this.devices = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
@@ -213,6 +214,13 @@ class PostureService extends EventEmitter {
           diagnostic_only: snapshot.diagnostic_only === true,
           command_id: commandId, created_at_ms: time, started_at_ms: null, ended_at_ms: null, simulated: state.simulated === true,
           storage_driver: this.store.kind, storage_status: 'awaiting_final', cloud_status: this.store.kind === 'firebase' ? 'awaiting_final' : 'not_configured' };
+        if (mode === 'reference' && !meta.simulated && snapshot.email_events_supported === true) {
+          const settings = this.alerts?.deviceSettings();
+          if (settings) {
+            meta.email_alert = settings;
+            payload.email_alert = settings;
+          }
+        }
         updates[`sessions/${sessionId}/meta`] = meta;
         updates[`sessions/${sessionId}/config_snapshot`] = clone(snapshot);
         updates[`session_index/${sessionId}`] = true;
@@ -372,6 +380,7 @@ class PostureService extends EventEmitter {
         (!record.telemetry || message.telemetry_seq > record.telemetry.telemetry_seq)) {
         record.telemetry = frame;
         this.emitLive('telemetry', message.device_id, frame);
+        await this.recordAlert(frame, session);
         await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
       }
       return;
@@ -391,7 +400,12 @@ class PostureService extends EventEmitter {
     }
     record.telemetry = frame;
     this.emitLive('telemetry', message.device_id, frame);
+    await this.recordAlert(frame, session);
     await this.recordAnalytics(() => this.analyticsRecorder.record(session,frame));
+  }
+  async recordAlert(frame, session) {
+    try { await this.alerts?.observe(frame, session); }
+    catch { this.stats.alert_write_failures = (this.stats.alert_write_failures || 0) + 1; }
   }
   async receipt(message) {
     try {
@@ -451,6 +465,8 @@ class PostureService extends EventEmitter {
   async onEvent(message) {
     const session = await this.ownedSession(message); const digest = hash(message);
     assert(session.meta.status !== 'rejected', 'SESSION_CLOSED', 'Session was rejected');
+    assert(!this.alerts || !session.meta.email_alert || !message.notification_requested || session.meta.status !== 'pending',
+      'SESSION_NOT_STARTED', 'Wait for confirmation of the session before storing its email request');
     if (message.reference_rev !== undefined) assert(message.reference_rev === session.config_snapshot.reference_rev,
       'METRIC_MODE_MISMATCH', 'Event reference differs from session');
     const known = await this.store.get(`sessions/${message.session_id}/event_messages/${message.message_id}`);
@@ -471,7 +487,10 @@ class PostureService extends EventEmitter {
         assert(previous.ended_at_mono_us === null || (message.ended_at_mono_us !== null && message.ended_at_mono_us >= previous.ended_at_mono_us), 'EVENT_REGRESSION', 'Closed event cannot reopen');
       }
       updates[`sessions/${message.session_id}/events/${message.event_id}`] = { ...message, payload_hash: digest, received_at_ms: this.now() };
-      if (message.notification_requested && !await this.store.get(`sessions/${message.session_id}/notification_requests/${message.event_id}`)) {
+      const alert = this.alerts?.eventAlert(message, session);
+      if (alert && !await this.store.get(`email_alerts/${alert.alert_id}`)) {
+        updates[`email_alerts/${alert.alert_id}`] = alert;
+      } else if (!this.alerts && message.notification_requested && !await this.store.get(`sessions/${message.session_id}/notification_requests/${message.event_id}`)) {
         updates[`sessions/${message.session_id}/notification_requests/${message.event_id}`] = { event_id: message.event_id, status: 'pending', created_at_ms: this.now() };
       }
     }
@@ -481,6 +500,34 @@ class PostureService extends EventEmitter {
       await this.recordAnalytics(() => this.analyticsRecorder.event(session,message));
     }
   }
+  async detachDevice(deviceId) {
+    return this.serial(deviceId, async () => {
+      const record = this.devices.get(deviceId);
+      if (!record) return;
+
+      const devicePath = `devices/${deviceId}`;
+      const control = await this.store.get(`${devicePath}/control`);
+      const pending = control?.pending_command_id ? await this.store.get(`commands/${control.pending_command_id}`) : null;
+      const updates = { [devicePath]: null };
+      if (pending && !terminal(pending.status)) {
+        updates[`commands/${pending.command_id}`] = {
+          ...pending, status: 'cancelled', result: { reason: 'USB_DISCONNECTED' }, resolved_at_ms: this.now()
+        };
+      }
+      const sessions = new Set([record.state?.session_id, pending?.payload.session_id]);
+      for (const sessionId of sessions) {
+        if (!sessionId) continue;
+        const meta = await this.store.get(`sessions/${sessionId}/meta`);
+        if (meta?.device_id === deviceId && ['pending', 'running'].includes(meta.status)) {
+          updates[`sessions/${sessionId}/meta`] = { ...meta, status: 'interrupted', interruption_reason: 'USB_DISCONNECTED' };
+        }
+      }
+      await this.persist(updates);
+      this.devices.delete(deviceId);
+      this.emitLive('connection', deviceId, { connection: 'offline' });
+    });
+  }
+
   async tick() {
     for (const deviceId of this.devices.keys()) await this.serial(deviceId, async () => {
       const record = this.devices.get(deviceId); const connection = this.connection(record);

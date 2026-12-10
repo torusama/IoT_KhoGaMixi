@@ -81,6 +81,7 @@ void processingTask(void *argument) {
     ProcessingQueues queues = *static_cast<ProcessingQueues *>(argument);
     ClusterProcessor aggregator;
     CaptureCommand capture;
+    EmailAlertEpisode emailEpisode;
     uint32_t metricGeneration = 0;
     bool metricEnabled = false;
     float referencePitch[4] = {};
@@ -104,6 +105,7 @@ void processingTask(void *argument) {
                 requestVibrationStop(queues.vibration);
                 metricGeneration = control.sessionGeneration;
                 metricEnabled = control.metricEnabled;
+                emailEpisode.startSession(control.emailThresholdDeg, control.emailHoldSeconds);
                 memcpy(referencePitch, control.referencePitch, sizeof(referencePitch));
                 if (metricEnabled) beginVibrationSession();
             } else if (control.type == ProcessingControlType::StopSessionMetric) {
@@ -132,6 +134,10 @@ void processingTask(void *argument) {
                 metric.metricValid = cluster.metricValid;
                 metric.gap = cluster.gapBefore;
                 submitReminderMetric(queues.vibration, metric);
+                ProlongedDeviationEvent emailEvent;
+                if (emailEpisode.update(cluster, emailEvent) && xQueueSend(queues.emailAlerts, &emailEvent, 0) != pdTRUE) {
+                    Serial.println("Skipped prolonged email event: processing queue full");
+                }
             }
             droppedPartials.store(aggregator.partialDrops());
             clusterGaps.store(aggregator.gaps());

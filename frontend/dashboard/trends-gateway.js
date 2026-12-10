@@ -56,14 +56,14 @@ function createTrendsGateway(options = {}) {
   };
 }
 module.exports={createTrendsGateway};
-async function readJsonBody(req){
+async function readJsonBody(req, limit=8388608){
   const {AppError}=require('../../backend/logic/errors');
   if(req.headers?.origin&&new URL(req.headers.origin).host!==req.headers.host)throw new AppError('ORIGIN_FORBIDDEN','Nguồn yêu cầu không được phép.',403);
   let input=req.body;
   if(!input||typeof input!=='object'){
-    let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>8388608)throw new AppError('TOO_LARGE','Dữ liệu yêu cầu quá lớn.',413);}
+    let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>limit)throw new AppError('TOO_LARGE','Dữ liệu yêu cầu quá lớn.',413);}
     try{input=JSON.parse(body);}catch{throw new AppError('INVALID_QUERY','Dữ liệu yêu cầu không hợp lệ.',400);}
-  }else if(Buffer.byteLength(JSON.stringify(input))>8388608)throw new AppError('TOO_LARGE','Dữ liệu yêu cầu quá lớn.',413);
+  }else if(Buffer.byteLength(JSON.stringify(input))>limit)throw new AppError('TOO_LARGE','Dữ liệu yêu cầu quá lớn.',413);
   if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('INVALID_QUERY','Dữ liệu yêu cầu không hợp lệ.',400);
   return input;
 }
@@ -73,6 +73,7 @@ function createInsightsGateway(options={}){
     res.set('Cache-Control','no-store');
     try{
       const parsed=await readJsonBody(req),input={...parsed,filters:{...parsed.filters,device_id:deviceId}};
+      if(options.previewOnly&&!parsed.preview)return res.status(403).json({error:{code:'ACCOUNT_REQUIRED',message:'Đăng nhập để xem nhận xét về các phiên của bạn.'}});
       const analyze=options.analyze||require('../../backend/analytics/ai-request').analyzeRequest;
       if(input.jobId)return res.json(await analyze(null,input));
       // Browser Demo belongs to the isolated server-side preview pipeline. Its
@@ -101,6 +102,7 @@ function createInsightsGateway(options={}){
     }catch(error){return res.status(error.status||503).json({error:{code:error.code||'AI_UNAVAILABLE',message:error.status?error.message:'Chưa nhận được nhận xét AI. Bạn thử lại nhé.'}});}
   };
 }
+module.exports.readJsonBody=readJsonBody;
 module.exports.createInsightsGateway=createInsightsGateway;
 module.exports.preview = async function preview(req,res) {
   res.set('Cache-Control','no-store');

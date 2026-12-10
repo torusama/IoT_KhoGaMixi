@@ -84,9 +84,199 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor("document.querySelector('.seated-capture:not(:disabled)') !== null");
       await evaluate("document.querySelector('.seated-capture').click()");
     };
+    const compactReference = "document.querySelector('.seated-setup-toggle[aria-expanded=false]')?.textContent === 'Chỉnh sửa tham chiếu' && document.querySelector('#seated-setup-guide, .seated-setup-status') === null";
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+    if (process.env.SPT_DASHBOARD_MODE === 'reference-navigation') {
+      const savedCurve = "document.querySelector('.comparison-chart .refline')?.getAttribute('d')";
+      const toggleGuide = () => evaluate("document.querySelector('.seated-setup-toggle').click()");
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
+      await waitFor("document.querySelector('.seated-capture') !== null");
+      assert.equal(await evaluate("document.querySelector('.seated-setup-toggle') === null"), true);
+      await saveTargetPosture();
+      await waitFor(compactReference);
+      await waitFor(savedCurve);
+      const original = await evaluate(savedCurve);
+      await evaluate("[...document.querySelectorAll('.simulation-tools button')].find(button=>button.textContent==='Cong C').click()");
+      await waitFor("Number.parseFloat(document.querySelectorAll('.live-reading strong')[2]?.textContent) === 8");
+
+      await toggleGuide();
+      assert.equal(await evaluate("document.querySelector('.seated-capture').textContent"), 'Xác nhận cập nhật tham chiếu');
+      assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
+      assert.equal(await evaluate(savedCurve), original);
+      await evaluate("document.querySelector('.seated-confirmation input').click()");
+      await toggleGuide();
+      await waitFor(compactReference);
+      assert.equal(await evaluate(savedCurve), original);
+
+      await toggleGuide();
+      assert.equal(await evaluate("document.querySelector('.seated-confirmation input').checked"), false);
+      await evaluate("document.querySelector('.v-navigation-drawer a[href$=\"/history\"]').click()");
+      await waitFor("location.pathname.endsWith('/history') && document.querySelector('.history-row') !== null");
+      await evaluate("document.querySelector('.v-navigation-drawer a[href$=\"/dashboard\"]').click()");
+      await waitFor(compactReference);
+      await waitFor(savedCurve);
+      assert.equal(await evaluate(savedCurve), original);
+      assert.equal(await evaluate("!document.querySelector('.spt .notice')?.textContent.includes('Đã lưu tư thế')"), true);
+
+      await toggleGuide();
+      await saveTargetPosture();
+      await waitFor(compactReference);
+      assert.notEqual(await evaluate(savedCurve), original);
+      assert.deepEqual(errors, []);
+      console.log('PASS: opening or leaving reference guidance preserves the saved angles. Confirming capture updates them.');
+      return;
+    }
+    if (process.env.SPT_DASHBOARD_MODE === 'account') {
+      const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);
+      const signupEmail = process.env.SPT_TEST_REGISTRATION_EMAIL || process.env.SPT_TEST_ACCOUNT_EMAIL;
+      const password = JSON.stringify(process.env.SPT_TEST_ACCOUNT_PASSWORD);
+      const device = JSON.stringify(process.env.SPT_TEST_ACCOUNT_DEVICE);
+      const chromeHidden = "[...document.querySelectorAll('.v-app-bar, .v-navigation-drawer')].every(element => getComputedStyle(element).display === 'none')";
+      const authFillsViewport = "(() => { const bounds = document.querySelector('.account-shell--guest').getBoundingClientRect(); return bounds.left === 0 && bounds.top === 0 && Math.abs(bounds.width - innerWidth) < 2 && Math.abs(bounds.height - innerHeight) < 2; })()";
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/dashboard' });
+      await waitFor("document.querySelector('.account-auth input[type=email]') !== null");
+      assert.equal(await evaluate("document.querySelector('.live-workspace, #tracking-chart, #posture-analysis') === null"), true);
+      assert.equal(await evaluate(chromeHidden), true);
+      assert.equal(await evaluate(authFillsViewport), true);
+      assert.equal(await evaluate(`document.querySelector('.account-auth a[href$="/demo"]') === null`), true);
+      await screenshot('auth-login-desktop.png');
+      await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
+      await evaluate("document.querySelector('.auth-switch button:nth-child(2)').click()");
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Tạo tài khoản'");
+      assert.equal(await evaluate("document.querySelector('.auth-form input[type=password]') === null"), true);
+      assert.equal(await evaluate(chromeHidden), true);
+      assert.equal(await evaluate(authFillsViewport), true);
+      assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+      await screenshot('auth-registration-mobile.png');
+      let registrationRequest;
+      const captureRegistration = event => {
+        const message = JSON.parse(event.data);
+        if (message.method !== 'Fetch.requestPaused') return;
+        registrationRequest = JSON.parse(message.params.request.postData);
+        void send('Fetch.fulfillRequest', { requestId: message.params.requestId, responseCode: 200, responseHeaders: [
+          { name: 'Content-Type', value: 'application/json' }
+        ], body: Buffer.from('{"ok":true}').toString('base64') }).catch(() => {});
+      };
+      socket.addEventListener('message', captureRegistration);
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*/account/register', requestStage: 'Request' }] });
+      await evaluate(`(() => {
+        const field = document.querySelector('.auth-form input[type=email]');
+        field.value = ${JSON.stringify(signupEmail)};
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.auth-submit').click();
+      })()`);
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Nhập mã xác nhận'");
+      assert.deepEqual(registrationRequest, { email: signupEmail });
+      assert.equal(await evaluate("document.querySelector('.auth-followup button').disabled"), true);
+      assert.equal(await evaluate("location.hash === '' && document.querySelector('.auth-form input[type=password]') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.auth-code-input').autocomplete === 'one-time-code'"), true);
+      await screenshot('auth-code-mobile.png');
+      await send('Fetch.disable');
+      socket.removeEventListener('message', captureRegistration);
+      await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
+      if (process.env.SPT_TEST_REGISTRATION_CODE) {
+        const code = process.env.SPT_TEST_REGISTRATION_CODE;
+        const submitCode = value => evaluate(`(() => {
+          const field = document.querySelector('.auth-code-input');
+          field.value = ${JSON.stringify(value)};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('.auth-submit').click();
+        })()`);
+        await submitCode(code === '000000' ? '000001' : '000000');
+        await waitFor("document.querySelector('.auth-feedback[role=alert]')?.textContent.includes('Mã xác nhận sai')");
+        await submitCode(code);
+        await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đặt mật khẩu'");
+        assert.equal(await evaluate("document.querySelector('.auth-form input[readonly]').value"), signupEmail);
+        await screenshot('auth-password-desktop.png');
+        await evaluate(`(() => {
+          for (const field of document.querySelectorAll('.auth-form input[type=password]')) {
+            field.value = ${password};
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.querySelector('.auth-submit').click();
+        })()`);
+        await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đã kích hoạt tài khoản'");
+        await evaluate("document.querySelector('.auth-standalone').click()");
+      } else {
+        await evaluate("[...document.querySelectorAll('.auth-followup button')].find(button=>button.textContent==='Về đăng nhập').click()");
+      }
+      await waitFor("document.querySelector('#account-auth-title')?.textContent === 'Đăng nhập'");
+      await evaluate(`(() => {
+        for (const [type, value] of [['email', ${email}], ['password', ${password}]]) {
+          const field = document.querySelector('.account-auth input[type='+type+']');
+          field.value = value;
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        document.querySelector('.account-auth button[type=submit]').click();
+      })()`);
+      await waitFor("document.querySelector('#app-bar-actions .account-menu-trigger') !== null");
+      await waitFor("document.querySelector('.live-workspace') !== null");
+      assert.equal(await evaluate("document.querySelector('.account-shell--guest') === null"), true);
+      assert.equal(await evaluate("document.querySelector('.v-app-bar').getBoundingClientRect().height > 0 && document.querySelector('.v-navigation-drawer').getBoundingClientRect().width > 0"), true);
+      assert.equal(await evaluate("document.querySelector('.account-bar, .account-email') === null"), true);
+      const openAccountMenu = () => evaluate("document.querySelector('.account-menu-trigger').click()");
+      const accountMenuFits = `(() => {
+        const panelElement = document.querySelector('.account-menu-panel');
+        if (!panelElement) return false;
+        const bar = document.querySelector('.v-app-bar').getBoundingClientRect();
+        const trigger = document.querySelector('.account-menu-trigger').getBoundingClientRect();
+        const panel = panelElement.getBoundingClientRect();
+        return Number(getComputedStyle(panelElement.closest('.v-overlay__content')).opacity) >= .99 &&
+          bar.right - trigger.right < 32 && trigger.top >= bar.top && trigger.bottom <= bar.bottom &&
+          panel.top >= bar.bottom - 2 && panel.left >= 0 && panel.right <= innerWidth + 1;
+      })()`;
+      await openAccountMenu();
+      await waitFor(`document.querySelector('.account-email')?.textContent === ${email}`);
+      assert.equal(await evaluate(`document.querySelector('.account-menu-panel select')?.value === ${device}`), true);
+      await waitFor(accountMenuFits);
+      await screenshot('account-menu-desktop.png');
+      await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
+      await waitFor("document.querySelector('.account-alerts li') !== null");
+      assert.equal(await evaluate("document.querySelector('.account-shell input[type=checkbox]').disabled"), true);
+      let expectedDevice = device;
+      if (process.env.SPT_TEST_USB_DEVICE) {
+        const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
+        assert.equal(await evaluate("document.querySelector('.account-panel h2').textContent"), 'Ghép nối thiết bị');
+        assert.equal(await evaluate("document.querySelector('.account-panel').querySelector('.account-form') === null"), true);
+        await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${usbDevice})`);
+        expectedDevice = usbDevice;
+      } else if (process.env.SPT_TEST_PAIRING_CODE) {
+        assert.equal(await evaluate("document.querySelector('.account-panel .account-form').querySelectorAll('input').length"), 1);
+        const pairingCode = JSON.stringify(process.env.SPT_TEST_PAIRING_CODE);
+        const pairingDevice = JSON.stringify(process.env.SPT_TEST_PAIRING_DEVICE);
+        await evaluate(`(() => {
+          const form = document.querySelector('.account-panel .account-form');
+          const field = form.querySelector('input');
+          field.value = ${pairingCode};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          form.querySelector('button[type=submit]').click();
+        })()`);
+        await waitFor(`document.querySelector('.account-shell [role=status]')?.textContent.includes(${pairingDevice})`);
+        expectedDevice = pairingDevice;
+      }
+      await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
+      assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.account-menu-label')).display"), 'none');
+      await openAccountMenu();
+      await waitFor(`document.querySelector('.account-menu-panel select')?.value === ${expectedDevice}`);
+      await waitFor(accountMenuFits);
+      await screenshot('account-menu-mobile.png');
+      if (process.env.SPT_TEST_USB_CONNECTION) {
+        await fs.unlink(process.env.SPT_TEST_USB_CONNECTION);
+        await waitFor("document.querySelector('.account-shell [role=status]')?.textContent.includes('sẵn sàng ghép với tài khoản khác')");
+        const usbDevice = JSON.stringify(process.env.SPT_TEST_USB_DEVICE);
+        assert.equal(await evaluate(`Array.from(document.querySelector('.account-menu-panel select').options).some(option => option.value === ${usbDevice})`), false);
+      }
+      await evaluate("document.querySelector('.account-logout').click()");
+      await waitFor("document.querySelector('.account-auth') !== null");
+      assert.equal(await evaluate("document.querySelector('.account-menu-trigger, .account-email, .account-alerts') === null"), true);
+      assert.equal(await evaluate(chromeHidden), true);
+      assert.deepEqual(errors, []);
+      console.log('Firebase account UI: registration, verification, password setup, login, linked device, mobile layout and logout passed.');
+      return;
+    }
     if(process.env.SPT_DASHBOARD_MODE==='demo-sampling') {
       socket.addEventListener('message',event=>{
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
@@ -732,7 +922,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await evaluate("document.querySelector('.seated-setup-toggle[aria-expanded=false]')?.click()");
       await saveTargetPosture();
       await waitFor("document.querySelector('.seated-capture-progress progress')?.max === 5000");
-      await waitFor("document.querySelector('.spt .notice')?.textContent.includes('Đã lưu tư thế')");
+      await waitFor(compactReference);
       await waitFor("document.querySelector('.comparison-chart .refline') !== null");
       await waitFor("document.querySelector('.start-session:not(:disabled)') !== null");
       await evaluate("document.querySelector('.start-session').click()");
@@ -761,11 +951,11 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await saveTargetPosture();
       await waitFor("document.querySelector('.seated-capture-progress progress') !== null");
       assert.equal(await evaluate("document.querySelector('.start-session').disabled"), true);
-      await waitFor("document.querySelector('.spt .notice')?.textContent.includes('Đã lưu tư thế')");
-      await waitFor("document.querySelector('#seated-setup-title')?.textContent.includes('Tư thế ngồi đã lưu')");
-      assert.equal(await evaluate("document.querySelector('.seated-setup-toggle').getAttribute('aria-expanded')"), 'false');
+      await waitFor(compactReference);
       await send('Page.navigate', { url: dashboardOrigin + '/spt/settings' });
       await waitFor("document.querySelector('.spt .event-row')?.textContent.includes('Ngồi')");
+      await waitFor(compactReference);
+      await evaluate("document.querySelector('.seated-setup-toggle').click()");
       assert.equal(await evaluate("document.querySelector('.seated-setup-guide').getBoundingClientRect().height > 0"), true);
       await screenshot('connected-settings.png');
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -852,7 +1042,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     await waitFor("Number.parseFloat(document.querySelectorAll('.live-reading strong')[2]?.textContent) < -5");
     await screenshot('dashboard-s-shape.png');
     await saveTargetPosture();
-    await waitFor("document.querySelector('#seated-setup-title')?.textContent.includes('Tư thế ngồi đã lưu')");
+    await waitFor(compactReference);
     await waitFor("document.querySelector('.refline') !== null");
     assert.match(await evaluate("document.querySelector('.posture-legend').textContent"), /Hiện tư thế đã lưu/);
     assert.equal(await evaluate("document.querySelector('.profile-stage .refline') === null"), true);
@@ -872,9 +1062,6 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     assert.equal(await evaluate("document.querySelector('.comparison-chart .refline').getAttribute('d')"), savedPath);
     assert.notEqual(await evaluate("document.querySelector('.comparison-current').getAttribute('d')"), savedPath);
     await screenshot('dashboard-comparison.png');
-    await evaluate("document.querySelector('.seated-setup-toggle').click()");
-    assert.equal(await evaluate("document.querySelector('.seated-capture').getBoundingClientRect().height > 0"), true);
-    assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
     await evaluate("document.querySelector('.start-session').click()");
     await waitFor("document.querySelector('.stop-session:not([disabled])') !== null");
     assert.equal(await evaluate("document.querySelector('.seated-setup') === null"), true);
@@ -885,6 +1072,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
     assert.equal(await evaluate("document.querySelector('.comparison-chart') === null"), true);
     assert.equal(await evaluate("document.querySelectorAll('.live-reading:has(small)').length"), 1);
     assert.equal(await evaluate("document.querySelector('.start-session').disabled"), true);
+    await evaluate("document.querySelector('.seated-setup-toggle').click()");
     assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
     assert.equal(await evaluate("document.querySelector('.live-insight strong').textContent"), '—');
     await evaluate("[...document.querySelectorAll('.simulation-tools button')].find(button=>button.textContent==='Gần thẳng').click()");
@@ -900,7 +1088,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       }
       assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, page + ' overflows');
     }
-    assert.equal(await evaluate("document.querySelector('.seated-setup-guide').getBoundingClientRect().height > 0"), true);
+    await waitFor(compactReference);
     await screenshot('settings-mobile.png');
     await evaluate("[...document.querySelectorAll('.spt button')].find(button=>button.textContent==='Bật nhắc rung').click()");
     await waitFor("[...document.querySelectorAll('.spt button')].some(button=>button.textContent==='Tắt nhắc rung')");

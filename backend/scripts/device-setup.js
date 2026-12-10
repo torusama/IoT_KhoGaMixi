@@ -46,18 +46,18 @@ function configureDevice({ root = ROOT, host, ssid, password, reuseWifi = false 
     header = pattern.test(header) ? header.replace(pattern, () => line) : `${header}\n${line}\n`;
   }
   for (const [key, value] of Object.entries({ MQTT_URL: `mqtt://${host}:1883`, MQTT_LISTEN_HOST: host,
-    MQTT_LISTEN_PORT: '1883', MQTT_PUBLISHED_HOST: host, STORE_DRIVER: 'file' })) {
+    MQTT_LISTEN_PORT: '1883', MQTT_PUBLISHED_HOST: host, ...(env.ACCOUNT_ENABLED === 'true' ? {} : { STORE_DRIVER: 'file' }) })) {
     const pattern = new RegExp(`^${key}=[^\\r\\n]*`, 'm');
     body = pattern.test(body) ? body.replace(pattern, () => `${key}=${value}`) : `${body}\n${key}=${value}\n`;
   }
   fs.writeFileSync(headerFile, header, { mode: 0o600 });
   fs.writeFileSync(envFile, body, { mode: 0o600 });
-  return { deviceId: env.DEVICE_ID, host, ssid };
+  return { deviceId: env.DEVICE_ID, host, ssid, storeDriver: parseEnv(body).STORE_DRIVER || 'file' };
 }
 if (require.main === module) {
   try {
     const result = configureDevice(JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '')));
-    console.log(`Configured ${result.deviceId}: broker ${result.host}:1883, Wi-Fi ${result.ssid}, local file storage. Passwords were not printed.`);
+    console.log(`Configured ${result.deviceId}: broker ${result.host}:1883, Wi-Fi ${result.ssid}, storage ${result.storeDriver}. Passwords were not printed.`);
   } catch (error) {
     if (error.code === WIFI_PASSWORD_REQUIRED) {
       console.log(error.message);

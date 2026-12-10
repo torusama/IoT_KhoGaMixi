@@ -6,10 +6,42 @@
 #include "angle_calculator.h"
 #include "cluster_processor.h"
 #include "cluster_ring.h"
+#include "email_alert.h"
 #include "measurement.h"
 #include "reference_capture.h"
 
 void runVibrationControllerTests();
+
+static void checkEmailAlertEpisode() {
+    EmailAlertEpisode episode;
+    ProlongedDeviationEvent event;
+    episode.startSession(15, 30);
+    auto update = [&](uint64_t i, bool valid = true, float deviation = 15) {
+        SensorCluster cluster = {};
+        cluster.startUs = 1000000 + i * 100000;
+        cluster.timeUs = cluster.startUs + 80000;
+        cluster.firstSampleSeq = i * 5 + 1;
+        cluster.sampleSeq = cluster.firstSampleSeq + 4;
+        cluster.metricValid = valid;
+        cluster.deviation = deviation;
+        return episode.update(cluster, event);
+    };
+    for (uint64_t i = 0; i < 150; ++i) assert(!update(i));
+    // Missing cluster 150 restarts the hold.
+    for (uint64_t i = 151; i < 451; ++i) assert(!update(i));
+    assert(update(451, true, 22));
+    assert(event.startedUs == 16100000 && event.qualifiedUs == 46180000 && event.peakDeg == 22);
+    assert(!update(452));
+    assert(!update(453, true, 14));
+    for (uint64_t i = 454; i < 754; ++i) assert(!update(i));
+    assert(!update(754, false));
+    assert(!update(755));
+    for (uint64_t i = 756; i < 1055; ++i) assert(!update(i));
+    assert(update(1055));
+    episode.startSession(0, 0);
+    assert(!update(1056));
+    std::puts("PASS: email hold restarts on gaps or invalid samples and emits once per episode");
+}
 
 static uint32_t testClockMicroseconds = 1000000;
 uint32_t micros() { return testClockMicroseconds; }
@@ -263,4 +295,5 @@ int main() {
     assert(ring.peek(second) && second.sampleSeq == 2);
     std::puts("PASS: 256-entry cluster ring retains its head until receipt acknowledgment");
     runVibrationControllerTests();
+    checkEmailAlertEpisode();
 }

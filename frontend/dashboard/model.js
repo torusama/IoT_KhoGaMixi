@@ -52,10 +52,9 @@ function step(s, input, now, mode) {
       if (c.commandType === 'SET_REMINDER') s.reminder=!!c.payload.enabled;
       const demoNotices = {
         START_SESSION: 'Đã bắt đầu phiên kiểm tra.',
-        STOP_SESSION: 'Đã kết thúc phiên kiểm tra.',
-        SAVE_REFERENCE: 'Đã lưu tư thế ngồi.'
+        STOP_SESSION: 'Đã kết thúc phiên kiểm tra.'
       };
-      s.notice = (demo && demoNotices[c.commandType]) || 'Đã xác nhận: ' + c.commandType;
+      s.notice = c.commandType === 'SAVE_REFERENCE' ? '' : (demo && demoNotices[c.commandType]) || 'Đã xác nhận: ' + c.commandType;
     } else if (p.status === 'rejected') s.error='Thiết bị từ chối: '+(p.reason || c.commandType);
     else return {state:s,emit};
     s.pending=null;

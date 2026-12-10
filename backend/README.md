@@ -77,4 +77,4 @@ Lệnh cuối cần JDK 21 và tải Firebase Emulator lần đầu. Bộ test g
 - [Checklist firmware v2](../docs/device-integration.md)
 - [Kiến trúc](../docs/architecture.md), [kế hoạch](../docs/PLAN.md)
 
-Backend yêu cầu schema, boot và session v2. Dashboard connected hiển thị dữ liệu MQTT thật hoặc mô phỏng theo cờ thiết bị. Event có yêu cầu gửi email được lưu ở trạng thái `pending`. Gửi email, nhật ký firmware bền qua reboot và phân quyền đa người dùng vẫn cần triển khai thêm.
+Backend yêu cầu schema, boot và session v2. Dashboard connected hiển thị dữ liệu MQTT thật hoặc mô phỏng theo cờ thiết bị. [Tài khoản Firebase và cảnh báo email](../docs/accounts.md) hướng dẫn bật đăng nhập, ghép ESP32, lưu lịch sử theo UID và gửi cảnh báo SMTP. Chế độ cũ vẫn chạy khi `ACCOUNT_ENABLED=false`.

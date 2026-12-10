@@ -81,3 +81,12 @@ test('invalid broker or TLS configuration is rejected before changing files', t 
   assert.equal(fs.readFileSync(envFile, 'utf8'), before);
   assert.match(fs.readFileSync(file, 'utf8'), /existing TLS CA/);
 });
+
+test('device setup preserves Firebase persistence with account mode enabled', t => {
+  const options = fixture(t);
+  const envFile = path.join(options.root, 'backend/.env');
+  fs.appendFileSync(envFile, 'ACCOUNT_ENABLED=true\n');
+  const result = configureDevice(options);
+  assert.equal(result.storeDriver, 'firebase');
+  assert.equal(parseEnv(fs.readFileSync(envFile, 'utf8')).STORE_DRIVER, 'firebase');
+});

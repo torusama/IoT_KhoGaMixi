@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { id } = require('../integrations/mqtt/protocol');
 
 const ROOT = path.resolve(__dirname, '..');
 function number(env, key, fallback, min = 1, max = 86400000) {
@@ -23,6 +24,28 @@ function loadConfig(env = process.env) {
     commandRetryMs: number(env, 'COMMAND_RETRY_MS', 2000, 100, 60000),
     keyframeIntervalMs: number(env, 'KEYFRAME_INTERVAL_MS', 5000, 1000, 60000)
   };
+  if (env.ACCOUNT_ENABLED === 'true') {
+    const emulator = env.FIREBASE_AUTH_EMULATOR_HOST;
+    if (config.store.driver !== 'firebase') throw new Error('ACCOUNT_ENABLED requires STORE_DRIVER=firebase');
+    if (Boolean(emulator) !== Boolean(config.store.emulator) || (emulator &&
+        (config.production || !/^(?:127\.0\.0\.1|localhost):\d+$/.test(emulator) ||
+        !/^(?:127\.0\.0\.1|localhost):\d+$/.test(config.store.emulator)))) {
+      throw new Error('Use both Firebase emulators on loopback, or use live Firebase Auth and Database');
+    }
+    const apiKey = env.FIREBASE_WEB_API_KEY || (emulator ? 'demo-spt' : '');
+    if (!apiKey) throw new Error('ACCOUNT_ENABLED requires FIREBASE_WEB_API_KEY');
+    config.accounts = { apiKey, emulator, secureCookie: config.production || env.ACCOUNT_COOKIE_SECURE === 'true' };
+    if (env.SPT_USB_PAIRING === '1' && process.platform === 'win32' && config.host === '127.0.0.1' && !config.production) {
+      const deviceId = id(env.DEVICE_ID || 'esp32_01', 'device_id');
+      if (!env.DEVICE_MQTT_PASSWORD) throw new Error('USB pairing requires DEVICE_MQTT_PASSWORD');
+      config.accounts.usbPairing = { deviceId, password: env.DEVICE_MQTT_PASSWORD };
+    }
+    if (env.SMTP_HOST) {
+      if (!env.SMTP_FROM || Boolean(env.SMTP_USER) !== Boolean(env.SMTP_PASSWORD)) throw new Error('SMTP requires SMTP_FROM and both credentials when authenticated');
+      config.accounts.smtp = { host: env.SMTP_HOST, port: number(env, 'SMTP_PORT', 587, 1, 65535),
+        user: env.SMTP_USER, password: env.SMTP_PASSWORD, from: env.SMTP_FROM };
+    }
+  }
   if (config.apiToken.length < 24) throw new Error('API_TOKEN must contain at least 24 characters; run npm run configure');
   if (config.offlineMs <= config.staleMs) throw new Error('HEARTBEAT_OFFLINE_MS must exceed stale timeout');
   if (!['file', 'firebase'].includes(config.store.driver)) throw new Error('Unknown STORE_DRIVER');
