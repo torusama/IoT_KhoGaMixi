@@ -134,13 +134,13 @@ test('connected dashboard only shows a running session while the device is onlin
   connection = 'online';
   state = await poll();
   assert.equal(state.session, 'active');
-  assert.equal(state.started, started);
+  assert.equal((await poll()).started, started);
 
   connection = 'stale';
   state = await poll();
   assert.equal(state.session, 'idle');
   assert.equal(state.started, null);
-  assert.equal(sessionReads, 1);
+  assert.equal(sessionReads, 2);
   assert.equal(historyReads, 1);
 
   connection = 'online';
@@ -157,6 +157,46 @@ test('connected dashboard only shows a running session while the device is onlin
   state = await poll();
   assert.equal(state.session, 'idle');
   assert.equal(state.history[0].status, 'Đã kết thúc');
+});
+
+test('connected dashboard keeps live angles during a pending or failed session detail request', async () => {
+  const id = 'spt_live';
+  let rejectDetail;
+  let requests = 0;
+  let telemetry = { session_id: id, sample_seq: 5, t_mono_us: 2000000, sensor_quality: ['OK', 'OK', 'OK', 'OK'], pitch_deg: [1, 2, 3, 4] };
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', api: {
+    async device() {
+      return { connection: 'online', last_state_at_ms: 2000, telemetry,
+        state: { state: 'RUNNING', session_id: id, started_at_mono_us: 1000000, t_mono_us: 2000000 } };
+    },
+    async session() {
+      requests++;
+      if (requests === 1) return new Promise((_, reject) => { rejectDetail = reject; });
+      return { meta: { started_at_ms: 1000, started_at_mono_us: 1000000 }, summary: { valid_measurement_ms: 900 } };
+    },
+    async sessions() { return { items: [] }; }
+  } });
+  const poll = () => dashboard.handle({ kind: 'tick' });
+  const first = await poll();
+  assert.equal(first.session, 'active');
+  assert.equal(first.started, 1000);
+  assert.equal(first.samples.length, 1);
+  await poll();
+  assert.equal(requests, 1);
+  rejectDetail(Object.assign(new Error('Storage unavailable'), { status: 503 }));
+  telemetry = { ...telemetry, sample_seq: 6, t_mono_us: 2100000, pitch_deg: [5, 6, 7, 8] };
+  const failed = await poll();
+  assert.equal(failed.sessionDetailError, true);
+  assert.equal(failed.connection, 'online');
+  assert.deepEqual(failed.sensorStatus, ['ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(failed.pitch, telemetry.pitch_deg);
+  assert.equal(failed.samples.length, 2);
+  await new Promise(setImmediate);
+  await poll();
+  await new Promise(setImmediate);
+  const recovered = await poll();
+  assert.equal(recovered.sessionDetailError, false);
+  assert.equal(recovered.validMs, 900);
 });
 
 test('connected dashboard keeps the last reading from the closing session and then uses idle readings', async () => {

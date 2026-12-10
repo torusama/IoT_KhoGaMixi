@@ -17,7 +17,7 @@ class PostureService extends EventEmitter {
   constructor({ store, transport, config, clock = Date.now, alerts }) {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
     this.alerts = alerts;
-    this.devices = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
+    this.devices = new Map(); this.heartbeats = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
     this.analytics = new HistoryDataService(this);
@@ -44,21 +44,50 @@ class PostureService extends EventEmitter {
     return work;
   }
   emitLive(type, deviceId, data) { this.emit('realtime', { id: `${this.epoch}_${++this.liveSequence}`, type, device_id: deviceId, received_at_ms: this.now(), data: clone(data) }); }
-  connection(record) {
-    if (!this.transport.connected || !record?.fresh || record.state?.online === false) return 'offline';
-    const age = this.now() - record.last_state_at_ms;
+  connection(deviceId) {
+    const heartbeat = this.heartbeats.get(deviceId);
+    if (!this.transport.connected || !heartbeat?.online) return 'offline';
+    const age = this.now() - heartbeat.receivedAt;
     return age > this.config.offlineMs ? 'offline' : age > this.config.staleMs ? 'stale' : 'online';
   }
+  observeHeartbeat(message, receivedAt) {
+    const deviceId = message.device_id;
+    const heartbeat = this.heartbeats.get(deviceId);
+    const record = this.devices.get(deviceId);
+    const previous = heartbeat?.state ?? record?.state;
+    const before = this.connection(deviceId);
+    if (message.online === false) {
+      if (heartbeat?.state.boot_id !== message.boot_id) return;
+      heartbeat.online = false;
+    } else {
+      if (previous?.boot_id === message.boot_id &&
+        (message.state_seq < previous.state_seq || (heartbeat && message.state_seq === previous.state_seq))) return;
+      this.heartbeats.set(deviceId, { state: message, receivedAt, online: true });
+    }
+    const connection = this.connection(deviceId);
+    if (record) record.connection = connection;
+    if (connection !== before) this.emitLive('connection', deviceId, { connection });
+  }
+  hasDevice(deviceId) { return this.devices.has(deviceId) || this.heartbeats.has(deviceId); }
   device(deviceId) {
     id(deviceId, 'device_id');
     const record = this.devices.get(deviceId);
-    assert(record, 'DEVICE_NOT_FOUND', 'Device has not announced protocol v2 state', 404);
-    const age = record.last_state_at_ms == null ? null : Math.max(0, this.now() - record.last_state_at_ms);
-    return { device_id: deviceId, connection: this.connection(record), last_state_at_ms: record.last_state_at_ms ?? null,
-      state_age_ms: age, state: record.state || null, pending_command_id: record.control?.pending_command_id || null,
-      telemetry: record.telemetry || null, telemetry_stale: !record.telemetry || this.now() - record.telemetry.received_at_ms > this.config.staleMs };
+    const heartbeat = this.heartbeats.get(deviceId);
+    assert(record || heartbeat, 'DEVICE_NOT_FOUND', 'Device has not announced protocol v2 state', 404);
+    const live = heartbeat?.state;
+    const current = !live || record?.state?.boot_id === live.boot_id ? record : null;
+    let state = current?.state ?? null;
+    if (state?.state === 'IDLE' && live?.state === 'IDLE' && live.state_seq > state.state_seq) {
+      state = { ...state, state_seq: live.state_seq, t_mono_us: live.t_mono_us, idle_sample: live.idle_sample };
+    }
+    const lastSeen = heartbeat?.receivedAt ?? record?.last_state_at_ms ?? null;
+    const age = lastSeen === null ? null : Math.max(0, this.now() - lastSeen);
+    const telemetry = current?.telemetry ?? null;
+    return { device_id: deviceId, connection: this.connection(deviceId), last_state_at_ms: lastSeen,
+      state_age_ms: age, state, pending_command_id: current?.control?.pending_command_id || null,
+      telemetry, telemetry_stale: !telemetry || this.now() - telemetry.received_at_ms > this.config.staleMs };
   }
-  listDevices() { return [...this.devices.keys()].map(deviceId => this.device(deviceId)); }
+  listDevices() { return [...new Set([...this.devices.keys(), ...this.heartbeats.keys()])].map(deviceId => this.device(deviceId)); }
   async persist(updates) {
     try {
       await this.store.update(updates); this.lastStorageError = null;
@@ -107,10 +136,16 @@ class PostureService extends EventEmitter {
     try { parsed = validateMessage(topic, raw); }
     catch (error) { this.stats.invalid++; throw error; }
     const { type, message } = parsed;
+    const receivedAt = this.now();
+    if (type === 'state') {
+      // A live MQTT packet proves reachability before any ordered storage work completes.
+      if (!retained) this.observeHeartbeat(message, receivedAt);
+      if (message.online === false) return { type, device_id: message.device_id };
+    }
     if (type === 'data' && (this.queueDepth.get(message.device_id) || 0) >= 4) return { type, device_id: message.device_id, ignored: 'TELEMETRY_BACKPRESSURE' };
     return this.serial(message.device_id, async () => {
       if (retained && type !== 'state') throw new AppError('RETAINED_FORBIDDEN', 'Only state may be retained');
-      if (type === 'state') await this.onState(message, retained);
+      if (type === 'state') await this.onState(message, retained, receivedAt);
       else if (type === 'ack') await this.onAck(message);
       else if (type === 'data') await this.onData(message);
       else if (type === 'summary') await this.onSummary(message);
@@ -118,17 +153,12 @@ class PostureService extends EventEmitter {
       return { type, device_id: message.device_id };
     });
   }
-  async onState(message, retained) {
+  async onState(message, retained, time) {
     const deviceId = message.device_id;
     const record = this.devices.get(deviceId) || { state: null, fresh: false, control: {}, telemetry: null };
     const previous = record.state;
-    if (message.online === false) {
-      if (previous?.boot_id !== message.boot_id || retained) return;
-      record.fresh = false; this.emitLive('connection', deviceId, { connection: 'offline' }); return;
-    }
-    if (retained && record.fresh) return;
+    if (retained && (record.fresh || this.heartbeats.has(deviceId))) return;
     if (previous?.boot_id === message.boot_id && (message.state_seq < previous.state_seq || (record.fresh && message.state_seq === previous.state_seq))) return;
-    const time = this.now();
     if (message.state === 'RUNNING' && !retained) {
       const meta = await this.store.get(`sessions/${message.session_id}/meta`);
       if (meta) {
@@ -161,12 +191,13 @@ class PostureService extends EventEmitter {
         }
       }
     }
-    const next = { ...record, state: clone(message), last_state_at_ms: time, fresh: !retained, connection: retained ? 'offline' : 'online' };
+    const next = { ...record, state: clone(message), last_state_at_ms: time, fresh: !retained };
     const updates = { [`devices/${deviceId}/state`]: message, [`devices/${deviceId}/last_state_at_ms`]: time };
     if (!previous || previous.config.reference_rev !== message.config.reference_rev) {
       Object.assign(updates, await this.referenceUpdates(deviceId, message.config, time, message.simulated));
     }
     await this.persist(updates);
+    next.connection = this.connection(deviceId);
     this.devices.set(deviceId, next);
     if (!retained) {
       const pendingId = next.control?.pending_command_id;
@@ -195,7 +226,8 @@ class PostureService extends EventEmitter {
         return existing;
       }
       const record = this.devices.get(deviceId);
-      assert(record && this.connection(record) === 'online', 'DEVICE_OFFLINE', 'A fresh non-retained heartbeat is required', 409);
+      assert(record?.fresh && this.connection(deviceId) === 'online' && this.heartbeats.get(deviceId).state.boot_id === record.state.boot_id,
+        'DEVICE_OFFLINE', 'A fresh non-retained heartbeat for the reconciled boot is required', 409);
       record.control = await this.store.get(`devices/${deviceId}/control`) || {};
       assert(!record.control?.pending_command_id, 'COMMAND_PENDING', 'Resolve the pending command before sending another', 409);
       const state = record.state; const snapshot = configSnapshot(state.config); const time = this.now();
@@ -531,7 +563,7 @@ class PostureService extends EventEmitter {
   async detachDevice(deviceId) {
     return this.serial(deviceId, async () => {
       const record = this.devices.get(deviceId);
-      if (!record) return;
+      if (!this.hasDevice(deviceId)) return;
 
       const devicePath = `devices/${deviceId}`;
       const control = await this.store.get(`${devicePath}/control`);
@@ -542,7 +574,7 @@ class PostureService extends EventEmitter {
           ...pending, status: 'cancelled', result: { reason: 'USB_DISCONNECTED' }, resolved_at_ms: this.now()
         };
       }
-      const sessions = new Set([record.state?.session_id, pending?.payload.session_id]);
+      const sessions = new Set([record?.state?.session_id, pending?.payload.session_id]);
       for (const sessionId of sessions) {
         if (!sessionId) continue;
         const meta = await this.store.get(`sessions/${sessionId}/meta`);
@@ -552,15 +584,18 @@ class PostureService extends EventEmitter {
       }
       await this.persist(updates);
       this.devices.delete(deviceId);
+      this.heartbeats.delete(deviceId);
       this.emitLive('connection', deviceId, { connection: 'offline' });
     });
   }
 
   async tick() {
     for (const deviceId of this.devices.keys()) await this.serial(deviceId, async () => {
-      const record = this.devices.get(deviceId); const connection = this.connection(record);
-      record.control = await this.store.get(`devices/${deviceId}/control`) || {};
+      const record = this.devices.get(deviceId);
+      if (!record) return;
+      const connection = this.connection(deviceId);
       if (record.connection !== connection) { record.connection = connection; this.emitLive('connection', deviceId, { connection }); }
+      record.control = await this.store.get(`devices/${deviceId}/control`) || {};
       const pendingId = record.control?.pending_command_id;
       if (!pendingId) return;
       const command = await this.store.get(`commands/${pendingId}`);
@@ -570,6 +605,8 @@ class PostureService extends EventEmitter {
         record.control = { pending_command_id: null }; return;
       }
       if (terminal(command.status)) { record.control = { pending_command_id: null }; return; }
+      const canRetry = () => record.fresh && this.connection(deviceId) === 'online' && this.heartbeats.get(deviceId).state.boot_id === command.payload.target_boot_id &&
+        this.now() - (command.last_attempt_at_ms || 0) >= this.config.commandRetryMs;
       if (this.now() >= command.expires_at_ms) {
         if (command.status !== 'unknown') {
           command.status = 'unknown';
@@ -578,10 +615,10 @@ class PostureService extends EventEmitter {
         }
         // Same immutable expired envelope is a safe reconciliation query: the device must
         // return its cached result, or reject COMMAND_EXPIRED without executing it anew.
-        if (connection === 'online' && this.now() - (command.last_attempt_at_ms || 0) >= this.config.commandRetryMs) await this.sendCommand(command);
+        if (canRetry()) await this.sendCommand(command);
         return;
       }
-      if (connection === 'online' && this.now() - (command.last_attempt_at_ms || 0) >= this.config.commandRetryMs) await this.sendCommand(command);
+      if (canRetry()) await this.sendCommand(command);
     });
   }
   async commandStatus(commandId) {
