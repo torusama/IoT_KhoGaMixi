@@ -148,10 +148,6 @@
   <div v-if="page==='Dashboard' || page==='Demo'" class="live-summary">
     <div class="live-summary-title"><h2>Tư thế ngồi của bạn</h2></div>
     <div class="live-session">
-      <button v-if="page==='Dashboard' && s.mode==='connected'" type="button" class="secondary vibration-test"
-        :disabled="s.connection!=='online' || !!s.pending || !['idle','active'].includes(s.session) || s.vibrationSupported===false"
-        :title="s.vibrationSupported===false ? 'Firmware chưa bật motor rung' : undefined"
-        @click="command('TEST_VIBRATION')">Thử rung</button>
       <span class="live-time">{{s.connection==='online' && s.session==='active' && finite(s.started)?clockTime(Date.now()-s.started):'00:00'}}</span>
       <button v-if="s.connection!=='online'" class="session-action start-session" disabled>Chờ kết nối</button>
       <button v-else-if="s.session==='stopping'" class="session-action stop-session" disabled>Đang kết thúc…</button>

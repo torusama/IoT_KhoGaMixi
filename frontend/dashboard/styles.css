@@ -696,7 +696,6 @@
 .live-status { color:#cae9d7; font-size:12px; border-left:1px solid #719a89; padding-left:14px; }
 .live-status.offline { color:#ffe2bb; }
 .live-session { display:flex; align-items:center; gap:18px; }
-.spt .live-session .vibration-test { min-height:42px; white-space:nowrap; }
 .live-time { font-variant-numeric:tabular-nums; font-size:25px; font-weight:600; letter-spacing:-.6px; }
 .spt .session-action { min-width:112px; min-height:42px; border-radius:999px; background:#d5eadb; color:#194836; padding:9px 18px; }
 .spt .session-action:hover:not(:disabled) { background:#edf8f0; }
