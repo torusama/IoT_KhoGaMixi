@@ -3,9 +3,10 @@ const { EventEmitter } = require('node:events');
 const { randomUUID, createHash } = require('node:crypto');
 const { assert, AppError } = require('./errors');
 const { id, angle, integer, configSnapshot, validateReminderConfig, DEFAULT_REMINDER_CONFIG, validateMessage } = require('../integrations/mqtt/protocol');
-const { POSTURES, relativeAngles, referenceMatches, evaluateFrame } = require('./reference');
+const { POSTURES, relativeAngles, referenceMatches, evaluateFrame, evaluateLegacyP1Frame, LEGACY_P1_METRIC } = require('./reference');
 const { AnalyticsRecorder } = require('../analytics/recorder');
 const { HistoryDataService } = require('../analytics/history-service');
+const { LivePose } = require('./live-pose');
 const clone = value => structuredClone(value);
 const terminal = status => ['applied', 'rejected', 'cancelled'].includes(status);
 const key = prefix => `${prefix}_${Date.now()}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
@@ -17,8 +18,9 @@ class PostureService extends EventEmitter {
   constructor({ store, transport, config, clock = Date.now, alerts }) {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
     this.alerts = alerts;
+    this.livePose = new LivePose(clock);
     this.devices = new Map(); this.heartbeats = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
-    this.sessionCache = new Map();
+    this.sessionCache = new Map(); this.reconciledClosedSessions = new Set();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
     this.analytics = new HistoryDataService(this);
     this.epoch = randomUUID(); this.stats = { received: 0, invalid: 0 }; this.lastStorageError = null;
@@ -87,6 +89,11 @@ class PostureService extends EventEmitter {
       state_age_ms: age, state, pending_command_id: current?.control?.pending_command_id || null,
       telemetry, telemetry_stale: !telemetry || this.now() - telemetry.received_at_ms > this.config.staleMs };
   }
+  synchronizedDevice(deviceId) {
+    const device = this.device(deviceId);
+    assert(device.state, 'DEVICE_SYNCING', 'Thiết bị đang đồng bộ trạng thái. Vui lòng thử lại sau.', 409);
+    return device;
+  }
   listDevices() { return [...new Set([...this.devices.keys(), ...this.heartbeats.keys()])].map(deviceId => this.device(deviceId)); }
   async persist(updates) {
     try {
@@ -107,8 +114,8 @@ class PostureService extends EventEmitter {
     if (this.sessionCache.has(sessionId)) return clone(this.sessionCache.get(sessionId));
     const meta = await this.store.get(`sessions/${sessionId}/meta`);
     assert(meta, 'SESSION_NOT_FOUND', 'Unknown session', 404);
-    const [config_snapshot, latest_summary, final] = await Promise.all(['config_snapshot', 'latest_summary', 'final'].map(field => this.store.get(`sessions/${sessionId}/${field}`)));
-    const value = { meta, config_snapshot, latest_summary, final };
+    const [config_snapshot, latest_summary, final, personal_reference] = await Promise.all(['config_snapshot', 'latest_summary', 'final', 'personal_reference'].map(field => this.store.get(`sessions/${sessionId}/${field}`)));
+    const value = { meta, config_snapshot, latest_summary, final, personal_reference };
     if (this.sessionCache.size >= 256) this.sessionCache.delete(this.sessionCache.keys().next().value);
     this.sessionCache.set(sessionId, clone(value));
     return value;
@@ -131,6 +138,8 @@ class PostureService extends EventEmitter {
     } };
   }
   async ingest(topic, raw, { retained = false } = {}) {
+    const live = /^posture\/([A-Za-z0-9_-]+)\/live$/.exec(topic);
+    if (live) return this.livePose.accept(topic, raw, retained, this.devices.get(live[1]));
     this.stats.received++;
     let parsed;
     try { parsed = validateMessage(topic, raw); }
@@ -199,6 +208,10 @@ class PostureService extends EventEmitter {
     await this.persist(updates);
     next.connection = this.connection(deviceId);
     this.devices.set(deviceId, next);
+    // The device's closed-session marker can recover a STOP ACK lost during retries.
+    // A final summary alone is deliberately not evidence that STOP was applied.
+    if (!retained && message.state === 'IDLE' && message.last_closed_session_id)
+      await this.reconcileClosedSession(deviceId, message.boot_id, message.last_closed_session_id, time);
     if (!retained) {
       const pendingId = next.control?.pending_command_id;
       const command = pendingId ? await this.store.get(`commands/${pendingId}`) : null;
@@ -212,7 +225,29 @@ class PostureService extends EventEmitter {
     }
     this.emitLive('state', deviceId, this.device(deviceId));
   }
-  async command(deviceId, request) {
+  async reconcileClosedSession(deviceId, bootId, sessionId, time) {
+    const key = JSON.stringify([bootId, sessionId]);
+    if (this.reconciledClosedSessions.has(key)) return;
+    const path = `sessions/${sessionId}/meta`;
+    const meta = await this.store.get(path);
+    if (meta?.device_id !== deviceId || meta.boot_id !== bootId) return;
+    if (meta.status !== 'running') {
+      this.rememberClosedSession(key);
+      return;
+    }
+    const final = await this.store.get(`sessions/${sessionId}/final`);
+    const end = final?.coverage_end_mono_us;
+    const endedAt = Number.isFinite(end) && Number.isFinite(meta.started_at_mono_us)
+      ? meta.started_at_ms + (end - meta.started_at_mono_us) / 1000 : time;
+    await this.persist({ [path]: { ...meta, status: 'stopped', ended_at_ms: endedAt } });
+    this.rememberClosedSession(key);
+  }
+  rememberClosedSession(key) {
+    if (this.reconciledClosedSessions.size >= 256)
+      this.reconciledClosedSessions.delete(this.reconciledClosedSessions.values().next().value);
+    this.reconciledClosedSessions.add(key);
+  }
+  async command(deviceId, request, { personalReference } = {}) {
     id(deviceId, 'device_id');
     return this.serial(deviceId, async () => {
       assert(request && typeof request === 'object', 'INVALID_COMMAND', 'Expected command object');
@@ -230,7 +265,7 @@ class PostureService extends EventEmitter {
         'DEVICE_OFFLINE', 'A fresh non-retained heartbeat for the reconciled boot is required', 409);
       record.control = await this.store.get(`devices/${deviceId}/control`) || {};
       assert(!record.control?.pending_command_id, 'COMMAND_PENDING', 'Resolve the pending command before sending another', 409);
-      const state = record.state; const snapshot = configSnapshot(state.config); const time = this.now();
+      const state = record.state; const snapshot = clone(configSnapshot(state.config)); const time = this.now();
       const payload = { schema_version: 2, device_id: deviceId, command_id: commandId, command: request.command,
         target_boot_id: state.boot_id, expected_config_rev: snapshot.config_rev,
         not_after_mono_us: state.t_mono_us + Math.max(0, time - record.last_state_at_ms) * 1000 + this.config.commandTimeoutMs * 1000 };
@@ -239,7 +274,18 @@ class PostureService extends EventEmitter {
         assert(state.state === 'IDLE', 'SESSION_CONFLICT', 'Device is not IDLE', 409);
         const mode = request.mode ?? 'measurement_only';
         assert(['measurement_only', 'reference'].includes(mode), 'INVALID_COMMAND', 'Invalid mode');
-        assert(snapshot.mounting_confirmed || (snapshot.diagnostic_only && mode === 'measurement_only'),
+        const personalMode = mode === 'reference' && personalReference && snapshot.personal_reference_supported === true;
+        if (personalMode) {
+          assert(personalReference.device_id === deviceId && personalReference.calibration_rev === snapshot.calibration_rev &&
+            personalReference.geometry_rev === snapshot.geometry_rev, 'REFERENCE_STALE', 'Personal baseline differs from the device configuration', 409);
+          const reference = Object.fromEntries(['reference_rev','calibration_rev','geometry_rev','posture','pitch_deg','relative_deg'].map(name=>[name,clone(personalReference[name])]));
+          reference.source = 'personal_calibration';
+          snapshot.reference_rev = reference.reference_rev;
+          snapshot.reference = reference;
+          configSnapshot(snapshot);
+          payload.personal_reference = clone(reference);
+        }
+        assert(personalMode || snapshot.mounting_confirmed || (snapshot.diagnostic_only && mode === 'measurement_only'),
           'MOUNTING_NOT_CONFIRMED', 'Confirm mounting on the device before START', 409);
         assert(mode !== 'reference' || snapshot.reference_rev !== null, 'REFERENCE_REQUIRED', 'Set a guided reference first', 409);
         assert(mode !== 'reference' || referenceMatches(snapshot), 'REFERENCE_STALE', 'Capture a reference for the current calibration and geometry', 409);
@@ -258,6 +304,7 @@ class PostureService extends EventEmitter {
         }
         updates[`sessions/${sessionId}/meta`] = meta;
         updates[`sessions/${sessionId}/config_snapshot`] = clone(snapshot);
+        if (personalReference) updates[`sessions/${sessionId}/personal_reference`] = clone(personalReference);
         updates[`session_index/${sessionId}`] = true;
         updates[`device_sessions/${deviceId}/${sessionId}`] = true;
       } else if (request.command === 'STOP') {
@@ -290,7 +337,7 @@ class PostureService extends EventEmitter {
       } else if (request.command === 'TEST_VIBRATION') {
         assert(snapshot.vibration_supported !== false, 'FEATURE_UNAVAILABLE', 'Vibration is unavailable on this device', 409);
         integer(request.duration_ms, 'duration_ms', 20);
-        assert(request.duration_ms <= 1000, 'INVALID_COMMAND', 'Test duration must be 20–1000 ms');
+        assert(request.duration_ms <= 2000, 'INVALID_COMMAND', 'Test duration must be 20–2000 ms');
         payload.duration_ms = request.duration_ms;
       } else if (request.command === 'CONFIG') {
         integer(request.publish_interval_ms, 'publish_interval_ms', 50);
@@ -311,7 +358,8 @@ class PostureService extends EventEmitter {
   async sendCommand(command) {
     command.attempts++; command.last_attempt_at_ms = this.now();
     await this.persist({ [`commands/${command.command_id}`]: command });
-    // ESP32 compares the serialized command when the same ID is retried.
+    // RTDB may reorder object keys on read. Firmware caches the wire JSON, so
+    // the first send and every retry must use the same deterministic ordering.
     try { await this.transport.publish(`posture/${command.device_id}/cmd`, JSON.parse(canonical(command.payload))); }
     catch { /* Durable pending remains; maintenance retries the same ID, never a new session. */ }
   }
@@ -391,7 +439,9 @@ class PostureService extends EventEmitter {
     assert(!message.curve_valid || (!snapshot.diagnostic_only && snapshot.distances_mm !== null),
       'CONFIG_MISMATCH', 'A frame needs measured distances to claim geometry in millimetres');
     assert(!message.metric_valid || session.meta.mode === 'reference', 'METRIC_MODE_MISMATCH', 'Measurement-only session cannot claim a reference metric');
-    const values = evaluateFrame(message, snapshot, session.meta.mode);
+    const values = message.deviation?.metric === LEGACY_P1_METRIC
+      ? evaluateLegacyP1Frame(message, snapshot, session.meta.mode)
+      : evaluateFrame(message, snapshot, session.meta.mode);
     assert(!message.metric_valid || values.metric_valid, 'METRIC_MODE_MISMATCH', 'Reference metric requires the frozen calibration and geometry');
     if (message.deviation) assert(Math.abs(message.deviation.value_deg - values.deviation.value_deg) < 0.05, 'METRIC_MISMATCH', 'Deviation differs from the frozen reference');
     return values;
@@ -480,6 +530,10 @@ class PostureService extends EventEmitter {
     assert(message.valid_metric_ms === 0 || (session.meta.mode === 'reference' && session.config_snapshot.reference_rev !== null), 'METRIC_MODE_MISMATCH', 'Reference time requires reference session mode');
     if (message.deviation_stats) assert(session.meta.mode === 'reference' &&
       message.deviation_stats.reference_rev === session.config_snapshot.reference_rev, 'METRIC_MODE_MISMATCH', 'Summary reference differs from session');
+    if (message.deviation_stats && message.metric !== undefined) assert(
+      message.deviation_stats.metric === message.metric &&
+      message.deviation_stats.metric_version === message.metric_version,
+    'METRIC_MISMATCH', 'Summary metric metadata disagrees');
     const digest = hash(message);
     const summaryKey = `${message.boot_id}_${String(message.summary_seq).padStart(12, '0')}`;
     const old = await this.store.get(`sessions/${message.session_id}/summaries/${summaryKey}`);
@@ -495,6 +549,8 @@ class PostureService extends EventEmitter {
     const advances = !latest || message.summary_seq > latest.summary_seq;
     if (session.final) assert(message.summary_seq <= session.final.summary_seq, 'SESSION_CLOSED', 'Summary exceeds final cutoff');
     if (advances && latest) {
+      assert(message.metric === latest.metric && message.metric_version === latest.metric_version,
+        'SUMMARY_METRIC_CHANGED', 'Metric identifier or version changed within a session');
       for (const field of ['elapsed_ms', 'valid_measurement_ms', 'valid_metric_ms', 'invalid_ms', 'last_sample_seq']) {
         assert(message[field] >= latest[field], 'SUMMARY_REGRESSION', `${field} regressed`);
       }
@@ -607,6 +663,15 @@ class PostureService extends EventEmitter {
       if (terminal(command.status)) { record.control = { pending_command_id: null }; return; }
       const canRetry = () => record.fresh && this.connection(deviceId) === 'online' && this.heartbeats.get(deviceId).state.boot_id === command.payload.target_boot_id &&
         this.now() - (command.last_attempt_at_ms || 0) >= this.config.commandRetryMs;
+      if (record.state?.boot_id && command.payload.target_boot_id !== record.state.boot_id) {
+        const updates = {};
+        if (command.payload.command === 'START') {
+          updates[`sessions/${command.payload.session_id}/meta/status`] = 'interrupted';
+          updates[`sessions/${command.payload.session_id}/meta/interruption_reason`] = 'DEVICE_REBOOT';
+        }
+        await this.finishCommand(record, command, 'cancelled', { reason: 'DEVICE_REBOOT' }, updates);
+        return;
+      }
       if (this.now() >= command.expires_at_ms) {
         if (command.status !== 'unknown') {
           command.status = 'unknown';

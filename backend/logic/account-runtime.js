@@ -6,6 +6,8 @@ const { scopedStore } = require('../integrations/firebase/store');
 const { listUsbPorts, probeUsbDevice } = require('../integrations/usb/pair-device');
 const { EmailAlerts } = require('../integrations/email/alerts');
 const { PostureService } = require('./service');
+const { AccountNotifications, eventId } = require('./notifications');
+const { PostureCalibration } = require('./posture-calibration');
 
 const digest = code => createHash('sha256').update(code).digest('hex');
 const usbCheckIntervalMs = 3000;
@@ -30,6 +32,8 @@ class AccountRuntime {
     this.usbProbeBusy = false;
     this.nextUsbProbeAt = 0;
     this.nextUsbCheckAt = 0;
+    this.pendingPairNotifications = new Map();
+    this.notificationWriteFailures = 0;
     this.usbAbsentSince = null;
     this.releasingUsb = false;
     this.closing = false;
@@ -53,6 +57,43 @@ class AccountRuntime {
   }
 
   devices(uid) { return [...this.owners].filter(([, owner]) => owner === uid).map(([device]) => device).sort(); }
+
+  notifications(uid) { return new AccountNotifications(scopedStore(this.store, `users/${uid}`), this.now); }
+
+  async listNotifications(uid) {
+    const center = this.notifications(uid);
+    const result = await center.list();
+    const known = new Set(result.items.map(item => item.id));
+    let added = false;
+    // Include existing associations and recover a notification if its first write failed.
+    for (const deviceId of this.devices(uid)) {
+      const owner = await this.store.get(`device_owners/${deviceId}`);
+      if (owner?.uid !== uid || known.has(eventId('device_paired', deviceId, owner.linked_at_ms))) continue;
+      added = await this.ensurePairNotification(uid, deviceId, owner) || added;
+    }
+    return added ? center.list() : result;
+  }
+
+  async ensurePairNotification(uid, deviceId, owner) {
+    let pending = this.pendingPairNotifications.get(uid);
+    if (!pending) this.pendingPairNotifications.set(uid, pending = new Map());
+    pending.set(deviceId, owner);
+    try {
+      await this.notifications(uid).deviceEvent('device_paired', deviceId, owner);
+      pending.delete(deviceId);
+      if (!pending.size) this.pendingPairNotifications.delete(uid);
+      return true;
+    } catch (error) {
+      this.notificationWriteFailures++;
+      this.onError?.(error);
+      return false;
+    }
+  }
+
+  async retryPairNotifications(uid) {
+    for (const [deviceId, owner] of this.pendingPairNotifications.get(uid) || [])
+      await this.ensurePairNotification(uid, deviceId, owner);
+  }
 
   forUser(uid) {
     const loaded = this.users.get(uid);
@@ -78,7 +119,8 @@ class AccountRuntime {
       },
       async close() {}
     } }).init();
-    return { service, alerts };
+    const calibration = new PostureCalibration({ store, service, now: this.now });
+    return { service, alerts, calibration };
   }
 
   async claim(uid, deviceId, code) {
@@ -120,6 +162,7 @@ class AccountRuntime {
     const result = await this.store.transaction(`device_owners/${deviceId}`, current =>
       !current?.uid && eligible(current) ? { uid, linked_at_ms: this.now(), ...properties } : undefined);
     this.cacheOwner(deviceId, result.value);
+    if (result.committed) await this.ensurePairNotification(uid, deviceId, result.value);
     return result.committed;
   }
 
@@ -159,6 +202,7 @@ class AccountRuntime {
       await service.detachDevice(usb.deviceId);
       const result = await this.store.transaction(path, current => sameOwner(current) ? null : undefined);
       this.cacheOwner(usb.deviceId, result.value);
+      if (result.committed) await this.notifications(owner.uid).deviceEvent('usb_detached', usb.deviceId, owner);
     } finally {
       this.releasingUsb = false;
       this.usbAbsentSince = null;
@@ -166,13 +210,15 @@ class AccountRuntime {
   }
 
   async ingest(topic, raw, options) {
-    const match = /^posture\/([A-Za-z0-9_-]{1,64})\/(?:state|ack|data|summary|event)$/.exec(topic);
+    const match = /^posture\/([A-Za-z0-9_-]{1,64})\/(?:state|ack|data|summary|event|live)$/.exec(topic);
     if (!match) throw new AppError('INVALID_TOPIC', 'Unsupported device topic');
     const uid = this.ownerOf(match[1]);
     if (!uid) return { ignored: 'DEVICE_UNASSIGNED' };
-    const { service } = await this.forUser(uid);
+    const { service, calibration } = await this.forUser(uid);
     if (this.ownerOf(match[1]) !== uid) return { ignored: 'DEVICE_UNASSIGNED' };
-    return service.ingest(topic, raw, options);
+    const result = await service.ingest(topic, raw, options);
+    if (topic.endsWith('/state') && !options?.retained && this.ownerOf(match[1]) === uid) await calibration.observe(match[1]);
+    return result;
   }
 
   async tick() {
@@ -183,6 +229,7 @@ class AccountRuntime {
     for (const uid of new Set([...this.owners.values(), ...this.users.keys()])) {
       try {
         const { service, alerts } = await this.forUser(uid);
+        await this.retryPairNotifications(uid);
         alerts.maintain(this.onError);
         await service.tick();
       } catch (error) { this.onError(error); }

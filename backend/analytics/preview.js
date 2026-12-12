@@ -5,7 +5,7 @@ const { HistoryDataService } = require('./history-service');
 const { AppError } = require('../logic/errors');
 
 // Completed browser-demo summaries use History in an isolated memory store.
-async function previewReport(input) {
+async function previewAnalytics(input) {
   if(!Array.isArray(input?.sessions)||input.sessions.length>100)throw new AppError('INVALID_QUERY','Lịch sử Demo không hợp lệ.',400);
   const store=await new FileStore().init();store.kind='memory';
   const records=new Map();
@@ -17,7 +17,17 @@ async function previewReport(input) {
   }
   for(const [name,record] of records)await store.update({['device_sessions/browser_demo/'+name]:true,['sessions/'+name]:record});
   const service={store,now:Date.now,sessionInfo:name=>Promise.resolve(records.get(name))};
-  const report=await new HistoryDataService(service).report({...input.filters,device_id:'browser_demo',source:'simulated',completed_only:'1'});
+  return {api:new HistoryDataService(service),records};
+}
+async function previewReport(input){
+  const {api}=await previewAnalytics(input);
+  const report=await api.report({...input.filters,device_id:'browser_demo',source:'simulated',completed_only:'1'});
   report.preview=true;return report;
 }
-module.exports={previewReport};
+async function previewDetail(input){
+  const {api,records}=await previewAnalytics(input);
+  const id=input.detail_session_id;
+  if(typeof id!=='string'||!records.has(id))throw new AppError('SESSION_NOT_FOUND','Không tìm thấy phiên Demo.',404);
+  return {...await api.detail(id,{device_id:'browser_demo'}),preview:true};
+}
+module.exports={previewReport,previewDetail};

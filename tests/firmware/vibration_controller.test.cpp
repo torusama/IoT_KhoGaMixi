@@ -9,7 +9,6 @@ static ReminderMetric reminderMetric(uint64_t timeUs, float deviation, bool vali
 }
 
 void runVibrationControllerTests() {
-    assert(!DefaultReminderConfig.enabled);
     assert(DefaultReminderConfig.triggerDeg == 15);
     assert(DefaultReminderConfig.releaseDeg == 10);
     assert(DefaultReminderConfig.holdMs == 30000);

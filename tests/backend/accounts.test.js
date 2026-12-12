@@ -137,6 +137,36 @@ test('pairing is single-use and scoped devices, sessions, commands and telemetry
   await runtime.close();
 });
 
+test('pairing succeeds after owner commit when notice persistence fails and retries the notice later', async () => {
+  const store=await new FileStore().init();
+  const errors=[];
+  const runtime=await new AccountRuntime({store,transport:{connected:true,async close(){},async publish(){}},config,
+    accounts:{authenticate:async req=>({uid:req.uid}),auth:{}},onError:error=>errors.push(error)}).init();
+  const center=runtime.notifications.bind(runtime);
+  let failing=true;
+  runtime.notifications=uid=>{
+    const notifications=center(uid),write=notifications.deviceEvent.bind(notifications);
+    notifications.deviceEvent=async(...args)=>{
+      if(failing)throw new Error('notification store unavailable');
+      return write(...args);
+    };
+    return notifications;
+  };
+  const {code}=await issuePairingCode(store,'esp32_notice');
+  assert.deepEqual(await runtime.claim('alice','esp32_notice',code),{device_id:'esp32_notice'});
+  assert.equal(runtime.ownerOf('esp32_notice'),'alice');
+  assert.equal((await store.get('device_owners/esp32_notice')).uid,'alice');
+  assert.equal(runtime.notificationWriteFailures,1);
+  assert.equal(errors.length,1);
+
+  failing=false;
+  const result=await runtime.listNotifications('alice');
+  assert.equal(result.items.length,1);
+  assert.equal(result.items[0].device_id,'esp32_notice');
+  assert.equal(runtime.pendingPairNotifications.size,0);
+  await runtime.close();
+});
+
 test('USB detach releases ownership after confirmation and preserves the previous owner’s sessions', async () => {
   const usbPairing = { deviceId: 'esp32_usb', password: 'test-device-password' };
   const nonce = 'a'.repeat(64);

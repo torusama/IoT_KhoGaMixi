@@ -42,6 +42,7 @@ static void sensorTask(void *) {
                 frame.pitch[0], frame.pitch[1], frame.pitch[2], frame.pitch[3]);
         }
 #endif
+        noteLiveSensorFrame(frame);
         if (xQueueSend(queues.samples, &frame, 0) != pdTRUE) noteSensorQueueDrop();
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }

@@ -44,6 +44,7 @@ Không có kết nối WebSocket trực tiếp từ ESP32 đến trình duyệt 
 | Kết nối frontend với backend | [API REST/SSE](docs/api.md) và [dashboard README](frontend/dashboard/README.md) |
 | Hiểu đo góc và dựng ba cung | [Giải thích từng bước](docs/F02.1-giai-thich.md), [contract F02.1](docs/F02.1.md) |
 | Thử lấy mốc, thống kê phiên hoặc tiếp tục F04/F05 | [Bàn giao F02.2 và F03](docs/F02.2-F03-ban-giao.md) |
+| Tra cứu quyết định hợp nhất posture insights | [Quyết định hợp nhất](docs/merge-decisions.md) |
 | Xem kiến trúc, phạm vi và nghiệm thu | [Kiến trúc](docs/architecture.md), [PLAN](docs/PLAN.md), [báo cáo F02.1](docs/F02.1-report.md) |
 
 ## 1. Đấu mạch theo cấu hình hiện tại

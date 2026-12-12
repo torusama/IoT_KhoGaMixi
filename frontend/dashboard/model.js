@@ -6,10 +6,10 @@ function step(s, input, now, mode) {
     for (let day=0; day<7; day++) {
       const start=now-(day+1)*86400000, ref={pitch:[4,3,2,1],timestamp:start,deviceId:s.deviceId};
       const samples=Array.from({length:61},(_,i)=>({t:start+i*1000,pitch:[4+(8+day)*Math.abs(Math.sin(i/15)),3+Math.sin(i/12),2,1]}));
-      const eventLog=[{start:start+12000,end:start+45000,metric:'Độ lệch P1',peak:12+day,vibrated:true,email:'Không gửi',response:'Trở về gần mốc sau 18 giây'}];
-      s.history.push({id:'DEMO-'+String(day+1).padStart(3,'0'),started:start,ended:start+60000,validMs:60000,samples,reference:ref,events:eventLog.length,vibrations:1,eventLog,gaps:[],note:day%2?'Đọc tài liệu':'Học trên máy tính',status:'Đã hoàn thành',conditions:'Mốc demo · 70 / 70 / 70 mm'});
+      const eventLog=[{start:start+12000,end:start+45000,metric:'Độ lệch RMS (4 cảm biến)',peak:12+day,vibrated:true,email:'Không gửi',response:'Trở về gần mốc sau 18 giây'}];
+      s.history.push({id:'DEMO-'+String(day+1).padStart(3,'0'),started:start,ended:start+60000,validMs:60000,samples,reference:ref,metric:'rms_reference_deviation',metricVersion:1,metricLabel:'RMS bốn cảm biến',events:eventLog.length,vibrations:1,eventLog,gaps:[],note:day%2?'Đọc tài liệu':'Học trên máy tính',status:'Đã hoàn thành',conditions:'Mốc demo · 70 / 70 / 70 mm'});
     }
-    s.demoSettings={trigger:5,release:4,hold:0,cooldown:1,emailHold:180,metric:'p1',emailEnabled:false,email:''}; s.writingMode=false; s.seeded=true;
+    s.demoSettings={trigger:5,release:4,hold:0,cooldown:1,emailHold:180,metric:'rms_reference_deviation',emailEnabled:false,email:''}; s.writingMode=false; s.seeded=true;
   }
   const emit = [];
   const p = input || {};
@@ -20,7 +20,7 @@ function step(s, input, now, mode) {
   if (p.kind === 'demoSettings' && demo) {
     const v=p.value || {}, nums=[v.trigger,v.release,v.hold,v.cooldown,...(v.distances||[])].map(Number), emailHold=Number(v.emailHold ?? 180);
     if (nums.length!==7 || nums.some(x=>!Number.isFinite(x)) || nums[0]<=0 || nums[1]<0 || nums[1]>=nums[0] || nums[2]<0 || nums[3]<0 || nums.slice(4).some(x=>x<=0) || !Number.isFinite(emailHold) || emailHold<=0) s.error='Cấu hình không hợp lệ: khoảng cách phải dương và ngưỡng kết thúc phải thấp hơn ngưỡng kích hoạt.';
-    else { s.demoSettings={trigger:nums[0],release:nums[1],hold:nums[2],cooldown:nums[3],emailHold,metric:['p1','q12','q23','q34'].includes(v.metric)?v.metric:'p1',emailEnabled:!!v.emailEnabled,email:String(v.email||'')}; s.distances=nums.slice(4); s.error=''; s.notice='Đã lưu cấu hình mô phỏng trong bộ nhớ.'; }
+    else { s.demoSettings={trigger:nums[0],release:nums[1],hold:nums[2],cooldown:nums[3],emailHold,metric:'rms_reference_deviation',emailEnabled:!!v.emailEnabled,email:String(v.email||'')}; s.distances=nums.slice(4); s.error=''; s.notice='Đã lưu cấu hình mô phỏng trong bộ nhớ.'; }
   }
   if (p.kind === 'command' && !s.pending && !s.unknown) {
     const allowed = ['START_SESSION','STOP_SESSION','SAVE_REFERENCE','SET_REMINDER','TEST_VIBRATION'];
