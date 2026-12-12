@@ -289,9 +289,9 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
 });
 
-test('hardware reminder defaults wait 30 seconds and allow an explicit quick-test preset', async () => {
+test('hardware reminder defaults trigger immediately at five degrees with no cooldown', async () => {
   assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
-    enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 120000, pulse_ms: 200
+    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 0, pulse_ms: 200
   });
   const f = await fixture();
   await f.ingest(state({ config: snapshot(true) }));
@@ -303,9 +303,9 @@ test('hardware reminder defaults wait 30 seconds and allow an explicit quick-tes
   }, { ...DEFAULT_REMINDER_CONFIG, enabled: true });
   await f.ingest(ack(defaults, { reminder_config: { ...DEFAULT_REMINDER_CONFIG, enabled: true } }));
 
-  const quickTest = { enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200 };
-  const command = await f.service.command('esp32_01', { command: 'SET_REMINDER', ...quickTest });
-  assert.deepEqual(Object.fromEntries(Object.keys(quickTest).map(field => [field, command.payload[field]])), quickTest);
+  const noCooldown = { enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 0, pulse_ms: 200 };
+  const command = await f.service.command('esp32_01', { command: 'SET_REMINDER', ...noCooldown });
+  assert.deepEqual(Object.fromEntries(Object.keys(noCooldown).map(field => [field, command.payload[field]])), noCooldown);
 });
 
 test('STOP targets exact session; final saved differs from STOP applied', async () => {

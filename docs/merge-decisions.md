@@ -7,7 +7,7 @@ Tài liệu này ghi lại các quyết định khi hợp nhất `main` với `f
 - Giữ telemetry theo lô của ESP32: tối đa 10 cluster trong một message, retry cùng ID đến khi nhận receipt. Backend vẫn chấp nhận firmware gửi từng cluster.
 - Giữ live-pose preview, reference cá nhân và telemetry `rms_reference_deviation` phiên bản 1. RMS chỉ hợp lệ khi đủ cả bốn góc hiện tại và reference; không tính RMS từng phần.
 - Diagnostic snapshot chỉ được mang reference góc cá nhân khi thiết bị quảng bá capability phù hợp và nguồn calibration là `personal_calibration`.
-- Mặc định reminder đồng nhất với firmware và backend: tắt, trigger 15°, release 10°, hold 30000 ms, cooldown 120000 ms, pulse 200 ms. Các ngưỡng RMS phải được hiệu chuẩn bằng thử nghiệm trước khi bật trên phần cứng.
+- Mặc định reminder đồng nhất với firmware và backend: bật, trigger 5°, release 4°, hold 0 ms, cooldown 0 ms, pulse 200 ms. Mỗi cụm gồm năm nhịp, nghỉ 120 ms giữa nhịp; các ngưỡng RMS cần được kiểm tra trên phần cứng.
 
 ## Backend và dashboard
 

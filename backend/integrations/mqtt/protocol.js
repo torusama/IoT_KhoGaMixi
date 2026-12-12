@@ -6,7 +6,7 @@ const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
 const TYPES = ['state', 'ack', 'data', 'summary', 'event'];
 const DEFAULT_REMINDER_CONFIG = Object.freeze({
-  enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 120000, pulse_ms: 200
+  enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 200
 });
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 function id(value, label = 'id') { assert(typeof value === 'string' && ID.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value), 'INVALID_MESSAGE', `Invalid ${label}`); return value; }
@@ -20,7 +20,7 @@ function validateReminderConfig(value, code = 'INVALID_MESSAGE') {
     finite(value.release_deg) && value.release_deg >= 0 && value.release_deg < value.trigger_deg &&
     Number.isSafeInteger(value.hold_ms) && value.hold_ms >= 0 && value.hold_ms <= 3600000 &&
     Number.isSafeInteger(value.pulse_ms) && value.pulse_ms >= 20 && value.pulse_ms <= 2000 &&
-    Number.isSafeInteger(value.cooldown_ms) && value.cooldown_ms >= value.pulse_ms && value.cooldown_ms <= 3600000,
+    Number.isSafeInteger(value.cooldown_ms) && value.cooldown_ms >= 0 && value.cooldown_ms <= 3600000,
   code, 'Invalid reminder configuration');
   return value;
 }

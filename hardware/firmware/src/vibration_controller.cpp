@@ -14,7 +14,7 @@ bool validReminderConfig(const ReminderConfig &config) {
         config.triggerDeg > 0 && config.triggerDeg <= 180 &&
         config.releaseDeg >= 0 && config.releaseDeg < config.triggerDeg &&
         config.holdMs <= MaxReminderDurationMs &&
-        config.cooldownMs >= config.pulseMs && config.cooldownMs <= MaxReminderDurationMs &&
+        config.cooldownMs <= MaxReminderDurationMs &&
         config.pulseMs >= MinTestPulseMs && config.pulseMs <= MaxTestPulseMs;
 }
 
@@ -98,8 +98,7 @@ void VibrationController::expire(uint64_t nowUs) {
 }
 
 uint64_t VibrationController::reminderRestUs() const {
-    const uint64_t cooldownUs = uint64_t(config_.cooldownMs) * 1000;
-    return cooldownUs > ReminderPulseGapUs ? cooldownUs : ReminderPulseGapUs;
+    return uint64_t(config_.cooldownMs) * 1000;
 }
 
 bool VibrationController::motorOn(uint64_t nowUs) const {
