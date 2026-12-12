@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  parseArgs, summarizeExperiment, summarizeGeometry, straightReferenceNodes, waitForCommand
+  parseArgs, summarizeExperiment, summarizeGeometry, straightReferenceNodes, waitForCommand,
+  loggerConfig, makeApi
 } = require('../../backend/scripts/experiment-logger');
 
 test('experiment options validate duration and device ID', () => {
@@ -73,4 +74,22 @@ test('command status unknown is reconciled instead of immediately treated as fai
   const api = { commandStatus: async () => ({ status: statuses.shift() }) };
   const command = await waitForCommand(api, 'stop_1', 2000);
   assert.equal(command.status, 'applied');
+});
+
+test('logger requires owner credentials in account mode and authenticates before protected API use', async () => {
+  const base={API_TOKEN:'a'.repeat(24),MQTT_USERNAME:'logger',MQTT_PASSWORD:'mqtt-secret'};
+  assert.equal(loggerConfig({...base,ACCOUNT_ENABLED:'false'}).accountEnabled,false);
+  assert.throws(()=>loggerConfig({...base,ACCOUNT_ENABLED:'true'}),/EXPERIMENT_EMAIL and EXPERIMENT_PASSWORD/);
+  const calls=[];
+  const api=makeApi({baseUrl:'http://localhost:1880',token:base.API_TOKEN,fetchImpl:async(url,options)=>{
+    calls.push({url:String(url),options});
+    if(String(url).endsWith('/account/login'))return {ok:true,headers:new Headers({'set-cookie':'spt_session=firebase-session; Path=/; HttpOnly'}),json:async()=>({ok:true})};
+    return {ok:true,headers:new Headers(),json:async()=>({command_id:'start_1'})};
+  }});
+  await api.login('owner@example.test','account-password');
+  await api.command('esp32_01',{command:'START'});
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].options.headers.Authorization,`Bearer ${base.API_TOKEN}`);
+  assert.equal(calls[1].options.headers.Cookie,'spt_session=firebase-session');
+  assert.equal(calls[1].options.headers.Authorization,`Bearer ${base.API_TOKEN}`);
 });

@@ -10,6 +10,7 @@ const {analyzeVibrations}=require('../../backend/analytics/vibration');
 const {comparison}=require('../../backend/analytics/insights');
 const {dayStart,dayKey,weekKey,period}=require('../../backend/analytics/time');
 const {relativeAngles}=require('../../backend/logic/reference');
+const {buildContext}=require('../../backend/analytics/ai-insights');
 const {snapshot}=require('./helpers');
 
 const {record,frame,history,vibrationFixture}=require('./analytics-fixtures');
@@ -57,6 +58,24 @@ test('F04 real/simulated sources remain separate and do not fall back on failure
   const {api}=await history([record('real'),record('simulated',{simulated:true})]);assert.equal((await report(api)).current.totals.sessionCount,1);
   assert.equal((await api.report({device_id:'esp32_01',preset:'all',source:'simulated'})).current.totals.sessionCount,1);
   api.store.list=async()=>{throw new Error('permission_denied');};api.cache.clear();await assert.rejects(report(api),/permission_denied/);
+});
+test('F04 mixed RMS and legacy P1 sessions keep separate distributions and omit combined AI facts',async()=>{
+  const legacy=record('legacy'),rms=record('rms');
+  rms.final.metric='rms_reference_deviation';rms.final.metric_version=1;
+  rms.final.deviation_stats.metric='rms_reference_deviation';rms.final.deviation_stats.metric_version=1;
+  rms.final.histogram_ms=[60000,0,0,0,0,0];
+  rms.latest_summary=structuredClone(rms.final);
+  const {api}=await history([legacy,rms]);
+  const report=await api.report({device_id:'esp32_01',preset:'all',grouping:'day'});
+  assert.equal(report.current.habits.distribution,null);
+  assert.equal(report.current.totals.deviationBinsMs,null);
+  assert.equal(report.current.rows[0].deviationBinsMs,null);
+  assert.deepEqual(report.current.habits.distributionsByMetric.map(item=>[item.metric,item.metricVersion]).sort(),
+    [['rms_reference_deviation',1],['upper_reference_deviation','legacy_p1_only']]);
+  assert.ok(report.warnings.some(warning=>/metric\/version khác nhau/.test(warning)));
+  const context=buildContext(report);
+  assert.equal(Object.hasOwn(context.facts,'dominantDeviationMs'),false);
+  assert.equal(context.distribution,null);
 });
 test('F04 incomplete sessions are explicit; missing previous periods produce no fake percent',async()=>{
   const r=await report((await history([record('current',{incomplete:true})])).api);assert.equal(r.current.totals.incompleteCount,1);assert.equal(r.comparison.comparable,false);assert.equal(r.comparison.metrics.aboveRate.relativePercent,null);

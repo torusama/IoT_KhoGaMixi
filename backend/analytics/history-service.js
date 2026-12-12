@@ -79,7 +79,7 @@ class HistoryDataService {
         loaded.set(session.id,{events:unique,days:days||{},windows:windows||{},truncated:events.truncated});
       }
       const summarize=(from,to,ids)=>{
-        const totals=emptyTotals(),rows=new Map(),excluded=[],sessionDurations=[];
+        const totals=emptyTotals(),rows=new Map(),excluded=[],sessionDurations=[],distributions=new Map();
         const rowFor=(key,label)=>{if(!rows.has(key))rows.set(key,{key,label,totals:emptyTotals(),sessionIds:[],provenance:new Set()});return rows.get(key);};
         if(grouping!=='session'&&!ids&&to>from&&to-from<=366*DAY)for(let at=dayStart(dayKey(from));at<to;at+=DAY){const key=grouping==='week'?weekKey(at):dayKey(at);rowFor(key,key);}
         for(const s of selected) {
@@ -107,7 +107,18 @@ class HistoryDataService {
             complete:!s.incomplete,group:this.groupId(s),aboveRate:results(segment).aboveRate,
             deviations:results(segment).angles.slice(0,4).map(angle=>angle.absoluteDeviation)});
           // Session totals always use the canonical cumulative summary once, never sum snapshots.
-          for(const contribution of contributions)mergeTotals(totals,contribution.totals);
+          for(const contribution of contributions) {
+            mergeTotals(totals,contribution.totals);
+            if(s.metric!==null&&s.metricVersion!==null) {
+              const identity=JSON.stringify([s.metric,s.metricVersion]);
+              let distribution=distributions.get(identity);
+              if(!distribution)distributions.set(identity,distribution={metric:s.metric,metricVersion:s.metricVersion,
+                binsMs:Array(6).fill(0),coverageMs:0,metricMs:0});
+              contribution.totals.deviationBinsMs?.forEach((ms,index)=>{if(index<6)distribution.binsMs[index]+=ms;});
+              distribution.coverageMs+=contribution.totals.deviationCoverageMs||0;
+              distribution.metricMs+=contribution.totals.metricMs||0;
+            }
+          }
           const sameDay=dayKey(s.start)===dayKey(Math.max(s.start,s.end-1));
           if(grouping==='session') {
             const row=rowFor(s.id,s.id);for(const contribution of contributions){mergeTotals(row.totals,contribution.totals);row.provenance.add(contribution.provenance);}row.start=s.start;
@@ -137,9 +148,28 @@ class HistoryDataService {
           }
         }
         const output=results(totals);
-        return {totals:output,habits:summarizeHabits(output,sessionDurations),rows:[...rows.values()].sort((a,b)=>(a.start??dayStart(a.key))-(b.start??dayStart(b.key))).map(row=>({key:row.key,label:row.label,start:row.start,...results(row.totals),provenance:[...row.provenance]})),excluded};
+        const mixedMetrics=distributions.size>1;
+        if(mixedMetrics) {
+          output.deviationBinsMs=null;
+          output.deviationCoverageMs=0;
+        }
+        const sessionById=new Map(selected.map(session=>[session.id,session]));
+        const reportRows=[...rows.values()].sort((a,b)=>(a.start??dayStart(a.key))-(b.start??dayStart(b.key))).map(row=>{
+          const rowMetrics=new Set(row.totals.sessionIds.map(sessionId=>sessionById.get(sessionId))
+            .filter(session=>session?.metric!==null&&session?.metricVersion!==null)
+            .map(session=>JSON.stringify([session.metric,session.metricVersion])));
+          if(rowMetrics.size>1) {
+            row.totals.deviationBinsMs=null;
+            row.totals.deviationCoverageMs=0;
+          }
+          return {key:row.key,label:row.label,start:row.start,...results(row.totals),provenance:[...row.provenance]};
+        });
+        return {totals:output,habits:summarizeHabits(output,sessionDurations,[...distributions.values()]),
+          rows:reportRows,excluded};
       };
       const current=summarize(range.from,range.to,currentIds),previous=summarize(range.previousFrom,range.previousTo,previousIds),compare=comparison(current.totals,previous.totals);
+      if(current.habits.distribution===null)
+        warnings.push('Đã ẩn phân bố tổng hợp vì các phiên dùng metric/version khác nhau. Chọn một nhóm để xem phân bố hoặc gửi dữ liệu cho AI.');
       const postureSessions=[];
       const recent=current.habits.sessions.slice(-12);
       for(const item of recent){

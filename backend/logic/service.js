@@ -20,7 +20,7 @@ class PostureService extends EventEmitter {
     this.alerts = alerts;
     this.livePose = new LivePose(clock);
     this.devices = new Map(); this.heartbeats = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
-    this.sessionCache = new Map();
+    this.sessionCache = new Map(); this.reconciledClosedSessions = new Set();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
     this.analytics = new HistoryDataService(this);
     this.epoch = randomUUID(); this.stats = { received: 0, invalid: 0 }; this.lastStorageError = null;
@@ -88,6 +88,11 @@ class PostureService extends EventEmitter {
     return { device_id: deviceId, connection: this.connection(deviceId), last_state_at_ms: lastSeen,
       state_age_ms: age, state, pending_command_id: current?.control?.pending_command_id || null,
       telemetry, telemetry_stale: !telemetry || this.now() - telemetry.received_at_ms > this.config.staleMs };
+  }
+  synchronizedDevice(deviceId) {
+    const device = this.device(deviceId);
+    assert(device.state, 'DEVICE_SYNCING', 'Thiết bị đang đồng bộ trạng thái. Vui lòng thử lại sau.', 409);
+    return device;
   }
   listDevices() { return [...new Set([...this.devices.keys(), ...this.heartbeats.keys()])].map(deviceId => this.device(deviceId)); }
   async persist(updates) {
@@ -205,18 +210,8 @@ class PostureService extends EventEmitter {
     this.devices.set(deviceId, next);
     // The device's closed-session marker can recover a STOP ACK lost during retries.
     // A final summary alone is deliberately not evidence that STOP was applied.
-    if (!retained && message.state === 'IDLE' && message.last_closed_session_id) {
-      const closed = await this.store.get(`sessions/${message.last_closed_session_id}`);
-      if (closed?.meta?.device_id === deviceId && closed.meta.boot_id === message.boot_id &&
-          closed.meta.status === 'running') {
-        const end = closed.final?.coverage_end_mono_us;
-        const endedAt = Number.isFinite(end) && Number.isFinite(closed.meta.started_at_mono_us)
-          ? closed.meta.started_at_ms + (end - closed.meta.started_at_mono_us) / 1000 : time;
-        await this.persist({ [`sessions/${message.last_closed_session_id}/meta`]: {
-          ...closed.meta, status: 'stopped', ended_at_ms: endedAt
-        } });
-      }
-    }
+    if (!retained && message.state === 'IDLE' && message.last_closed_session_id)
+      await this.reconcileClosedSession(deviceId, message.boot_id, message.last_closed_session_id, time);
     if (!retained) {
       const pendingId = next.control?.pending_command_id;
       const command = pendingId ? await this.store.get(`commands/${pendingId}`) : null;
@@ -229,6 +224,28 @@ class PostureService extends EventEmitter {
       }
     }
     this.emitLive('state', deviceId, this.device(deviceId));
+  }
+  async reconcileClosedSession(deviceId, bootId, sessionId, time) {
+    const key = JSON.stringify([bootId, sessionId]);
+    if (this.reconciledClosedSessions.has(key)) return;
+    const path = `sessions/${sessionId}/meta`;
+    const meta = await this.store.get(path);
+    if (meta?.device_id !== deviceId || meta.boot_id !== bootId) return;
+    if (meta.status !== 'running') {
+      this.rememberClosedSession(key);
+      return;
+    }
+    const final = await this.store.get(`sessions/${sessionId}/final`);
+    const end = final?.coverage_end_mono_us;
+    const endedAt = Number.isFinite(end) && Number.isFinite(meta.started_at_mono_us)
+      ? meta.started_at_ms + (end - meta.started_at_mono_us) / 1000 : time;
+    await this.persist({ [path]: { ...meta, status: 'stopped', ended_at_ms: endedAt } });
+    this.rememberClosedSession(key);
+  }
+  rememberClosedSession(key) {
+    if (this.reconciledClosedSessions.size >= 256)
+      this.reconciledClosedSessions.delete(this.reconciledClosedSessions.values().next().value);
+    this.reconciledClosedSessions.add(key);
   }
   async command(deviceId, request, { personalReference } = {}) {
     id(deviceId, 'device_id');

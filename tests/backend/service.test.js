@@ -6,6 +6,9 @@ const path = require('node:path');
 const os = require('node:os');
 const { FileStore } = require('../../backend/integrations/firebase/store');
 const { validateMessage, DEFAULT_REMINDER_CONFIG } = require('../../backend/integrations/mqtt/protocol');
+const { route } = require('../../backend/node-red/api');
+const { relativeAngles } = require('../../backend/logic/reference');
+const { PostureCalibration } = require('../../backend/logic/posture-calibration');
 const { localDay } = require('../../backend/logic/service');
 const { encode, decode } = require('../../backend/integrations/firebase/store');
 const { fixture, running, state, snapshot, ack, summary, event, data, clusterData, removeTestDir } = require('./helpers');
@@ -25,11 +28,52 @@ test('command retries preserve wire JSON after Firebase changes object key order
 test('IDLE closed-session evidence recovers a lost STOP result and preserves the saved final', async () => {
   const f=await running();
   await f.ingest(summary(f.command,{is_final:true}));
+  const reads=[];
+  const get=f.store.get.bind(f.store);
+  f.store.get=async path=>{reads.push(path);return get(path);};
   await f.ingest(state({state_seq:2,last_closed_session_id:f.command.payload.session_id}));
+  assert.ok(reads.includes(`sessions/${f.command.payload.session_id}/meta`));
+  assert.ok(reads.includes(`sessions/${f.command.payload.session_id}/final`));
+  assert.ok(!reads.includes(`sessions/${f.command.payload.session_id}`));
+  reads.length=0;
+  await f.ingest(state({state_seq:3,t_mono_us:2000000,last_closed_session_id:f.command.payload.session_id}));
+  assert.deepEqual(reads,[]);
   const session=await f.service.sessionInfo(f.command.payload.session_id);
   assert.equal(session.meta.status,'stopped');assert.equal(session.meta.storage_status,'saved');
   assert.equal(session.meta.ended_at_ms,session.meta.started_at_ms+2000);
   assert.equal(session.final.is_final,true);
+});
+
+test('device endpoint returns 409 until a new boot state is persisted', async () => {
+  const f=await fixture();
+  let release,started;
+  const blocked=new Promise(resolve=>release=resolve),writing=new Promise(resolve=>started=resolve);
+  const update=f.store.update.bind(f.store);
+  f.store.update=async changes=>{started();await blocked;await update(changes);};
+  const first=f.ingest(state());
+  await writing;
+  await assert.rejects(route(f.service,{url:'/api/v1/devices/esp32_01',method:'GET'}, {}, new Set()),
+    error=>error.code==='DEVICE_SYNCING'&&error.status===409);
+  release();
+  await first;
+  f.store.update=update;
+  assert.equal(f.service.synchronizedDevice('esp32_01').state.state,'IDLE');
+});
+
+test('calibration refuses pending commands and observe tolerates an unsynchronized state', async () => {
+  const f=await fixture();
+  await f.ingest(state());
+  const calibration=new PostureCalibration({store:f.store,service:f.service});
+  f.service.devices.get('esp32_01').control={pending_command_id:'pending_start'};
+  await assert.rejects(calibration.start('esp32_01',true),
+    error=>error.code==='SESSION_LOCKED'&&error.status===409&&/lệnh đang chờ/.test(error.message));
+
+  f.service.devices.set('esp32_01',{state:null,connection:'online',last_state_at_ms:1794405600000,control:{},fresh:false});
+  f.service.heartbeats.set('esp32_01',{state:state({boot_id:'boot_new'}),receivedAt:1794405600000,online:true});
+  calibration.captures.set('esp32_01',{active:true,saving:false,startedAt:1794405600000,progress:{status:'stabilizing'}});
+  await assert.doesNotReject(calibration.observe('esp32_01'));
+  assert.equal(calibration.captures.get('esp32_01').active,false);
+  assert.equal(calibration.captures.get('esp32_01').progress.status,'error');
 });
 
 test('retained state cannot authorize commands; heartbeat sequence controls freshness', async () => {
@@ -180,6 +224,45 @@ test('a mounted four-sensor device saves a reference and records threshold time 
   const detail = await f.service.sessionInfo(start.payload.session_id);
   assert.equal(detail.config_snapshot.distances_mm, null);
   assert.deepEqual(detail.final.deviation_stats, stats);
+});
+
+test('personal START with full-precision reference and email fits the receive and retry command buffers', async () => {
+  const f=await fixture();
+  const deviceId='esp32_'+'x'.repeat(58);
+  const config={...snapshot(),personal_reference_supported:true,email_events_supported:true};
+  await f.ingest(state({device_id:deviceId,config}));
+  f.service.alerts={deviceSettings:()=>({threshold_deg:15,hold_seconds:180})};
+  const pitch_deg=[1.234567,-20.123456,30.654321,-179.99999];
+  const personalReference={reference_rev:'personal_'+'a'.repeat(32),device_id:deviceId,posture:'seated',pitch_deg,
+    relative_deg:relativeAngles(pitch_deg),calibration_rev:config.calibration_rev,geometry_rev:config.geometry_rev};
+  const command=await f.service.command(deviceId,{command:'START',mode:'reference'},{personalReference});
+  const bytes=Buffer.byteLength(JSON.stringify(command.payload));
+  assert.ok(bytes>640,`expected regression payload to exceed old 640-byte limit, got ${bytes}`);
+  assert.ok(bytes<1024,`expected payload to fit the shared 1024-byte limit, got ${bytes}`);
+  assert.deepEqual(command.payload.email_alert,{threshold_deg:15,hold_seconds:180});
+});
+
+test('RMS summary with an applied personal revision validates and receives receipts mid-session and at final', async () => {
+  const f=await fixture();
+  const deviceConfig={...snapshot(),personal_reference_supported:true};
+  await f.ingest(state({config:deviceConfig}));
+  const pitch_deg=[1.234567,-20.123456,30.654321,-179.99999];
+  const personalReference={reference_rev:'personal_'+'b'.repeat(32),device_id:'esp32_01',posture:'seated',pitch_deg,
+    relative_deg:relativeAngles(pitch_deg),calibration_rev:deviceConfig.calibration_rev,geometry_rev:deviceConfig.geometry_rev};
+  const command=await f.service.command('esp32_01',{command:'START',mode:'reference'},{personalReference});
+  await f.ingest(ack(command));
+  const metric='rms_reference_deviation',referenceRev=personalReference.reference_rev;
+  const stats={metric,metric_version:1,reference_rev:referenceRev,threshold_deg:15,above_threshold_ms:500,posture_event_count:1};
+  const first=summary(command,{metric,metric_version:1,valid_metric_ms:1000,histogram_ms:[1000,0,0,0,0,0],deviation_stats:stats});
+  await f.ingest(first);
+  const finalStats={...stats,above_threshold_ms:1000,posture_event_count:2};
+  await f.ingest(summary(command,{message_id:'summary_final',summary_seq:2,elapsed_ms:3000,valid_measurement_ms:3000,
+    valid_metric_ms:2000,histogram_ms:[2000,0,0,0,0,0],metric,metric_version:1,deviation_stats:finalStats,is_final:true}));
+  assert.equal(f.transport.sent.filter(item=>item.topic.endsWith('/receipt')).length,2);
+  const saved=await f.service.sessionInfo(command.payload.session_id);
+  assert.equal(saved.latest_summary.deviation_stats.reference_rev,referenceRev);
+  assert.equal(saved.final.metric,metric);
+  assert.equal(saved.final.deviation_stats.metric_version,1);
 });
 
 test('reminder configuration is validated, applied from ACK and idempotent by command ID', async () => {

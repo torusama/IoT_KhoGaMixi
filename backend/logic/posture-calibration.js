@@ -38,7 +38,9 @@ class PostureCalibration {
       'INVALID_TOLERANCE', 'Ngưỡng so sánh cần từ 1° đến 45°.');
     const device = this.service.device(deviceId);
     assert(device.connection === 'online' && device.state_age_ms <= 1500, 'DEVICE_OFFLINE', 'Đang chờ số đo mới từ ESP32.', 409);
-    assert(device.state.state === 'IDLE' && !device.pending_command_id, 'SESSION_LOCKED', 'Kết thúc phiên và chờ lệnh hoàn tất trước khi hiệu chỉnh.', 409);
+    this.service.synchronizedDevice(deviceId);
+    assert(device.state.state === 'IDLE' && !device.pending_command_id, 'SESSION_LOCKED',
+      'Phiên chưa kết thúc hoặc còn lệnh đang chờ. Kết thúc phiên và chờ lệnh hoàn tất trước khi hiệu chỉnh.', 409);
     assert(this.freshFrame(device.state) && completeFrame(device.state.idle_sample), 'SENSOR_INVALID', 'Cần số đo hợp lệ từ đủ bốn MPU để hiệu chỉnh.', 409);
     if (this.captures.get(deviceId)?.active) return this.view(deviceId);
     const collector = new ReferenceCapture({ maxGapUs: maxHeartbeatGapUs });
@@ -54,9 +56,14 @@ class PostureCalibration {
   async observe(deviceId) {
     const capture = this.captures.get(deviceId);
     if (!capture?.active || capture.saving) return;
-    const device = this.service.device(deviceId), wire = device.state;
     await this.view(deviceId);
     if (!capture.active) return;
+    const device = this.service.device(deviceId), wire = device.state;
+    if (!wire) {
+      capture.active = false;
+      capture.progress = { ...capture.progress, status: 'error', message: 'Thiết bị đang đồng bộ trạng thái. Vui lòng bắt đầu hiệu chỉnh lại.' };
+      return;
+    }
     if (wire.boot_id !== capture.bootId || wire.config.geometry_rev !== capture.geometryRev ||
         wire.config.calibration_rev !== capture.calibrationRev || wire.state !== 'IDLE') {
       capture.active = false;

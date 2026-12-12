@@ -32,6 +32,8 @@ class AccountRuntime {
     this.usbProbeBusy = false;
     this.nextUsbProbeAt = 0;
     this.nextUsbCheckAt = 0;
+    this.pendingPairNotifications = new Map();
+    this.notificationWriteFailures = 0;
     this.usbAbsentSince = null;
     this.releasingUsb = false;
     this.closing = false;
@@ -67,10 +69,30 @@ class AccountRuntime {
     for (const deviceId of this.devices(uid)) {
       const owner = await this.store.get(`device_owners/${deviceId}`);
       if (owner?.uid !== uid || known.has(eventId('device_paired', deviceId, owner.linked_at_ms))) continue;
-      await center.deviceEvent('device_paired', deviceId, owner);
-      added = true;
+      added = await this.ensurePairNotification(uid, deviceId, owner) || added;
     }
     return added ? center.list() : result;
+  }
+
+  async ensurePairNotification(uid, deviceId, owner) {
+    let pending = this.pendingPairNotifications.get(uid);
+    if (!pending) this.pendingPairNotifications.set(uid, pending = new Map());
+    pending.set(deviceId, owner);
+    try {
+      await this.notifications(uid).deviceEvent('device_paired', deviceId, owner);
+      pending.delete(deviceId);
+      if (!pending.size) this.pendingPairNotifications.delete(uid);
+      return true;
+    } catch (error) {
+      this.notificationWriteFailures++;
+      this.onError?.(error);
+      return false;
+    }
+  }
+
+  async retryPairNotifications(uid) {
+    for (const [deviceId, owner] of this.pendingPairNotifications.get(uid) || [])
+      await this.ensurePairNotification(uid, deviceId, owner);
   }
 
   forUser(uid) {
@@ -140,7 +162,7 @@ class AccountRuntime {
     const result = await this.store.transaction(`device_owners/${deviceId}`, current =>
       !current?.uid && eligible(current) ? { uid, linked_at_ms: this.now(), ...properties } : undefined);
     this.cacheOwner(deviceId, result.value);
-    if (result.committed) await this.notifications(uid).deviceEvent('device_paired', deviceId, result.value);
+    if (result.committed) await this.ensurePairNotification(uid, deviceId, result.value);
     return result.committed;
   }
 
@@ -207,6 +229,7 @@ class AccountRuntime {
     for (const uid of new Set([...this.owners.values(), ...this.users.keys()])) {
       try {
         const { service, alerts } = await this.forUser(uid);
+        await this.retryPairNotifications(uid);
         alerts.maintain(this.onError);
         await service.tick();
       } catch (error) { this.onError(error); }

@@ -193,22 +193,52 @@ function helpText() {
   return [
     'Usage: npm run experiment -- [--device esp32_01] [--seconds 60] [--output path.csv]',
     'Starts a measurement_only session, records MQTT live/data/summary messages, then stops it.',
-    'Requires a running backend and broker, an online ESP32, and API/MQTT credentials in backend/.env.',
+    'Requires a running backend and broker, an online ESP32, API_TOKEN and MQTT credentials.',
+    'With ACCOUNT_ENABLED=true, also set EXPERIMENT_EMAIL and EXPERIMENT_PASSWORD for the device owner.',
     'MAE/RMSE use a 0-degree flat-table reference; this is a baseline check, not a multi-angle accuracy test.'
   ].join('\n');
 }
 
-function makeApi({ baseUrl, token }) {
+function loggerConfig(env = process.env) {
+  const accountEnabled = env.ACCOUNT_ENABLED === 'true';
+  if (env.ACCOUNT_ENABLED !== undefined && !['true', 'false'].includes(env.ACCOUNT_ENABLED))
+    throw new Error('ACCOUNT_ENABLED must be true or false');
+  const token = env.API_TOKEN || '';
+  const mqttUsername = env.MQTT_USERNAME || '';
+  const mqttPassword = env.MQTT_PASSWORD || '';
+  if (token.length < 24) throw new Error('API_TOKEN is missing or shorter than 24 characters in backend/.env');
+  if (!mqttUsername || !mqttPassword) throw new Error('MQTT_USERNAME and MQTT_PASSWORD are required in backend/.env');
+  if (accountEnabled && (!env.EXPERIMENT_EMAIL || !env.EXPERIMENT_PASSWORD))
+    throw new Error('ACCOUNT_ENABLED=true requires EXPERIMENT_EMAIL and EXPERIMENT_PASSWORD for the device owner');
+  return { token, mqttUsername, mqttPassword, accountEnabled,
+    email: env.EXPERIMENT_EMAIL, password: env.EXPERIMENT_PASSWORD };
+}
+
+function makeApi({ baseUrl, token, fetchImpl = fetch }) {
+  let sessionCookie = null;
   async function request(url, options = {}) {
-    const response = await fetch(new URL(url, baseUrl), {
-      ...options,
-      headers: { Authorization: `Bearer ${token}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers }
+    const { captureSessionCookie, ...requestOptions } = options;
+    const headers = { Authorization: `Bearer ${token}`,
+      ...(requestOptions.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(sessionCookie ? { Cookie: sessionCookie } : {}), ...requestOptions.headers };
+    const response = await fetchImpl(new URL(url, baseUrl), {
+      ...requestOptions,
+      headers
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message || `API request failed (${response.status})`);
+    if (captureSessionCookie) {
+      const cookies = response.headers.getSetCookie?.() || [response.headers.get('set-cookie')].filter(Boolean);
+      const value = cookies.map(cookie => /^spt_session=([^;]+)/.exec(cookie)?.[1]).find(Boolean);
+      if (!value) throw new Error('Account login response did not include the owner session cookie');
+      sessionCookie = `spt_session=${value}`;
+    }
     return result;
   }
   return {
+    login: (email, password) => request('/api/v1/account/login', {
+      method: 'POST', body: JSON.stringify({ email, password }), captureSessionCookie: true
+    }),
     command: (device, body) => request(`/api/v1/devices/${encodeURIComponent(device)}/commands`, {
       method: 'POST', body: JSON.stringify(body)
     }),
@@ -264,18 +294,16 @@ function connectMqtt(config, topics) {
 }
 
 async function run(options) {
-  const token = process.env.API_TOKEN || '';
+  const credentials = loggerConfig();
+  const token = credentials.token;
   const mqttUrl = process.env.MQTT_URL || 'mqtt://127.0.0.1:1883';
-  const mqttUsername = process.env.MQTT_USERNAME || '';
-  const mqttPassword = process.env.MQTT_PASSWORD || '';
-  if (token.length < 24) throw new Error('API_TOKEN is missing or shorter than 24 characters in backend/.env');
-  if (!mqttUsername || !mqttPassword) throw new Error('MQTT_USERNAME and MQTT_PASSWORD are required in backend/.env');
 
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 1880);
   const api = makeApi({ baseUrl: process.env.SPT_API_URL || `http://${host}:${port}`, token });
+  if (credentials.accountEnabled) await api.login(credentials.email, credentials.password);
   const baseTopic = `posture/${options.device}`;
-  const { client, connected } = connectMqtt({ url: mqttUrl, username: mqttUsername, password: mqttPassword },
+  const { client, connected } = connectMqtt({ url: mqttUrl, username: credentials.mqttUsername, password: credentials.mqttPassword },
     [`${baseTopic}/live`, `${baseTopic}/data`, `${baseTopic}/summary`]);
   const live = [];
   const data = [];
@@ -430,5 +458,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseArgs, summarizeExperiment, summarizeGeometry, straightReferenceNodes, csvRow, waitForCommand
+  parseArgs, summarizeExperiment, summarizeGeometry, straightReferenceNodes, csvRow, waitForCommand,
+  loggerConfig, makeApi
 };

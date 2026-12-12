@@ -48,7 +48,7 @@ Logger gửi START/STOP qua API, thu `/live`, `/data`, `/summary` từ broker v�
 
 Logger chỉ tính live/data trong đúng cửa sổ yêu cầu; thời gian chờ đối chiếu STOP không bị cộng vào tần suất mẫu. Nếu STOP chưa được xác nhận sau khi backend báo `unknown`, logger không gửi STOP thứ hai; nó lưu kết quả dạng partial kèm `stop_command_id/status`. Chờ command đó được đối chiếu thành `applied` hoặc `rejected`, rồi kiểm tra thiết bị đã `IDLE` và không còn `pending_command_id` trước khi chạy phiên mới.
 
-Có thể đổi thời lượng/cổng đầu ra bằng `--seconds 30 --output .runtime/experiments/table.csv`; `npm run experiment -- --help` hiển thị tùy chọn. Cần `.env` local có `API_TOKEN`, `MQTT_USERNAME`, `MQTT_PASSWORD` và `MQTT_URL`; không cần Firebase key, và không dùng simulator nếu cần kết quả phần cứng thật.
+Có thể đổi thời lượng/cổng đầu ra bằng `--seconds 30 --output .runtime/experiments/table.csv`; `npm run experiment -- --help` hiển thị tùy chọn. Logger luôn cần `API_TOKEN`, `MQTT_USERNAME`, `MQTT_PASSWORD` và `MQTT_URL`. Khi `ACCOUNT_ENABLED=false`, API token là đủ và không cần Firebase key. Khi `ACCOUNT_ENABLED=true`, đặt thêm `EXPERIMENT_EMAIL` và `EXPERIMENT_PASSWORD` của chủ thiết bị; logger đăng nhập lấy cookie Firebase trước khi kết nối MQTT, nên lệnh START/STOP và đọc phiên được xác thực theo tài khoản đó. Không dùng simulator nếu cần kết quả phần cứng thật.
 
 ## Khi nối ESP32 trong LAN
 

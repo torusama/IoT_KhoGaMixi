@@ -39,7 +39,7 @@ constexpr uint64_t HeartbeatUs = 1000000;
 constexpr uint64_t RetryUs = 5000000;
 constexpr uint64_t ReceiptRetryUs = ClusterReceiptRetryUs;
 constexpr uint64_t PreflightStableUs = 200000;
-constexpr size_t CommandSize = 640;
+constexpr size_t CommandSize = 1024;
 constexpr size_t OutboxMessageSize = 1400;
 constexpr uint8_t TelemetryBatchMax = 10;
 constexpr uint64_t TelemetryBatchWaitUs = 900000;
@@ -489,8 +489,9 @@ void summary(uint64_t end, bool final) {
     for (uint8_t index = 0; index < 6; ++index) histogram.add(measurement.histogramMs[index]);
     if (referenceMode && measurement.validMetricMs > 0) {
         JsonObject stats = doc["deviation_stats"].to<JsonObject>();
-        stats["metric"] = "upper_reference_deviation";
-        stats["reference_rev"] = storedReference.referenceRev;
+        stats["metric"] = RmsReferenceDeviationMetric;
+        stats["metric_version"] = RmsReferenceDeviationVersion;
+        stats["reference_rev"] = activeReference()->referenceRev;
         stats["threshold_deg"] = measurement.thresholdDeg;
         stats["above_threshold_ms"] = measurement.aboveThresholdMs;
         stats["posture_event_count"] = measurement.postureEventCount;

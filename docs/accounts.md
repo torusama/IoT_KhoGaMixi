@@ -91,3 +91,5 @@ Backend lưu sự kiện và mục chờ gửi cùng một lần ghi Firebase, r
 ## Kiểm thử cục bộ
 
 Trong `backend`, chạy `npm run test:firebase` với JDK 21 để kiểm tra Auth và Realtime Database Emulator. Dùng `SPT_TEST_ACCOUNT_BROWSER=1` để chạy thêm Chrome headless sau khi build Dashboard. Dùng `demo-spt` cùng hai biến `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099` và `FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000` khi tự chạy với `npm run emulators`. Kiểm thử email dùng địa chỉ giả và mô phỏng kết quả SMTP.
+
+Experiment logger chỉ cần `API_TOKEN` và thông tin MQTT khi `ACCOUNT_ENABLED=false`. Nếu bật account mode, đặt `EXPERIMENT_EMAIL` và `EXPERIMENT_PASSWORD` cho chủ sở hữu thiết bị trong `backend/.env`; logger sẽ đăng nhập Firebase lấy cookie phiên trước khi mở MQTT. Không dùng mật khẩu tài khoản chia sẻ hoặc ghi các giá trị này vào log.
