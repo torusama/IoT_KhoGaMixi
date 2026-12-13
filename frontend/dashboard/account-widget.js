@@ -118,10 +118,10 @@ module.exports = {
     };
     this.accountAdapter = globalThis.Vue.markRaw(new BackendDashboard({
       api,
-      deviceId: this.page === 'History' ? undefined : deviceId || undefined,
-      statusDeviceId: this.page === 'History' ? deviceId : undefined,
+      deviceId: deviceId || undefined,
       personalCalibration: true,
-      allHistory: this.page === 'History'
+      allHistory: this.page === 'History',
+      archivedHistory: this.account.has_history === true || this.adminPreview
     }));
     if (deviceId && ['Dashboard','Settings'].includes(this.page)) {
       const adapter=this.accountAdapter;

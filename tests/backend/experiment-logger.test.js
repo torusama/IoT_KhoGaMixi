@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   parseArgs, summarizeExperiment, summarizeGeometry, straightReferenceNodes, waitForCommand,
-  loggerConfig, makeApi
+  loggerConfig, makeApi, collectData, reconcileStart
 } = require('../../backend/scripts/experiment-logger');
 
 test('experiment options validate duration and device ID', () => {
@@ -70,10 +70,42 @@ test('experiment summary calculates acquisition rate, valid coverage and zero-de
 });
 
 test('command status unknown is reconciled instead of immediately treated as failure', async () => {
-  const statuses = ['unknown', 'applied'];
-  const api = { commandStatus: async () => ({ status: statuses.shift() }) };
+  const statuses = [503, 'unknown', 'applied'];
+  const api = { commandStatus: async () => {
+    const status = statuses.shift();
+    if (status === 503) throw Object.assign(new Error('Temporarily unavailable'), { status });
+    return { status };
+  } };
   const command = await waitForCommand(api, 'stop_1', 2000);
   assert.equal(command.status, 'applied');
+});
+
+test('experiment records each in-window cluster once even if a batch flushes after capture', () => {
+  const frame = (seq, from, to) => ({ message_id: `cluster_${seq}`, sample_seq: seq, cluster_start_mono_us: from,
+    t_mono_us: to, sample_count: 5, pitch_deg: [1, 2, 3, 4], measurement_valid: true, sensor_valid_count: [5, 5, 5, 5] });
+  const first = frame(5, 100, 180);
+  const last = frame(10, 200, 280);
+  const data = new Map(), rows = [];
+  const window = { active: false, fromUs: 100, toUs: 300 };
+  collectData({ frames: [frame(0, 40, 110), first, last, frame(15, 270, 350)] }, window, data, rows);
+  collectData(first, window, data, rows);
+  assert.deepEqual([...data.values()], [first, last]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].split(',').slice(13, 17), ['1', '2', '3', '4']);
+  const summary = summarizeExperiment({ live: [], data: [...data.values()] });
+  assert.equal(summary.unique_data_clusters, 2);
+  assert.equal(summary.valid_sensor_samples, 40);
+});
+
+test('cleanup can identify a running session when START status requests fail', async () => {
+  const api = {
+    commandStatus: async () => { throw new Error('Temporary failure'); },
+    session: async id => ({ meta: { status: id === 'ses_running' ? 'running' : 'stopped' } })
+  };
+  assert.deepEqual(await reconcileStart(api, 'exp_start_1', 'ses_running'), { running: true, sessionId: 'ses_running' });
+  assert.deepEqual(await reconcileStart(api, 'exp_start_2', 'ses_stopped'), { running: false, sessionId: 'ses_stopped' });
+  api.commandStatus = async () => ({ status: 'applied', payload: { session_id: 'ses_running' } });
+  assert.deepEqual(await reconcileStart(api, 'exp_start_3'), { running: true, sessionId: 'ses_running' });
 });
 
 test('logger requires owner credentials in account mode and authenticates before protected API use', async () => {
