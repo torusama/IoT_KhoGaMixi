@@ -12,12 +12,12 @@
       <button class="secondary trend-refresh" type="submit" :disabled="loading">{{loading?'Đang tải…':'Cập nhật'}}</button>
     </div>
   </form>
-  <div v-if="missingDevice" class="trend-empty" role="status"><h3>Chưa có dữ liệu thiết bị</h3><p>Ghép thiết bị để xem các phiên đo và thống kê.</p></div>
+  <div v-if="missingDevice" class="trend-empty" role="status"><h3>Chưa có dữ liệu thiết bị</h3><p>Ghép ESP32 trong Cài đặt để xem lịch sử và nhận đánh giá AI cho các phiên đã lưu.</p></div>
   <div v-else-if="loading" class="trend-loading" role="status"><i></i>Đang tải dữ liệu…</div>
   <div v-else-if="error" class="trend-error" role="alert"><h3>Chưa đọc được dữ liệu</h3><p>{{error}}</p><button class="secondary" @click="load(true)">Thử lại</button></div>
   <template v-else-if="report">
     <div class="trend-data-caption"><span class="trend-source" :class="{simulated:report.source==='simulated'}">{{report.source==='simulated'?'DỮ LIỆU GIẢ LẬP':'LỊCH SỬ THIẾT BỊ'}}</span><span>{{report.range.preset==='session'?stamp(rows[0]?.start):report.range.label}}</span><span>Cập nhật {{stamp(report.updatedAt)}}</span></div>
-    <div v-if="!report.current.totals.sessionCount" class="trend-empty"><h3>Chưa có phiên đã lưu trong khoảng này</h3><p>{{preview?'Bấm Bắt đầu rồi Kết thúc để lưu phiên, hoặc tạo 14 phiên mẫu.':'Thử đổi khoảng thời gian hoặc nguồn dữ liệu.'}}</p></div>
+    <div v-if="!report.current.totals.sessionCount" class="trend-empty"><h3>Chưa có phiên đã lưu trong khoảng này</h3><p>{{preview?'Bấm Bắt đầu rồi Kết thúc để lưu phiên, hoặc tạo 14 phiên mẫu.':'Đánh giá AI cần ít nhất một phiên đã lưu hoàn tất. Thử chọn Tất cả hoặc đổi nguồn dữ liệu.'}}</p></div>
     <template v-else>
       <div class="trend-kpis">
         <article class="trend-kpi"><span>Thời gian đo hợp lệ</span><strong>{{time(report.current.totals.validMs)}}</strong><small>{{report.current.totals.sessionCount}} phiên · {{number(report.current.totals.validRate)}}% dữ liệu hợp lệ</small></article>
@@ -133,6 +133,9 @@
             <div class="trend-ai-reminders"><h4>Nhắc nhỏ cho lần học tới</h4><ul><li v-for="(reminder,index) in aiResult.reminders" :key="index">{{reminder}}</li></ul></div>
           </template>
           <p v-else-if="!aiLoading&&!aiError&&aiState!=='waiting'" class="trend-ai-status">{{aiState==='not_configured'||aiState==='disabled'?'Nhận xét AI chưa được bật.':'AI sẽ nhận xét từ các phiên đang chọn.'}}</p>
+          <div v-if="aiError&&!aiResult&&visibleInsights.length" class="trend-insights">
+            <div><h4>Tóm tắt từ thống kê phiên</h4><p v-for="item in visibleInsights" :key="item.text">{{insightText(item.text)}}</p></div>
+          </div>
         </article>
         <article id="trend-details" class="trend-chart-card"><div class="trend-chart-heading"><div><h3>Bảng tổng hợp</h3></div><button class="secondary" @click="descending=!descending">{{descending?'Mới nhất ↓':'Cũ nhất ↑'}}</button></div><div class="trend-table-scroll"><table class="trend-table"><thead><tr><th>Khoảng thời gian</th><th>Phiên</th><th>Hợp lệ</th><th>Thiếu / lỗi</th><th>Vượt ngưỡng</th><th>Tỷ lệ</th><th>Sự kiện / giờ</th><th>Nguồn thống kê</th></tr></thead><tbody><tr v-for="row in pagedRows" :key="row.key"><td><a v-if="filters.grouping==='session'&&!preview" :href="'./history?session='+encodeURIComponent(row.key)">{{stamp(row.start)}} ↗</a><span v-else>{{filters.grouping==='session'?stamp(row.start):row.label}}</span></td><td>{{row.sessionCount||'—'}}</td><td>{{row.sessionCount?time(row.validMs):'—'}}</td><td>{{row.sessionCount?time(row.invalidMs):'—'}}</td><td>{{time(row.aboveMs)}}</td><td>{{number(row.aboveRate)}}%</td><td>{{number(row.eventRate)}}</td><td>{{row.provenance.includes('accepted_telemetry')?'Mẫu đo':row.sessionCount?'Tổng kết phiên':'Không có dữ liệu'}}</td></tr></tbody></table></div><div class="trend-pagination"><button class="secondary" :disabled="page<=1" @click="page--">Trước</button><span>{{page}} / {{Math.max(1,Math.ceil(rows.length/12))}}</span><button class="secondary" :disabled="page*12>=rows.length" @click="page++">Sau</button></div>
 
@@ -207,6 +210,8 @@ export default {
     restoreAnalysisFilters(){if(this.compact)return;const saved=this.readSessionValue('spt.analysis.filters.v1')?.[this.aiScope()];if(saved&&typeof saved==='object'){for(const key of Object.keys(this.filters))if(typeof saved[key]==='string')this.filters[key]=saved[key];}},
     saveAnalysisFilters(){if(this.compact)return;const saved=this.readSessionValue('spt.analysis.filters.v1')||{};saved[this.aiScope()]={...this.filters};this.writeSessionValue('spt.analysis.filters.v1',saved);},
     async analysisViewKey(report){
+      // Signed-in reports use only server-side storage, scoped to the account.
+      if(this.accountUid)return '';
       if(report.analysisKey)return this.aiScope()+':'+report.analysisKey;
       const value=JSON.stringify([report.source,report.deviceId,report.grouping,report.current,report.previous,report.comparison,report.groups,report.vibration]);
       const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return this.aiScope()+':'+Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -218,6 +223,7 @@ export default {
       this.writeSessionValue('spt.ai.views.v1',Object.fromEntries(entries));
     },
     restoreAnalysis(){
+      if(!this.aiViewKey)return false;
       const saved=this.readSessionValue('spt.ai.views.v1')?.[this.aiViewKey];if(!saved?.body||Date.now()-saved.at>86400000)return false;
       const body=saved.body;this.aiState=body.status;
       if(body.status==='ready'&&body.feedback){this.aiResult=body.feedback;this.aiLoading=false;return true;}
@@ -305,7 +311,7 @@ export default {
     async load(refresh=false,background=false){
       this.reportAbort?.abort();const abort=this.reportAbort=new AbortController();this.reportPending=true;this.loading=!background;this.error='';
       this.aiAbort?.abort();this.aiLoading=false;this.aiResult=null;this.aiPrevious=null;this.aiJobId=null;this.aiViewKey='';this.aiError='';this.aiState='idle';this.aiInput=null;clearTimeout(this.aiPollTimer);
-      clearTimeout(this.aiRetryTimer);clearTimeout(this.aiDebounceTimer);this.aiRetryAt=0;this.aiAutoAttempts=0;this.aiRetryScheduled=false;
+      clearTimeout(this.aiRetryTimer);clearTimeout(this.aiDebounceTimer);this.aiRetryAt=0;this.aiAutoAttempts=0;this.aiRetryScheduled=false;this.aiJobRecovered=false;
       if(this.missingDevice){this.report=null;this.loading=false;this.reportPending=false;return;}
       try{
         const query=new URLSearchParams({...this.filters,...(refresh?{refresh:'1'}:{}),...(this.accountUid?{device_id:this.accountDevice}:{})});
@@ -315,7 +321,7 @@ export default {
           if(!this.compact&&body.current.totals.sessionCount>0){
             this.saveAnalysisFilters();const aiFilters={...this.filters,...(refresh?{refresh:'1'}:{}),...(this.accountUid?{device_id:this.accountDevice}:{})};this.aiInput=this.preview?{preview:{sessions:this.preview.sessions,filters:aiFilters,memory_scope:this.aiMemoryScope}}:{filters:aiFilters};
             const key=await this.analysisViewKey(body);if(this.reportAbort!==abort)return;this.aiViewKey=key;
-            if(!this.restoreAnalysis())this.aiDebounceTimer=setTimeout(()=>{void this.loadAi();},600);
+            if(!this.restoreAnalysis())this.aiDebounceTimer=setTimeout(()=>{void this.loadAi(false,refresh);},600);
           }
         }
       }catch(error){if(error.name!=='AbortError'&&this.reportAbort===abort){this.report=null;this.error=error.message||'Không đọc được lịch sử.';}}
@@ -323,12 +329,23 @@ export default {
     },
     async loadAi(automatic=false,retry=false){
       if(!this.aiInput||Date.now()<this.aiRetryAt)return;
-      if(automatic!==true){this.aiAutoAttempts=0;this.aiJobId=null;this.aiPrevious=null;this.aiPollStarted=Date.now();}clearTimeout(this.aiPollTimer);
+      if(automatic!==true){this.aiAutoAttempts=0;this.aiJobId=null;this.aiPrevious=null;this.aiPollStarted=Date.now();this.aiJobRecovered=false;}clearTimeout(this.aiPollTimer);
       this.aiAbort?.abort();const abort=this.aiAbort=new AbortController(),report=this.report;this.aiLoading=true;this.aiState='loading';this.aiError='';
       try{
         const payload=this.aiJobId?{jobId:this.aiJobId,filters:this.aiInput.filters,...(this.aiInput.preview?{preview:{memory_scope:this.aiMemoryScope}}:{})}:{...this.aiInput,async:true,retry};
         const response=await this.historyFetch('/insights',{method:'POST',headers:{'Content-Type':'application/json'},signal:abort.signal,body:JSON.stringify(payload)});
-        const body=await response.json();if(!response.ok){if(this.aiAbort===abort&&this.report===report)this.aiRetryAt=Date.now()+(response.status===429?60000:5000);throw new Error(body.error?.message||'Chưa nhận được nhận xét AI. Bạn thử lại nhé.');}
+        const body=await response.json();
+        if(this.aiAbort!==abort||this.report!==report)return;
+        if(!response.ok){
+          // A runtime restart loses in-memory jobs. Re-submit the original
+          // filters once so the server can recall or rebuild this assessment.
+          if(payload.jobId&&response.status===404&&body.error?.code==='AI_JOB_NOT_FOUND'&&!this.aiJobRecovered){
+            this.aiJobRecovered=true;this.aiJobId=null;
+            return this.loadAi(true);
+          }
+          this.aiRetryAt=Date.now()+(response.status===429?60000:5000);
+          throw new Error(body.error?.message||'Chưa nhận được nhận xét AI. Bạn thử lại nhé.');
+        }
         if(this.aiAbort===abort&&this.report===report){
           this.aiState=body.status;this.rememberAnalysis(body);
           if(body.status==='processing'){

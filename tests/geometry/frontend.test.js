@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
 test('generated Dashboard widget uses shared core, wraps angles and clears invalid geometry', () => {
-  const nodes = JSON.parse(fs.readFileSync(path.join(root, 'frontend/dashboard/flows_spt_frontend.json'), 'utf8'));
+  const nodes = require('../../frontend/dashboard/build-flow');
   const widget = nodes.find(node => node.id === 'u0').format;
   assert.ok(!widget.includes('/* F02.1_CORE */'));
   const script = widget.match(/<script>([\s\S]*?)<\/script>/)[1];

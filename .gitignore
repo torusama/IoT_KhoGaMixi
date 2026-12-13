@@ -1,4 +1,13 @@
 # Generated and build files
+node_modules/
+coverage/
+.pio/
+.runtime/
+.cache/
+.firebase/
+.gitnexus/
+/frontend/dashboard/flows_spt_frontend.json
+/tests/geometry/example-output.json
 build/
 dist/
 out/
@@ -14,9 +23,24 @@ out/
 *.local
 *.secret
 secrets/
+firebase-admin*.json
+*-firebase-adminsdk-*.json
+*.key
+*.pem
+*.p12
+*.pfx
+/hardware/firmware/include/device_config.local.h
+/hardware/firmware/include/device_config.wokwi.h
+/backend/node-red/.config*
+/backend/node-red/flows_cred.json
 
-# Local review documents
+# Local notes, experiments and exported reports
 /review/
+/backend/share-experiment-*.zip
+experiment-*.csv
+experiment-*.summary.json
+/report/raw/
+/report/exports/
 
 # Local ESP32 diagnostics
 /test/
@@ -26,19 +50,12 @@ secrets/
 *.tmp
 *.temp
 *.log
-.cache/
-node_modules/
-.runtime/
-coverage/
-*-debug.log
-backend/node-red/.config*
-backend/node-red/flows_cred.json
 .DS_Store
 Thumbs.db
+~$*
 
 # Editor and IDE files
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea/
 *.swp
 *.swo

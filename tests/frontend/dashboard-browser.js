@@ -86,6 +86,12 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor("document.querySelector('.seated-capture:not(:disabled)') !== null");
       await evaluate("document.querySelector('.seated-capture').click()");
     };
+    const seedDemoReference = async () => {
+      const reference = { pitch: [0, 0, 0, 0], timestamp: Date.now(), geometryRev: 0, calibrationRev: 0 };
+      await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `localStorage.setItem('spt.demo.reference.v1', ${JSON.stringify(JSON.stringify(reference))});`
+      });
+    };
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1150, deviceScaleFactor: 1, mobile: false });
@@ -136,13 +142,23 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       console.log('Vibration Demo data and readable evidence layout passed on desktop and mobile.');return;
     }
     if (process.env.SPT_DASHBOARD_MODE === 'demo-calibration') {
+      await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `localStorage.setItem('spt.demo.reference.v1', '{"pitch":[null,0,0,0]}');`
+      });
       await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
       await waitFor("document.querySelector('.calibration-next')!==null");
       await evaluate("localStorage.removeItem('spt.demo.reference.v1')");
       assert.equal(await evaluate("document.querySelector('.live-workspace, .monitor-chart, .demo-f04-preview, .live-summary')===null"),true,'Demo must finish calibration before showing measurement panels');
       for(let index=0;index<3;index++){await waitFor(`document.querySelector('.calibration-step-panel')?.dataset.step==='${index}'`);await evaluate("document.querySelector('.calibration-next').click()");}
       await waitFor("document.querySelector('.calibration-model-stage canvas')!==null");
-      await evaluate("(()=>{const input=document.querySelector('.demo-calibration-inputs input');input.value='25';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      const setDemoAngle = value => evaluate(`(()=>{const input=document.querySelector('.demo-calibration-inputs input');input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+      for (const value of ['', '91']) {
+        await setDemoAngle(value);
+        assert.equal(await evaluate("document.querySelector('.seated-capture').disabled"), true);
+        assert.equal(await evaluate("document.querySelector('.calibration-confirm input').disabled"), true);
+        assert.equal(await evaluate("document.querySelector('.calibration-save-success') === null && localStorage.getItem('spt.demo.reference.v1') === null"), true);
+      }
+      await setDemoAngle('25');
       await waitFor("document.querySelector('.calibration-readings strong')?.textContent==='25.0°'");
       await evaluate("document.querySelector('.calibration-confirm input').click()");
       await waitFor("document.querySelector('.seated-capture:not(:disabled)')!==null");
@@ -188,11 +204,21 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       assert.deepEqual(errors,[]);
       console.log('Admin setup bypass and regular account setup gate passed.');return;
     }
-    if (process.env.SPT_DASHBOARD_MODE === 'calibration') {
+    if (['calibration','account-insights'].includes(process.env.SPT_DASHBOARD_MODE)) {
+      const testInsights=process.env.SPT_DASHBOARD_MODE==='account-insights';
       const deviceId='esp32_calibration_ui', commands=[], captures=[];
       const emptyReport=await require('../../backend/analytics/preview').previewReport({sessions:[],filters:{preset:'7d'}});
+      const aiRequests=[];
+      let overviewReport=emptyReport;
       let linked=false, historyReads=0;
       let livePitch=[12,8,-6,2], quality=['OK','OK','OK','OK'], reference=null, capturingAt=null, liveOnlyPitch=null;
+      if(testInsights){
+        linked=true;
+        reference={reference_rev:'personal_1',device_id:deviceId,posture:'seated',pitch_deg:livePitch,relative_deg:[4,14,-8],captured_at_unix_ms:Date.now(),calibration_rev:'c1',geometry_rev:'g1',tolerance_deg:10};
+        const {history,record}=require('../backend/analytics-fixtures');
+        const {api}=await history([record('account_session')]);
+        overviewReport=await api.report({device_id:'esp32_01',preset:'7d',grouping:'session',completed_only:'1'});
+      }
       const calibration=()=>{
         const elapsed=capturingAt===null?0:Date.now()-capturingAt;
         if(capturingAt!==null&&elapsed>=5000){reference={reference_rev:'personal_'+captures.length,device_id:deviceId,posture:'seated',pitch_deg:[...livePitch],relative_deg:[4,14,-8],captured_at_unix_ms:Date.now(),calibration_rev:'c1',geometry_rev:'g1',tolerance_deg:10};capturingAt=null;}
@@ -210,7 +236,19 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         if(path==='/account/me')body={uid:'calibration_ui',email:'calibration@example.test',devices:linked?[deviceId]:[],preferences:{enabled:false,threshold_deg:15,hold_seconds:180},mail_configured:false,usb_pairing:false,usb_paired:false};
         else if(path==='/account/claim'){linked=true;body={device_id:deviceId};}
         else if(path==='/account/notifications')body={items:[],unread_count:0};
-        else if(path==='/reports/trends')body={...emptyReport,deviceId,source:'real',preview:false};
+        else if(path==='/reports/trends')body={...overviewReport,deviceId,source:'real',preview:false};
+        else if(testInsights&&path==='/reports/trends/insights'){
+          const input=JSON.parse(request.postData);
+          aiRequests.push(input);
+          if(input.jobId==='lost'){
+            const error={code:'AI_JOB_NOT_FOUND',message:'Lượt đánh giá đã hết hạn.'};
+            void send('Fetch.fulfillRequest',{requestId,responseCode:404,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify({error})).toString('base64')}).catch(()=>{});
+            return;
+          }
+          body=aiRequests.length===5?{status:'failed',error:{code:'AI_TIMEOUT',message:'AI phản hồi chậm.'}}:
+            input.jobId?{status:'ready',feedback:{overview:'Đã nhận xét các phiên đã lưu.',attention:[],reminders:[]}}:
+            {status:'processing',jobId:aiRequests.length===1?'lost':'current',pollAfter:1};
+        }
         else if(path===`/devices/${deviceId}`){const time=Date.now()*1000;body={device_id:deviceId,connection:'online',last_state_at_ms:Date.now(),state:{state:'IDLE',boot_id:'boot1',t_mono_us:time,config:{config_rev:'cfg1',calibration_rev:'c1',geometry_rev:'g1',diagnostic_only:true,mounting_confirmed:false,reference_supported:false,reference_rev:null,reference:null,distances_mm:null},idle_sample:{t_mono_us:time,pitch_deg:livePitch,relative_deg:[4,14,-8],sensor_quality:quality}},pending_command_id:null};}
         else if(path===`/devices/${deviceId}/calibration`){if(request.method==='POST'){captures.push(JSON.parse(request.postData));capturingAt=Date.now();}body=calibration();}
         else if(path===`/devices/${deviceId}/commands`){const input=JSON.parse(request.postData);commands.push(input);body={command_id:input.command_id,status:'applied',payload:{command:input.command}};}
@@ -221,6 +259,19 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       });
       await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/account/api/v1/*',requestStage:'Request'}]});
       await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      if(testInsights){
+        await waitFor("document.querySelector('#posture-analysis .trend-ai-overview, #posture-analysis [role=alert]')!==null");
+        assert.equal(await evaluate("document.querySelector('#posture-analysis .trend-ai-overview')?.textContent"),'Đã nhận xét các phiên đã lưu.');
+        assert.deepEqual(aiRequests.map(input=>input.jobId),[undefined,'lost',undefined,'current']);
+        assert.ok(aiRequests.every(input=>input.filters.device_id===deviceId&&!input.preview));
+        await evaluate("document.querySelector('.trend-refresh').click()");
+        await waitFor("document.querySelector('#trend-insights [role=alert]')!==null");
+        assert.equal(aiRequests[4].retry,true);
+        assert.equal(await evaluate("document.querySelector('#trend-insights .trend-ai-overview')"),null);
+        assert.ok(await evaluate("document.querySelector('#trend-insights .trend-insights p')?.textContent.length>0"));
+        assert.deepEqual(errors,[]);
+        console.log('Account overview recovered an expired AI job with the original device filters.');return;
+      }
       await waitFor("document.querySelector('.setup-intro')!==null");
       const setupOnly = "document.querySelector('.live-workspace, .live-summary, .personal-comparison, .trends-panel, .history-row, .account-alerts')===null && getComputedStyle(document.querySelector('.v-navigation-drawer')).display==='none'";
       assert.equal(await evaluate(setupOnly),true);
@@ -584,6 +635,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       return;
     }
     if(process.env.SPT_DASHBOARD_MODE==='demo-sampling') {
+      await seedDemoReference();
       socket.addEventListener('message',event=>{
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
         void send('Fetch.fulfillRequest',{requestId:message.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify({status:'not_configured'})).toString('base64')}).catch(()=>{});
@@ -594,11 +646,12 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
       await waitFor("document.querySelector('.monitor-samples')!==null");
       assert.equal(await count(),0);await settle();assert.equal(await count(),0,'Idle Demo must not invent samples');
-      await evaluate("document.querySelector('.reference-button').click();document.querySelector('.session-action').click()");
+      await evaluate("document.querySelector('.session-action').click()");
       await waitFor("document.querySelector('.stop-session')!==null");await settle();assert.ok(await count()>=8);
       await evaluate("document.querySelector('.demo-playback button').click()");
       const paused=await count();const pausedPitch=await evaluate("document.querySelector('.live-reading strong').textContent");
       await settle();assert.equal(await count(),paused);assert.equal(await evaluate("document.querySelector('.live-reading strong').textContent"),pausedPitch);
+      await evaluate("document.querySelector('.demo-controls-toggle').click()");
       await evaluate("(()=>{const slider=document.querySelector('.demo-slider input');slider.value='35';slider.dispatchEvent(new Event('input',{bubbles:true}));})()");
       assert.equal(await count(),paused+1);assert.ok(await evaluate("document.querySelector('.live-reading strong').textContent.includes('35.0')"));
       await settle();assert.equal(await count(),paused+1,'A manual edit records once instead of restarting the sample timer');
@@ -630,9 +683,12 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         await evaluate("new Promise(resolve=>setTimeout(resolve,500))");const plots=await geometry();console.log(JSON.stringify({label,plots}));
         assert.equal(plots.length,3);for(const plot of plots){assert.ok(Math.abs(plot.width-plot.viewWidth)<=1,label+': '+plot.plot+' viewBox must follow the visible plot width');assert.ok(plot.fill>.9,label+': '+plot.plot+' grid must fill the plot');}
       };
+      await seedDemoReference();
       await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
       await waitFor("document.querySelector('.trend-generate')!==null");await evaluate("document.querySelector('.trend-generate').click()");
-      await waitFor("document.querySelector('#trend-angles .trend-line-plot svg')!==null");await check('generated daily report');
+      await waitFor("document.querySelector('#trend-angles .trend-line-plot svg, .trend-error')!==null");
+      assert.equal(await evaluate("document.querySelector('.trend-error')?.textContent || ''"), '');
+      await check('generated daily report');
       await evaluate("[...document.querySelectorAll('.trend-presets button')].find(button=>button.textContent==='Tất cả').click()");
       await waitFor("document.querySelector('#trend-angles .trend-line-plot svg')!==null && document.querySelector('.trend-refresh').disabled===false");
       await evaluate("(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='session';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
@@ -706,6 +762,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       console.log(random?'Real Groq feedback passed for 14 generated sessions over 32 KiB, with nonnegative chart bars at narrow widths.':'Real Groq feedback renders for a synthetic saved session: personalized reminders, explicit Demo label, panel order and mobile passed.');return;
     }
     if(process.env.SPT_DASHBOARD_MODE==='overview-trends') {
+      await seedDemoReference();
       const {history,record}=require('../backend/analytics-fixtures');
       const {api}=await history([record('overview_saved_1'),record('overview_saved_2',{start:Date.UTC(2026,11,2,8)})]);
       const report=await api.report({device_id:'esp32_01',preset:'all',grouping:'session',completed_only:'1'});
@@ -727,7 +784,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       assert.equal(await evaluate("document.querySelector('.trend-generate')===null"),true);
       assert.equal(await evaluate("document.querySelector('#trend-insights').nextElementSibling.id"),'trend-details');
       const menu=await evaluate("[...document.querySelectorAll('.v-navigation-drawer a')].map(a=>a.getAttribute('href'))");
-      assert.deepEqual(menu,['/spt/dashboard','/spt/history','/spt/progress','/spt/settings','/spt/demo']);
+      assert.deepEqual(menu,['/spt/dashboard','/spt/history','/spt/settings','/spt/demo']);
       await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,650))");await screenshot('overview-saved-analysis-desktop.png');
       const beforeTicks=historyReads;await evaluate("new Promise(resolve=>setTimeout(resolve,2200))");assert.equal(historyReads,beforeTicks,'Live state ticks must not remount the historical analysis');
       assert.ok(insightsCalls<=1);
@@ -737,8 +794,9 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate',{url:dashboardOrigin+'/spt/trends'});
       await waitFor("location.pathname==='/spt/dashboard'&&location.hash==='#posture-analysis'&&document.querySelector('#posture-analysis .trends-panel')!==null");
       await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
-      await waitFor("document.querySelector('.trends-panel.compact .trend-link')!==null");
-      assert.equal(await evaluate("document.querySelector('.trend-link').getAttribute('href')"),'./dashboard#posture-analysis');
+      await waitFor("location.pathname==='/spt/dashboard'&&location.hash==='#posture-analysis'&&document.querySelector('#posture-analysis .trends-panel')!==null");
+      const legacyProgress = await fetch(dashboardOrigin + '/spt/progress/');
+      assert.equal(legacyProgress.url, dashboardOrigin + '/spt/dashboard');
       await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
       await waitFor("document.querySelector('.demo-f04-preview .trends-panel')!==null");
       assert.equal(await evaluate("document.querySelector('.overview-f04-preview')===null"),true);assert.deepEqual(errors,[]);
@@ -813,6 +871,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       console.log('Chart tooltips passed: bars, donut, regions, shared line-series values, comparison, keyboard/Escape, mobile tap/clamping/dismissal and reduced-motion reveals.');return;
     }
     if(process.env.SPT_DASHBOARD_MODE==='ai-insights') {
+      await seedDemoReference();
       let fixtureMode='ready',aiCalls=0,lastInput,waitingResponses=0,processingResponses=0;
       socket.addEventListener('message',event=>{
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
@@ -881,8 +940,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor("document.querySelector('.trend-ai-overview') !== null");
       assert.equal(aiCalls,beforeWait+2,'A temporary rate limit schedules one retry');
       const beforeLimited=aiCalls;waitingResponses=10;await evaluate("sessionStorage.removeItem('spt.ai.views.v1');document.querySelector('.trend-refresh').click()");
-      await waitFor("document.querySelector('.trend-ai-status button') !== null");
-      await evaluate("new Promise(resolve=>setTimeout(resolve,1500))");
+      await waitFor("document.querySelector('.trend-ai-status button')?.disabled===false");
       assert.equal(aiCalls,beforeLimited+2,'A continued rate limit must stop after one automatic retry');
       waitingResponses=0;fixtureMode='ready';await evaluate("document.querySelector('.trend-ai-status button').click()");
       await waitFor("document.querySelector('.trend-ai-overview') !== null");

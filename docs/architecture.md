@@ -1,53 +1,46 @@
-# Kiến trúc đang triển khai
+# Kiến trúc và phiên đo
 
-Thiết kế đích dựa trên [PLAN](PLAN.md). Node-RED là runtime backend; ESP32 dự kiến là nguồn tính góc, cung, thời lượng, histogram, sự kiện và điều khiển motor. Backend kiểm tra giao thức, điều phối lệnh và lưu kết quả; không tính một bộ thống kê tư thế thứ hai từ MQTT. Source ESP32 hiện mới có đọc/lọc góc và MQTT legacy, chưa thực hiện hết các trách nhiệm trên. Đường MQTT v2 đã kiểm thử bằng simulator; dashboard còn thiếu adapter production. Xem [đấu mạch](../hardware/README.md) và [audit đường dữ liệu hiện tại](device-integration.md) trước khi tích hợp thiết bị thật.
+[Hướng dẫn chạy](setup.md) · [MQTT v2](mqtt-contract.md) · [API](api.md) · [Phân tích](analytics.md)
+
+## Từ cảm biến đến giao diện
+
+1. ESP32 đọc bốn MPU6050 qua TCA9548A theo chu kỳ mục tiêu 20 ms. P1 ở trên cùng, P4 ở dưới cùng. Tác vụ xử lý gom năm mẫu thành một cụm, tính góc tương đối và [ba cung](geometry.md) khi đủ dữ liệu.
+2. Thiết bị phát `live` tối đa 20 lần/giây để xem trước. Backend kiểm tra thiết bị, lần khởi động và cấu hình trước khi chuyển góc đến Dashboard qua SSE. Luồng này bỏ mẫu cũ và không ghi từng mẫu vào lịch sử.
+3. Trong phiên đo, `data` mang cụm đo và thông tin gián đoạn. ESP32 giữ tối đa 256 cụm chờ xác nhận trong RAM. Mất điện có thể làm mất phần chưa gửi. Thiết bị gửi thêm sự kiện, tổng kết cộng dồn và tổng kết cuối.
+4. [Node-RED](../backend/node-red/flows.json) giao việc đối chiếu lệnh và ghi dữ liệu cho [PostureService](../backend/logic/service.js). Một backend điều phối một nhóm thiết bị. Dùng file khi phát triển hoặc Firebase RTDB khi bật tài khoản. Lịch sử giữ các khung tiêu biểu cách nhau khoảng 5 giây.
+5. [Dashboard](../frontend/README.md) đọc trạng thái và lịch sử qua API. Simulator dùng giao thức của ESP32 với `simulated:true`. Tab Demo có bộ dữ liệu riêng trong trình duyệt.
+
+## Vòng đời phiên
 
 ```mermaid
-flowchart LR
-    Device[ESP32 hoặc simulator v2] <-->|MQTT| Broker[Broker có xác thực và ACL]
-    Broker <--> Ingress[Node-RED: MQTT ingress]
-    Ingress --> Core[PostureService: validate và reconcile]
-    Core --> Store[FileStore hoặc Firebase RTDB]
-    Frontend[Frontend] <-->|REST và SSE có Bearer token| API[Node-RED API flow]
-    API <--> Core
-    Timer[Maintenance mỗi giây] --> Core
-    Core -->|cmd và receipt| Broker
+stateDiagram-v2
+    IDLE --> PREFLIGHT: START
+    PREFLIGHT --> IDLE: Kiểm tra thất bại
+    PREFLIGHT --> RUNNING: Đủ điều kiện
+    RUNNING --> STOPPING: STOP đúng phiên
+    STOPPING --> IDLE: Đã dừng đo
 ```
 
-## Các phần đã có
+Start tạo `session_id` và snapshot. HTTP 202 và ACK `accepted` biểu thị lệnh đã được nhận. Trạng thái đo đổi khi có `applied` hoặc trạng thái thiết bị được backend đối chiếu đúng boot, phiên và lệnh. Khi Stop, chờ xác nhận lệnh và kiểm tra riêng `meta.storage_status === "saved"` cho summary cuối. Trạng thái `unknown` cần tiếp tục đối chiếu bằng cùng `command_id`.
 
-- `backend/node-red/flows.json`: luồng nhận MQTT, validate/persist/receipt, maintenance và HTTP API.
-- `backend/node-red/nodes/posture.js`: node/config node nạp service và adapter; mặc định tắt editor.
-- `backend/logic/service.js`: một hàng đợi theo thiết bị, điều phối session/command, ACK/state, snapshot cộng dồn, event revision và history/report.
-- `backend/integrations/mqtt/`: MQTT.js transport và validator v2; QoS publish của firmware vẫn theo khả năng PubSubClient.
-- `backend/integrations/firebase/store.js`: FileStore nguyên tử dùng cho phát triển; Firebase Admin SDK dùng RTDB thật hoặc emulator.
-- `frontend/assets/js/posture-api.js`: client ES module cho REST/SSE, không phụ thuộc framework.
-- Simulator được gắn `simulated:true`, có preflight mô phỏng, ACK, state, telemetry, summary/final và retry tới receipt.
+Backend lưu lệnh trước khi gửi. Lần gửi lại giữ nguyên nội dung, ID, đích và hạn thực thi. State retained chỉ phản ánh trạng thái cuối cùng. Đối chiếu `boot_id`, `session_id` và sequence để tránh trộn hai lần khởi động. Receipt `stored` đi từ backend về thiết bị sau khi ghi thành công. Không cộng các snapshot liên tiếp của cùng phiên.
 
-## Quyền sở hữu và tính nhất quán
+## Mốc và độ lệch
 
-Một instance Node-RED là writer cho một bộ thiết bị. Chưa hỗ trợ nhiều replica cùng điều phối một device; không chạy hai instance trên cùng dữ liệu/tài khoản MQTT. Root multi-location update của RTDB ghi command/control/session cùng một lần khi bắt đầu và xác nhận lệnh. ACK của broker không xác nhận thiết bị áp dụng.
+- `SET_REFERENCE` nhận `guided_confirmation: true` và `posture: "seated" | "standing"`. Thiết bị phải ở `IDLE` và đã xác nhận cách lắp. `accepted` bắt đầu kiểm tra. `state.reference_capture` gồm `command_id`, `status`, `stable_ms` và `required_ms` để hiển thị tiến độ.
+- Simulator yêu cầu **5 giây liên tục** có đủ 4 kênh `OK`, biên độ dao động của từng kênh tối đa **2°**, khoảng giữa hai mẫu tối đa **250 ms**. Vi phạm làm đếm lại. Thời gian chờ tối đa 8 giây hoặc hạn của lệnh, tùy mốc nào đến trước. Các giá trị này dùng để phát triển và kiểm thử mô phỏng.
+- Mốc lấy trung bình góc có xử lý biên ±180°. `ACK applied` kèm config chứa `reference_rev`, `pitch_deg[4]`, `relative_deg[3]` theo thứ tự P1−P2, P2−P3, P3−P4, `posture`, thời điểm lấy, revision hiệu chuẩn và hình học, metadata hiệu chuẩn và thông số kiểm tra ổn định. Profile `simulator_identity` ghi rõ các offset bằng 0 thuộc mô phỏng. Backend giữ từng phiên bản mốc theo thiết bị. Lấy mốc thất bại giữ mốc hiện hành.
+- Mỗi phiên giữ snapshot cấu hình lúc Start. `evaluateFrame(frame, snapshot, mode)` trong [reference.js](../backend/logic/reference.js) trả `measurement_valid`, `metric_valid` và `deviation`. Chỉ có độ lệch khi cả 4 kênh hợp lệ, phiên dùng chế độ `reference` và mốc khớp revision. Khi đủ điều kiện, `deviation` có dạng `{"metric":"rms_reference_deviation","metric_version":1,"value_deg":12.4}`. Với từng cảm biến `e_i = wrap(P_i − R_i)` trong `[-180°,180°)`, sau đó `D_RMS = sqrt((e_1² + e_2² + e_3² + e_4²)/4)` độ. Metric cũ `upper_reference_deviation` không version là P1-only; giữ nhãn legacy. Các trường hợp khác trả `deviation: null`.
 
-Command được lưu trước publish. Retry cùng ID/nội dung, giữ deadline và target boot. Hết hạn chuyển `unknown`, giữ reservation, tiếp tục hỏi lại bằng đúng envelope để thiết bị trả kết quả cache hoặc `COMMAND_EXPIRED`. Không phát START mới từ pending cũ sau restart; chỉ retry khi có heartbeat mới của đúng boot.
+Với [tài khoản](accounts.md), mốc cá nhân được lưu theo UID và thiết bị. Khi `START` có `personal_calibration:true`, backend chốt mốc cho phiên. Thiết bị có `personal_reference_supported:true` nhận chế độ `reference`. Với firmware thiếu khả năng này, backend chọn `measurement_only`. Đọc thông tin phiên để biết chỉ số nào có thể tính.
 
-State retained chỉ là thông tin lần cuối. Liveness cần state không retained có `state_seq` mới; telemetry không tự làm mới deadline của state. MQTT mất kết nối không chuyển phiên thành stopped. Boot thay đổi làm phiên đang chạy/pending bị interrupted/cancelled; dữ liệu cũ vẫn thuộc ID phiên cũ.
+## Thống kê trong một phiên
 
-Telemetry có thể bỏ qua khi queue chịu tải. Summary/event/final phải retry và chỉ nhận receipt sau ghi bền thành công. Snapshot cộng dồn không được cộng lặp; event cũ không ghi đè revision mới. Queue tối đa 128 tác vụ/device; Firebase operation timeout 10 giây, MQTT publish timeout 2 giây.
+- [SessionStats](../backend/logic/session-stats.js) tính theo đồng hồ đơn điệu của mẫu. Một khoảng giữa hai mẫu được tính khi cả hai khung đủ 4 kênh hợp lệ và cách nhau tối đa 250 ms. Thời lượng được gán cho góc ở đầu khoảng. Tổng thời gian thỏa `elapsed_ms = valid_measurement_ms + invalid_ms`. Đoạn cuối từ mẫu cuối đến Stop nằm trong `invalid_ms`.
+- `angle_stats.pitch[4]` và `angle_stats.relative[3]` có `mean_deg`, `min_deg`, `max_deg`, `sin_ms`, `cos_ms`. Trung bình là trung bình tròn có trọng số thời gian. Cực trị lấy hai đầu của các khoảng đo hợp lệ, trên góc có dấu trong `[-180°,180°)`. Góc trung bình là `null` khi chưa đủ dữ liệu hoặc vectơ trung bình triệt tiêu.
+- `histogram_ms[6]` lần lượt là dưới 5°, từ 5 đến dưới 10°, từ 10 đến dưới 15°, từ 15 đến dưới 20°, từ 20 đến dưới 25°, và từ 25° trở lên. Tổng các ô bằng `valid_metric_ms`. Phiên chỉ đo vẫn có `valid_measurement_ms` và thống kê góc. Histogram của phiên chỉ đo có tổng bằng 0.
+- `deviation_stats` của phiên có mốc chứa `metric`, `reference_rev`, `threshold_deg`, `above_threshold_ms`, `posture_event_count`. Ngưỡng ghi sự kiện mặc định hiện có là **15°**, so sánh `>=`; đây là ngưỡng lịch sử, không xác nhận đã phù hợp RMS. `posture` là một đợt vượt ngưỡng và kết thúc khi xuống dưới ngưỡng, đứt dữ liệu hoặc Stop. `data_gap` ghi khoảng gián đoạn giữa các đoạn đo. Các sự kiện có cùng `event_id` khi cập nhật và tăng `event_seq`. Simulator gửi lại summary/event cùng `message_id` đến khi nhận receipt `stored`.
 
-Thông tin phiên nhỏ được cache có giới hạn; nhận telemetry không tải toàn bộ cây keyframe/event/summary. Khi ghi thay đổi phiên hoặc nhận lại summary đã commit sau timeout, cache được làm mới. Reservation lệnh được đối chiếu với lưu trữ để tránh tạo thêm phiên khi kết quả ghi trước đó chưa rõ.
+## Nhắc rung và email
 
-## Lưu trữ và giao diện
-
-File mode dùng `.runtime/store.json`, phục vụ chạy local; `cloud_status=not_configured`. Firebase mode dùng Admin SDK/ADC, rules từ chối client đọc/ghi trực tiếp. Backend không gửi service-account credential cho frontend.
-
-Phiên lưu config snapshot bất biến; reference chỉ ghi là đã áp dụng sau ACK/config từ thiết bị. Live data đi SSE; keyframe lưu tối đa mỗi 5 giây theo thời điểm backend nhận. Lịch sử không phải bản lưu đầy đủ 10 Hz. REST phân trang bằng cursor; SSE reconnect nhận snapshot mới, không phát lại mọi event cũ.
-
-Báo cáo dùng `Asia/Ho_Chi_Minh`, nhóm theo ngày bắt đầu phiên; tổng mỗi phiên lấy final hoặc snapshot mới nhất và đánh dấu chưa hoàn tất. Thời gian thiết bị chưa đồng bộ được ghi `received_estimate`.
-
-## Ranh giới hiện tại
-
-F02.1 có core thuần JavaScript tại `shared/geometry/` dùng chung cho simulator MQTT và đường vẽ demo trong Dashboard; adapter F01/v2 yêu cầu bằng chứng frame hợp lệ, đồng bộ và quy ước Pitch. Đây là triển khai host để kiểm thử/hiển thị; chưa có port C++ thay curve builder trên ESP32 theo kiến trúc đích, chưa tự nối firmware cũ hoặc mở geometry production trên Dashboard. Xem [interface và giới hạn F02.1](F02.1.md).
-
-Firmware trong repo còn giao thức cũ; chưa có session manager, state v2, curve builder, SET_REFERENCE hoặc motor driver đáp ứng contract này. Xem [hướng dẫn thiết bị](device-integration.md). Backend không giả session/boot cho dữ liệu cũ. Chưa triển khai giao diện dashboard hoàn chỉnh, gửi email thực, journal firmware hoặc triển khai cloud có tài khoản thật.
-
-Tham khảo API runtime chính thức: [Node-RED configuration](https://nodered.org/docs/user-guide/runtime/configuration), [custom nodes](https://nodered.org/docs/creating-nodes/node-js), [Firebase emulator/Admin SDK](https://firebase.google.com/docs/emulator-suite/connect_rtdb).
+Firmware giữ cấu hình nhắc trong NVS, kiểm tra ngưỡng kích hoạt, ngưỡng nhả, thời gian giữ và khoảng nghỉ ngay trên thiết bị. Đọc `state.reminder_config` để biết giá trị đã áp dụng. `TEST_VIBRATION` phát một xung thử. Ngưỡng hiển thị khi hiệu chỉnh, ngưỡng thống kê, tham số rung và điều kiện gửi email có mục đích riêng. Xem [cấu hình cảnh báo](accounts.md).

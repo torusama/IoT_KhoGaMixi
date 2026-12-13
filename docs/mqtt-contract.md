@@ -8,6 +8,7 @@ Gốc `posture/{device_id}/`; ID chỉ gồm chữ/số/`_`/`-`, dài 1–64, b�
 
 | Topic | Bên phát → nhận | QoS | Retained |
 |---|---|---|---|
+| `live` | ESP32 → backend, xem trước tối đa 20 Hz | 0 | false |
 | `data` | ESP32 → backend | 0 + receipt/retry ứng dụng | false |
 | `state` | ESP32 → backend | 0, kể cả LWT | true |
 | `ack` | ESP32 → backend | 0 | false |
@@ -17,6 +18,8 @@ Gốc `posture/{device_id}/`; ID chỉ gồm chữ/số/`_`/`-`, dài 1–64, b�
 | `receipt` | backend → ESP32 | 1, ESP32 subscribe 1 | false |
 
 PubSubClient hiện tại chỉ publish QoS 0; không coi PUBACK là ACK thực thi. MQTT.js backend dùng TLS kiểm tra certificate khi URL là mqtts. Không retained lệnh, không phát lệnh cũ với deadline mới. Xóa retained cmd cũ nếu broker thử nghiệm trước đây từng lưu.
+
+Riêng `live` giới hạn 2 KiB, không retry và không nhận receipt. Nếu mẫu quá cũ, giao diện ngừng dùng mẫu đó làm tư thế hiện tại. [Broker Aedes](../backend/scripts/dev-broker.js) giới hạn thiết bị ghi các topic của chính nó và đọc `cmd`, `receipt` cùng ID.
 
 ## Trường chung và thời gian
 
@@ -115,4 +118,4 @@ Thiết bị hỗ trợ F07 báo `config.email_events_supported: true`. Lệnh `
 
 Receipt gồm `schema_version/device_id/boot_id/session_id/message_id`, `status:stored`, `stored_at_ms`. Backend gửi sau ghi bền thành công bằng khóa xác định; lỗi storage/backpressure không receipt. Mất receipt thì firmware retry cùng cluster bất biến sau 2 giây; deadline retry không bị `publish_interval_ms` làm trễ. Backend dedupe theo message ID + hash nội dung và receipt lại bản đã lưu. Firmware chỉ tiến head của ring sau receipt khớp; giữ tối đa 256 cluster RAM, không ghi đè mục chưa receipt. Tràn cache/drop mẫu được đếm và đánh dấu gap. Cache RAM không sống qua reboot. Contract hiện không dùng NACK: không receipt nghĩa là giữ nguyên cluster và retry.
 
-Tài liệu chính thức đối chiếu: [MQTT.js](https://github.com/mqttjs/MQTT.js), [Mosquitto auth/ACL](https://mosquitto.org/man/mosquitto-conf-5.html). Phần ID, session, ACK và receipt là giao thức ứng dụng của dự án.
+Đối chiếu [MQTT.js](https://github.com/mqttjs/MQTT.js). ID, phiên, ACK và receipt do giao thức ứng dụng của dự án quy định.

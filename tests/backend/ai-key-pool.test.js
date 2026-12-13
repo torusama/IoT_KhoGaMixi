@@ -61,6 +61,39 @@ test('a failed key gets one bounded failover to another NVIDIA key without leaki
     assert.equal(result.diagnostics.attempts,2);assert.doesNotMatch(JSON.stringify(result),/key-A|key-B/);
   });
 });
+test('incomplete NVIDIA results retry as short validated JSON without caching the partial answer',async t=>{
+  for(const [name,broken] of Object.entries({
+    interrupted:()=>new Response('data: {"choices":[{"delta":{"content":"{"}}]}\n\n',{headers:{'Content-Type':'text/event-stream'}}),
+    malformed:()=>Response.json({choices:[{finish_reason:'stop',message:{content:'{"overview":'}}]}),
+    unsupported:()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({...feedback,overview:'You sat for 999 hours.'})}}]})
+  }))await t.test(name,async()=>{
+    const requests=[],source=await report();
+    const ai=createNvidiaKeyPool({config:()=>({...settings(),model:'nvidia/nemotron-3.5-super-vl-120b-a12b'}),fetchImpl:async(url,options)=>{
+      requests.push(JSON.parse(options.body));
+      return requests.length===1?broken():response();
+    }});
+    const result=await ai.generate(source);
+    assert.equal(result.status,'ready');
+    assert.equal(result.feedback.overview,feedback.overview);
+    assert.deepEqual(requests.map(request=>request.stream),[true,false]);
+    assert.equal(requests[1].stream_options,undefined);
+    assert.deepEqual(requests[1].response_format,requests[0].response_format);
+    assert.equal((await ai.generate(source)).cached,true);
+    assert.equal(requests.length,2);
+  });
+});
+
+test('incomplete replacements still fail validation and respect the request budget',async()=>{
+  let calls=0;
+  const ai=createNvidiaKeyPool({config:()=>settings(),maxAttempts:2,fetchImpl:async()=>{
+    calls++;return Response.json({choices:[{finish_reason:'length',message:{content:JSON.stringify(feedback)}}]});
+  }});
+  const source=await report();
+  await assert.rejects(ai.generate(source),error=>error.code==='AI_INVALID_RESPONSE');
+  assert.equal(ai.cached(source),null);
+  assert.equal(calls,2);
+});
+
 test('unsupported request parameters or account billing errors stop without wasting every key',async()=>{
   for(const status of [400,404,422,402]){
     let calls=0;const ai=createNvidiaKeyPool({config:()=>settings(),fetchImpl:async()=>{calls++;return {ok:false,status};}});

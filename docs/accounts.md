@@ -30,11 +30,11 @@ Với Dashboard cục bộ chạy ở chế độ ESP32, đăng nhập rồi c�
 
 Để bàn giao bo, rút cáp USB dữ liệu khoảng 6 giây để Windows xác nhận cổng đã ngắt, rồi cắm lại với Dashboard của tài khoản tiếp theo đang mở. Máy chủ giải phóng quyền ghép và đánh dấu phiên đang đo là gián đoạn. Các phiên đã lưu vẫn xem được trong **Nhật ký** của tài khoản đã đo. Dashboard đang mở của tài khoản vừa ngắt sẽ chờ người dùng chọn **Ghép lại ESP32** trước khi tự ghép lại. Quyền ghép theo USB dựa trên cổng vật lý, nên việc mất Wi-Fi tạm thời không giải phóng bo.
 
-Chuẩn bị bo một lần theo [hướng dẫn ESP32](device-integration.md), với driver CP210x và firmware hỗ trợ ghép USB. Ghép nối gắn ID đã xác thực của bo với tài khoản. Khi ESP32 kết nối Wi-Fi và gửi heartbeat MQTT, Dashboard hiển thị trạng thái online. Chế độ này áp dụng cho một ESP32 đã cấu hình trên máy Windows chạy web cục bộ.
+Chuẩn bị bo một lần theo [hướng dẫn ESP32](setup.md), với driver CP210x và firmware hỗ trợ ghép USB. Ghép nối gắn ID đã xác thực của bo với tài khoản. Khi ESP32 kết nối Wi-Fi và gửi heartbeat MQTT, Dashboard hiển thị trạng thái online. Chế độ này áp dụng cho một ESP32 đã cấu hình trên máy Windows chạy web cục bộ.
 
 ### Ghép bằng mã trên máy chủ dùng chung
 
-Đăng ký tài khoản MQTT của từng ESP32 với broker như [hướng dẫn thiết bị](device-integration.md). Người vận hành tạo mã ghép nối theo `DEVICE_ID` đã cấp cho thiết bị. Từ `backend` chạy lệnh sau.
+Đăng ký tài khoản MQTT của từng ESP32 với broker như [hướng dẫn thiết bị](setup.md). Người vận hành tạo mã ghép nối theo `DEVICE_ID` đã cấp cho thiết bị. Từ `backend` chạy lệnh sau.
 
 ```powershell
 npm run account:pair -- esp32_01
@@ -48,7 +48,7 @@ Phiên đo cũ dưới `spt/sessions` vẫn nằm ở đường dẫn cũ. Accou
 
 Hướng dẫn chuẩn bị hiển thị lần lượt **Chân & ghế → Vai & cổ → Đai cảm biến**. Sau bước cuối, popup mở mô hình **3D lớn** để xoay/xem tư thế, kèm **2D thu nhỏ bên dưới**, số đo P1–P4 và nút **Hiệu chỉnh & lưu mốc**. Cả hai hình dùng cùng số đo MPU. Có thể đóng bằng nút X hoặc Escape rồi mở lại; lưu thành công hiển thị xác nhận trong popup và nút **Hoàn tất**. Các dấu tick hoàn tất và checkbox dùng chung icon `mdi-check`.
 
-Sau khi đăng nhập, tài khoản chưa có mốc được đưa vào màn hình thiết lập gồm **Đăng nhập → Kết nối thiết bị → Hiệu chỉnh mốc**. Menu điều hướng, nút đo, biểu đồ, nhật ký và tiến trình chưa hiển thị và chưa tải lịch sử. Mở trực tiếp đường dẫn Nhật ký/Tiến trình/Cài đặt cũng hiển thị thiết lập khi chưa hoàn tất. Lưu mốc thành công tự mở các tab; trạng thái hoàn tất được khôi phục từ mốc trong Firebase khi đăng nhập hoặc tải lại. Với tài khoản đã thiết lập, lịch sử vẫn dùng được khi thiết bị offline; cấu hình cảm biến thay đổi thì yêu cầu lấy lại mốc.
+Sau khi đăng nhập, tài khoản người dùng thông thường chưa có mốc được đưa vào màn hình thiết lập gồm **Đăng nhập → Kết nối thiết bị → Hiệu chỉnh mốc**. Menu điều hướng, nút đo, biểu đồ, nhật ký và phần phân tích chưa hiển thị và chưa tải lịch sử. Mở trực tiếp đường dẫn Nhật ký/Cài đặt cũng hiển thị thiết lập khi chưa hoàn tất. Lưu mốc thành công tự mở các tab; trạng thái hoàn tất được khôi phục từ mốc trong Firebase khi đăng nhập hoặc tải lại. Với tài khoản đã thiết lập, lịch sử vẫn dùng được khi thiết bị offline; cấu hình cảm biến thay đổi thì yêu cầu lấy lại mốc.
 
 Tài khoản chưa có mốc sẽ thấy hướng dẫn chỉnh ghế, đặt chân, đỡ lưng dưới và thả lỏng theo [OSHA](https://www.osha.gov/etools/computer-workstations/positions). Hình người và các góc P1–P4 cập nhật từ `idle_sample` của ESP32, không dùng dữ liệu giả. Người dùng xác nhận đã chỉnh cách ngồi rồi bấm **Hiệu chỉnh tư thế chuẩn** và giữ yên khoảng 5 giây. Mất mẫu, thiếu MPU hoặc góc biến động quá 2° làm cửa sổ ổn định bắt đầu lại; hệ thống chỉ ghi mốc khi đủ bốn cảm biến hợp lệ. Hình lưng dùng tỷ lệ tương đối nếu chưa có khoảng cách lắp đo thực tế.
 
@@ -66,7 +66,7 @@ Firmware lấy góc MPU ở 50 Hz và gửi mẫu mới nhất lên topic MQTT `
 
 Dashboard xem trước 2D/3D qua SSE được xác thực cookie tại `GET /spt/account/api/v1/devices/<device_id>/live`. Backend chỉ phát các trường góc/cảm biến cho chủ thiết bị, kiểm tra boot và revision, loại mẫu cũ; gateway chuyển từng chunk ngay thay vì đợi JSON hoàn tất. Luồng tự nối lại để kiểm tra phiên đăng nhập và quyền sở hữu. Trình duyệt gộp cập nhật theo animation frame, không phát lại hàng đợi chuyển động cũ. Mẫu trực tiếp quá 800 ms không được giữ như số đo hiện tại; REST 1 giây vẫn cập nhật trạng thái lệnh/mốc và làm đường dự phòng cho firmware cũ.
 
-Luồng preview không ghi mọi khung hình vào Firebase và không phát receipt. Khi dùng Mosquitto riêng, tạo lại ACL bằng `npm run broker:config` để backend được đọc và từng thiết bị chỉ được ghi topic `/live` của chính nó. Không thay đổi thuật toán lọc MPU hoặc chức năng rung.
+Luồng xem trước không ghi từng khung vào Firebase và không phát receipt. Broker giới hạn quyền ghi theo ID thiết bị. Xem [MQTT v2](mqtt-contract.md).
 
 ## Thông báo trong Dashboard
 

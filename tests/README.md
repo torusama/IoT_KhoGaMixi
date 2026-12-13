@@ -1,13 +1,49 @@
-# Tests
+# Kiểm thử Smart Posture Tracker
 
-Chạy tại `backend/`: `npm test`, `npm run check`; Firebase Emulator/JDK 21: `npm run test:firebase`.
+[Trang chính](../README.md) · [Cài đặt](../docs/setup.md) · [Tiêu chí nghiệm thu](../docs/PLAN.md) · [Kết quả theo ngày](../report/README.md)
 
-`geometry/` kiểm thử F02.1 T04 A–K, input/status/sync/skew, đơn vị, overflow, adapter F01/v2 và artifact dashboard. Tại root: `node --test tests/geometry/*.test.js` (không cần npm install); tại `backend/`: `npm run test:geometry`. `npm test` backend cũng bao gồm suite này. Sau khi sửa core/widget, chạy `npm run build` tại `frontend/dashboard` trước để cập nhật artifact được kiểm tra. Fixture/JSON mẫu ghi rõ Simulation; sinh lại bằng `node tests/geometry/write-example.js`. Xem [F02.1](../docs/F02.1.md) và [báo cáo kiểm thử](../docs/F02.1-report.md).
+## Chuẩn bị
 
-`backend/service.test.js` kiểm thử session/protocol/dedupe/storage failure/restart bằng clock giả lập. `backend/integration.test.js` chạy Node-RED thật, broker MQTT xác thực, simulator, REST/SSE và persistence; test Firebase dùng Admin SDK với project demo/emulator, không dùng database thật. Thư mục tạm và cổng riêng được dọn sau phép thử.
+Chạy từ gốc repo bằng Node.js ≥ 22.9 và npm.
 
-Kiểm thử sensor, đồ gá, motor thật và Internet qua hai mạng vẫn theo [PLAN](../docs/PLAN.md); simulator không thay các bằng chứng đó.
+```powershell
+npm ci --prefix backend
+npm ci --prefix frontend/dashboard
+```
 
-`firmware/` có unit test C++ cho phần tính góc hiện có, dùng shim Arduino tối thiểu. Chạy tại root: `node tests/firmware/run-tests.js`; cần `g++` trong PATH hoặc `CXX`. Kiểm tra khởi tạo bốn góc, dấu góc âm, bộ lọc bổ sung, tích phân gyro, mất sensor, số không hữu hạn, độ lớn gia tốc, micros() quay vòng và gap. Đây không phải build firmware ESP32 hay kiểm thử MPU6050 thật.
+## Kiểm tra theo thành phần
 
-`frontend/dashboard-browser.js` kiểm tra tương tác và bố cục Dashboard 2.0 bằng Chrome đang cài trên máy. Chạy demo ở cổng 1881 trước, rồi `node tests/frontend/dashboard-browser.js` tại root hoặc `npm run test:browser` tại `frontend/dashboard`. Có thể đặt `CHROME_PATH` và `SPT_DASHBOARD_ORIGIN`; ảnh lưu vào `.runtime/dashboard-review/` và được Git ignore.
+| Lệnh | Nội dung |
+|---|---|
+| `npm run check --prefix backend` | Kiểm tra cú pháp JavaScript và JSON |
+| `npm test --prefix backend` | Logic, API, MQTT, lưu trữ, Node-RED với simulator và toàn bộ test hình học |
+| `node --test tests/geometry/*.test.js` | Chỉ kiểm tra hình học, ca A–K, adapter, đơn vị, mất mẫu và widget từ nguồn |
+| `node tests/geometry/write-example.js` | Tạo lại `tests/geometry/example-output.json` để xem cục bộ |
+| `npm test --prefix frontend/dashboard` | Trạng thái, biểu đồ, 3D, thông báo, dữ liệu trực tiếp và truy vấn phân tích |
+| `npm run build --prefix frontend/dashboard` | Xác nhận tạo được flow từ mã nguồn |
+| `node tests/firmware/run-tests.js` | Biên dịch và chạy C++ trên máy với g++ và shim Arduino |
+| `pio run -d hardware/firmware -e esp32dev` | Build firmware bằng PlatformIO theo [cấu hình thiết bị](../hardware/README.md) |
+
+## Firebase Emulator
+
+Cài JDK từ 21, kiểm tra `java -version` và dừng emulator đang chiếm cổng. Chạy `npm run test:firebase --prefix backend`. Script dựng Auth và Database trên project `demo-spt`, tạo flow Dashboard từ nguồn rồi chạy lần lượt các bộ test dùng chung emulator. Bộ test thông thường bỏ qua các ca cần emulator khi chưa bật môi trường đó.
+
+Nếu log dừng ở `Loading palette nodes` rồi hết thời gian lúc khởi động Node-RED trên Windows, có thể bật cache biên dịch trong terminal hiện tại rồi chạy lại lệnh bị lỗi.
+
+```powershell
+$env:NODE_COMPILE_CACHE = Join-Path $env:TEMP 'spt-node-cache'
+```
+
+## Chrome và cập nhật khi lưu
+
+Mở `npm run demo --prefix frontend/dashboard` ở một terminal. Mở terminal PowerShell thứ hai tại gốc repo để chạy từng kịch bản.
+
+```powershell
+$env:SPT_DASHBOARD_MODE = 'demo-calibration'
+npm run test:browser --prefix frontend/dashboard
+Remove-Item Env:SPT_DASHBOARD_MODE
+```
+
+Thay chế độ bằng `demo-sampling`, `demo-tab`, `overview-trends` hoặc `chart-layout` để kiểm tra các luồng tương ứng. Đặt `CHROME_PATH` khi Chrome ở vị trí riêng và `SPT_DASHBOARD_ORIGIN` khi đổi địa chỉ web. Ảnh thử nằm tại `.runtime/dashboard-review/`. Chạy `npm run test:reload --prefix frontend/dashboard` để kiểm tra watcher trên bản sao tạm.
+
+Chế độ `connected` cần backend và simulator kịch bản `exercise`. Chế độ `diagnostic` gửi lệnh bắt đầu và kết thúc phiên trên thiết bị thật. Kiểm tra ID trước khi chạy. Kết quả mô phỏng và test C++ trên máy chỉ bao phủ phần mềm. Đối chiếu riêng cảm biến, đồ gá, motor và kết nối qua hai mạng theo [kế hoạch](../docs/PLAN.md).

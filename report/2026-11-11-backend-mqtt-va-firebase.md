@@ -1,4 +1,8 @@
-# Nhật ký công việc ngày 11/11/2026
+# 11/11/2026 — Xây dựng backend MQTT và lưu phiên trên Firebase
+
+[Nhật ký thay đổi](README.md) · `dd86c09` · `8c641df` · `8bef482`
+
+> Bản ghi dưới đây mô tả trạng thái của dự án ngày 11/11/2026. Các liên kết đã được cập nhật theo cấu trúc hiện nay. Để chạy phiên bản hiện tại, xem [hướng dẫn cài đặt](../docs/setup.md).
 
 - **Dự án:** IoT_KhoGaMixi — Smart Posture Tracker.
 - **Căn cứ:** [PLAN.md](../docs/PLAN.md), bốn hướng giải quyết đã thống nhất và kết quả triển khai/kiểm thử trong ngày.
@@ -23,7 +27,7 @@ Kết quả này xác nhận đường truyền và phần backend hoạt độn
 - Đã đọc proposal và tài liệu hướng giải quyết, xác định phạm vi bản đầu: ESP32, bốn MPU6050, TCA9548A, ba cung 2D và motor rung.
 - Đã tạo [PLAN.md](../docs/PLAN.md), gồm mục tiêu, kiến trúc, các giai đoạn G0–G6, lộ trình 8 tuần, phân công, yêu cầu F01–F08 và các nhóm nghiệm thu T01–T17.
 - Đã cập nhật [architecture.md](../docs/architecture.md), [mqtt-contract.md](../docs/mqtt-contract.md), [setup.md](../docs/setup.md) và README các phần backend/frontend/tests.
-- Đã bổ sung [api.md](../docs/api.md) cho frontend và [device-integration.md](../docs/device-integration.md) cho firmware v2.
+- Đã bổ sung [API](../docs/api.md) cho frontend và [hướng dẫn tích hợp thiết bị](../docs/setup.md) cho firmware v2.
 
 ### Đối chiếu bốn hướng giải quyết
 
@@ -39,7 +43,7 @@ Kết quả này xác nhận đường truyền và phần backend hoạt độn
 | Thành phần | Nội dung đã có | Tệp/thư mục chính |
 |---|---|---|
 | MQTT broker phát triển | Broker local có xác thực và ACL riêng cho backend/thiết bị | [dev-broker.js](../backend/scripts/dev-broker.js) |
-| Cấu hình Mosquitto | Password hash/ACL generator, cấu hình broker, template TLS và Compose | [infrastructure/mosquitto/](../backend/infrastructure/mosquitto/), [compose.yaml](../backend/compose.yaml) |
+| Cấu hình Mosquitto | Password hash/ACL generator, cấu hình broker, template TLS và Compose | Có trong commit `8c641df`, đã gỡ ngày 13/12/2026 |
 | Giao thức MQTT v2 | Validator cho state, ACK, telemetry, summary/final, event; các message mẫu | [protocol.js](../backend/integrations/mqtt/protocol.js), [examples/](../backend/integrations/mqtt/examples/) |
 | MQTT transport | Subscribe/publish, reconnect, xử lý timeout; gửi command và receipt | [transport.js](../backend/integrations/mqtt/transport.js) |
 | Điều phối phiên/lệnh | START, STOP, SET_REFERENCE, SET_REMINDER, TEST_VIBRATION, CONFIG; pending/accepted/applied/rejected/unknown/cancelled | [service.js](../backend/logic/service.js) |
@@ -157,7 +161,7 @@ Tiến độ hiện tại tập trung vào nhánh backend/cloud có thể phát 
 
 1. Thử SET_REFERENCE khi IDLE, chờ ACK applied/config mới, rồi START với mode reference để kiểm tra histogram và lưu mốc.
 2. Thử thủ công mất kết nối/restart broker hoặc simulator, theo dõi online/stale/offline và trạng thái phiên; đối chiếu giới hạn mất dữ liệu qua reboot.
-3. Hoàn thiện firmware v2 theo [device-integration.md](../docs/device-integration.md): boot/session ID, preflight, ACK, heartbeat/state, summary/event/receipt và cấu hình MQTT.
+3. Hoàn thiện firmware v2 theo [hướng dẫn tích hợp thiết bị](../docs/setup.md), gồm boot/session ID, preflight, ACK, heartbeat/state, summary/event/receipt và cấu hình MQTT.
 4. Kiểm tra lần lượt bốn MPU6050/TCA9548A, hướng lắp và hiệu chuẩn; triển khai ba cung, thống kê và motor trên thiết bị thật.
 5. Xây dashboard từ REST/SSE/client đã có, gồm điều khiển, số đo, đường cong, histogram và lịch sử.
 6. Chuẩn bị broker ESP32 truy cập được, triển khai MQTT TLS/HTTPS và thử điều khiển từ mạng khác. Broker phát triển hiện chỉ nghe loopback.
