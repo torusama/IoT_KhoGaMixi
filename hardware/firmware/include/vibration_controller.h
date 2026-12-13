@@ -19,7 +19,7 @@ struct ReminderMetric {
     bool gap;
 };
 
-constexpr ReminderConfig DefaultReminderConfig = {true, 5.0f, 4.0f, 0, 0, 200};
+constexpr ReminderConfig DefaultReminderConfig = {true, 5.0f, 4.0f, 0, 3000, 200};
 constexpr uint32_t MinTestPulseMs = 20;
 constexpr uint32_t MaxTestPulseMs = 2000;
 

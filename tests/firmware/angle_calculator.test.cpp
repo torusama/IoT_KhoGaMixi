@@ -9,6 +9,7 @@
 #include "email_alert.h"
 #include "measurement.h"
 #include "reference_capture.h"
+#include "zero_sample_recovery.h"
 
 void runVibrationControllerTests();
 void runReferenceDeviationTests();
@@ -127,10 +128,14 @@ int main() {
     resetAngleFilter();
     for (auto &reading : readings) reading = readingAtAngle(0, 1000000);
     readings[0].accelZ = 0.1f;
-    readings[1].accelZ = 1.6f;
+    readings[1].accelZ = 1.7f;
     filterMPUData(readings, &result);
     assert(result.status[0] == 0 && result.status[1] == 0);
     std::puts("PASS: acceleration magnitude gate");
+    readings[0].accelZ = 0.45f;
+    readings[1].accelZ = 1.55f;
+    filterMPUData(readings, &result);
+    assert(result.status[0] == 1 && result.status[1] == 1);
 
     resetAngleFilter();
     for (auto &reading : readings) reading = readingAtAngle(10, UINT32_MAX - 9999);
@@ -146,6 +151,15 @@ int main() {
     filterMPUData(nullptr, &result);
     filterMPUData(readings, nullptr);
     std::puts("PASS: long gap resets prediction, null pointers are ignored");
+
+    ZeroSampleRecovery recovery;
+    for (int i = 0; i < 24; ++i) assert(!recovery.observe(true, i * 20));
+    assert(!recovery.observe(false, 480));
+    for (int i = 0; i < 24; ++i) assert(!recovery.observe(true, 500 + i * 20));
+    assert(recovery.observe(true, 980));
+    for (int i = 0; i < 100; ++i) assert(!recovery.observe(true, 1000 + i * 20));
+    assert(recovery.observe(true, 5980));
+    std::puts("PASS: repeated zero frames trigger bounded recovery, not isolated samples");
 
     SensorFrame frame{10000000, 1, {32, 22, 12, 5},
         {SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok, SensorQuality::Ok}};
@@ -178,6 +192,11 @@ int main() {
     assert(!coverage.record(frame, gap) && coverage.elapsedMs(frame.timeUs) == 63);
     std::puts("PASS: v2 counts complete sample intervals and preserves gaps");
 
+    assert(!shouldQueueCluster(0, false));
+    assert(shouldQueueCluster(0, true));
+    assert(shouldQueueCluster(1, false));
+    std::puts("PASS: only preflight and session clusters enter the receipt-backed queue");
+
     ClusterProcessor clusters;
     SensorCluster cluster;
     bool ready = false;
@@ -196,6 +215,41 @@ int main() {
     assert(cluster.validCount[0] == 5 && cluster.quality[0] == SensorQuality::Ok);
     assert(std::abs(std::abs(cluster.pitch[0]) - 180) < 0.3);
     std::puts("PASS: cluster aggregation uses circular mean across the wrap boundary");
+
+    ClusterProcessor invalidClusters;
+    for (uint64_t seq = 1; seq <= 5; ++seq) {
+        SensorFrame sample = {};
+        sample.timeUs = 30000000 + seq * 20000;
+        sample.sampleSeq = seq;
+        sample.quality[0] = SensorQuality::Motion;
+        sample.quality[1] = SensorQuality::ReadError;
+        sample.quality[2] = SensorQuality::Stale;
+        sample.quality[3] = SensorQuality::Missing;
+        ready = invalidClusters.add(sample, cluster);
+    }
+    assert(ready && cluster.quality[0] == SensorQuality::Motion && cluster.quality[1] == SensorQuality::ReadError);
+    assert(cluster.quality[2] == SensorQuality::Stale && cluster.quality[3] == SensorQuality::Missing);
+    std::puts("PASS: clusters preserve invalid sensor reasons even when all samples fail");
+
+    ClusterProcessor offlineClusters;
+    for (uint64_t seq = 1; seq <= 5; ++seq) {
+        SensorFrame sample = {};
+        sample.timeUs = 40000000 + seq * 20000;
+        sample.sampleSeq = seq;
+        for (auto &quality : sample.quality) quality = SensorQuality::Ok;
+        sample.capturedOffline = seq == 3;
+        ready = offlineClusters.add(sample, cluster);
+    }
+    assert(ready && cluster.capturedOffline);
+    for (uint64_t seq = 6; seq <= 10; ++seq) {
+        SensorFrame sample = {};
+        sample.timeUs = 40000000 + seq * 20000;
+        sample.sampleSeq = seq;
+        for (auto &quality : sample.quality) quality = SensorQuality::Ok;
+        ready = offlineClusters.add(sample, cluster);
+    }
+    assert(ready && !cluster.capturedOffline);
+    std::puts("PASS: offline capture propagates per cluster and clears for the next cluster");
 
     MeasurementTime metricCoverage;
     SensorCluster metricCluster = {};

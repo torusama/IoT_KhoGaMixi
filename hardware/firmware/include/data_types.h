@@ -26,6 +26,7 @@ struct SensorFrame {
     float pitch[4];
     SensorQuality quality[4];
     uint32_t sessionGeneration = 0;
+    bool capturedOffline = false;
 };
 
 struct SensorCluster : SensorFrame {

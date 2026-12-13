@@ -10,7 +10,7 @@
 
 namespace {
 constexpr uint32_t StoredConfigMagic = 0x53505456;
-constexpr uint16_t StoredConfigVersion = 2;
+constexpr uint16_t StoredConfigVersion = 3;
 constexpr TickType_t MaxCommandWait = pdMS_TO_TICKS(5);
 std::atomic<bool> metricQueueOverflow{false};
 std::atomic<bool> forcedStop{false};
@@ -99,8 +99,13 @@ bool loadReminderConfig(ReminderConfig &config) {
     }
     ReminderConfig loaded = {stored.enabled == 1, stored.triggerDeg, stored.releaseDeg,
         stored.holdMs, stored.cooldownMs, stored.pulseMs};
-    if (read != sizeof(stored) || stored.magic != StoredConfigMagic || stored.version != StoredConfigVersion ||
+    if (read != sizeof(stored) || stored.magic != StoredConfigMagic || (stored.version != 2 && stored.version != StoredConfigVersion) ||
         stored.enabled > 1 || !validReminderConfig(loaded)) return false;
+    if (stored.version == 2) {
+        loaded.triggerDeg = 5.0f;
+        loaded.releaseDeg = 4.0f;
+        if (!saveReminderConfig(loaded)) return false;
+    }
     config = loaded;
     return true;
 }

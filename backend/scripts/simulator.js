@@ -110,7 +110,7 @@ async function startSimulator({ url, password, deviceId = 'esp32_01', preflightM
     }
     const deviation = evaluated.deviation.value_deg;
     if (deviation <= reminderConfig.release_deg) { badSinceUs = 0; automaticPulseUntilUs = 0; return; }
-    if (!badSinceUs && deviation >= reminderConfig.trigger_deg) badSinceUs = nowUs || 1;
+    if (!badSinceUs && deviation > reminderConfig.trigger_deg) badSinceUs = nowUs || 1;
     if (!badSinceUs || nowUs - badSinceUs < reminderConfig.hold_ms * 1000) return;
     if (nowUs >= nextReminderUs) {
       automaticPulseUntilUs = nowUs + reminderConfig.pulse_ms * 1000;

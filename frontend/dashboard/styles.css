@@ -1254,3 +1254,8 @@ html:has(.account-shell--guest) {overflow:hidden}
 .spt .account-panel h3 {margin-top:1.2rem}
 .spt .account-alerts {display:grid;gap:.45rem;padding:0;list-style:none}
 .spt .account-alerts li {display:flex;flex-wrap:wrap;gap:.35rem .8rem;justify-content:space-between}
+
+.cache-records-list { max-height: 20rem; overflow-y: auto; }
+.cache-record-row { display: grid; gap: .2rem; padding: .7rem 0; border-bottom: 1px solid #e0ebe5; }
+.cache-record-row small { color: #5f786e; }
+.cache-hit-label { color: #aa5d18; }

@@ -55,10 +55,21 @@ function eventMetricLabel(event) {
   return typeLabel;
 }
 
+function deliveryMode(frame) {
+  const mode = frame.delivery_mode === 'offline_cache' || frame.delivery_mode === 'live' ? frame.delivery_mode : null;
+  const flag = typeof frame.cache_hit === 'boolean' ? (frame.cache_hit ? 'offline_cache' : 'live') : null;
+  return mode && flag && mode !== flag ? null : mode || flag;
+}
 function keyframe(frame, started, startUs) {
+  const capturedAt = Number.isFinite(frame.captured_at_unix_ms) ? frame.captured_at_unix_ms
+    : Number.isFinite(frame.ts_unix_ms) ? frame.ts_unix_ms : null;
+  const estimatedAt = Number.isFinite(started) && Number.isFinite(startUs) && Number.isFinite(frame.t_mono_us)
+    ? started + (frame.t_mono_us - startUs) / 1000 : null;
   return {
     seq: frame.sample_seq, firstSeq: frame.sample_seq_first, mono: frame.t_mono_us,
-    t: frame.ts_unix_ms ?? (started + (frame.t_mono_us - startUs) / 1000),
+    t: capturedAt ?? estimatedAt, capturedAt, capturedEstimated: capturedAt === null && estimatedAt !== null,
+    receivedAt: Number.isFinite(frame.received_at_ms) ? frame.received_at_ms : null,
+    deliveryMode: deliveryMode(frame), cacheSeq: Number.isSafeInteger(frame.cache_seq) ? frame.cache_seq : null,
     pitch: frame.pitch_deg, relative: frame.relative_deg, gapBefore: frame.sample_gap_before === true
   };
 }
@@ -74,6 +85,7 @@ function reportedAngleStats(report) {
 
 class BackendDashboard {
   acceptLive(frame) {
+    if (frame.delivery_mode === 'offline_cache' || frame.cache_hit === true) return null;
     if (frame.device_id!==this.state.deviceId || !Number.isSafeInteger(frame.sample_seq) ||
         !Array.isArray(frame.pitch_deg) || frame.pitch_deg.length!==4 || !Array.isArray(frame.sensor_quality) || frame.sensor_quality.length!==4) return null;
     if (this.liveFrame?.boot_id===frame.boot_id && this.liveFrame.sample_seq>=frame.sample_seq) return null;
@@ -250,6 +262,7 @@ class BackendDashboard {
     let frame = null;
     if (online && session === 'idle' && wire?.idle_sample && wire.t_mono_us - wire.idle_sample.t_mono_us <= 250000) frame = wire.idle_sample;
     if ((session === 'stopping' || (session === 'active' && !device.telemetry_stale)) && device.telemetry?.session_id === wire.session_id) frame = device.telemetry;
+    if (frame && (frame.delivery_mode === 'offline_cache' || frame.cache_hit === true)) frame = null;
     const reference = config?.reference;
     const personal = state.personalCalibration ? await this.api.request(`/devices/${encodeURIComponent(state.deviceId)}/calibration`) : null;
     const sensorStatus = frame?.sensor_quality.map(quality => quality.toLowerCase()) ?? [];
@@ -293,7 +306,8 @@ class BackendDashboard {
         const frameTime = frame.ts_unix_ms ?? (Number.isFinite(state.started) && Number.isFinite(startUs)
           ? state.started + (frame.t_mono_us - startUs) / 1000 : frame.received_at_ms);
         if (Number.isFinite(frameTime)) {
-          const entry = keyframe({ ...frame, ts_unix_ms: frameTime }, state.started, startUs);
+          const entry = keyframe(frame, state.started, startUs);
+          if (entry.t === null) { entry.t = frameTime; entry.capturedEstimated = true; }
           if (entry.gapBefore) state.samples.push({ t: entry.t, pitch: null, relative: null });
           state.samples.push(entry);
           state.frameSeq = frame.sample_seq;
@@ -393,4 +407,4 @@ function createBackendDashboard({ baseUrl, token, deviceId }) {
   return { async handle(input) { return (await ready).handle(input); } };
 }
 
-module.exports = { BackendDashboard, createBackendDashboard };
+module.exports = { BackendDashboard, createBackendDashboard, keyframe, deliveryMode };

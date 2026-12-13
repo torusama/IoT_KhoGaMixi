@@ -205,7 +205,16 @@ class PostureService extends EventEmitter {
     if (!previous || previous.config.reference_rev !== message.config.reference_rev) {
       Object.assign(updates, await this.referenceUpdates(deviceId, message.config, time, message.simulated));
     }
-    await this.persist(updates);
+    // Do not rewrite the entire local history for unchanged running heartbeats.
+    const stableState = value => {
+      if (!value) return null;
+      const { state_seq, t_mono_us, ts_unix_ms, sensor_queue_drops,
+        cluster_overflows, cluster_gaps, partial_cluster_drops, idle_sample, ...stable } = value;
+      return stable;
+    };
+    const unchangedLocalHeartbeat = this.store.kind === 'file' && previous?.state === 'RUNNING' &&
+      message.state === 'RUNNING' && canonical(stableState(previous)) === canonical(stableState(message));
+    if (!unchangedLocalHeartbeat) await this.persist(updates);
     next.connection = this.connection(deviceId);
     this.devices.set(deviceId, next);
     // The device's closed-session marker can recover a STOP ACK lost during retries.
@@ -452,6 +461,7 @@ class PostureService extends EventEmitter {
     if ((record && record.state.boot_id !== message.boot_id) || ['rejected', 'pending'].includes(session.meta.status)) return;
     if (message.message_id !== undefined) return this.storeClusters(message, session, record);
     const values = this.frameValues(message, session);
+    if (message.delivery_mode === 'offline_cache' || message.cache_hit === true) return;
     if (!record || ['rejected', 'pending'].includes(session.meta.status) || session.final) return;
     if (record.telemetry?.session_id === message.session_id && message.telemetry_seq <= record.telemetry.telemetry_seq) return;
     // Late frames may belong to an old session, but must never replace the current live view.
@@ -505,10 +515,13 @@ class PostureService extends EventEmitter {
     await this.receipt(message);
     if (session.final || record?.state.session_id !== message.session_id || !['RUNNING', 'STOPPING'].includes(record.state.state)) return;
     for (const frame of accepted) {
-      if (record.telemetry?.session_id === frame.session_id && frame.telemetry_seq <= record.telemetry.telemetry_seq) continue;
-      record.telemetry = frame;
-      this.emitLive('telemetry', frame.device_id, frame);
-      if (record.state.state === 'RUNNING') await this.recordAlert(frame, session);
+      const replayed = frame.delivery_mode === 'offline_cache' || frame.cache_hit === true;
+      if (!replayed) {
+        if (record.telemetry?.session_id === frame.session_id && frame.telemetry_seq <= record.telemetry.telemetry_seq) continue;
+        record.telemetry = frame;
+        this.emitLive('telemetry', frame.device_id, frame);
+        if (record.state.state === 'RUNNING') await this.recordAlert(frame, session);
+      }
       await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
     }
   }

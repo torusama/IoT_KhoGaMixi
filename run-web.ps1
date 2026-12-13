@@ -1,5 +1,6 @@
 param(
   [switch]$Simulator,
+  [switch]$UseExistingBroker,
   [string]$MqttHost,
   [ValidateRange(1, 65535)][int]$DashboardPort = 1881
 )
@@ -152,7 +153,8 @@ try {
   if ($DashboardPort -in @(1880, 1883)) {
     throw 'DashboardPort must differ from the backend (1880) and broker (1883) ports.'
   }
-  foreach ($port in @(1883, 1880, $DashboardPort)) {
+  $portsToCheck = if ($UseExistingBroker) { @(1880, $DashboardPort) } else { @(1883, 1880, $DashboardPort) }
+  foreach ($port in $portsToCheck) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
       throw "Port $port is already in use. Run .\stop-web.ps1 to stop project services, or close the other app using that port."
     }
@@ -175,8 +177,14 @@ try {
   New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
   $env:SPT_PORT = [string]$DashboardPort
 
-  $broker = Start-LocalService -Directory $backend -Task 'broker' -Title 'SPT MQTT Broker'
-  Wait-LocalPort -Port 1883 -Service 'MQTT broker' -Process $broker
+  if ($UseExistingBroker) {
+    if (-not (Test-LocalPort -Port 1883)) { throw 'Existing MQTT broker is not reachable on the configured host and port.' }
+    Write-Host "Using existing MQTT broker on ${MqttHost}:1883."
+  }
+  else {
+    $broker = Start-LocalService -Directory $backend -Task 'broker' -Title 'SPT MQTT Broker'
+    Wait-LocalPort -Port 1883 -Service 'MQTT broker' -Process $broker
+  }
 
   $api = Start-LocalService -Directory $backend -Task 'start' -Title 'SPT Backend API'
   Wait-LocalPort -Port 1880 -Service 'Backend API' -Process $api

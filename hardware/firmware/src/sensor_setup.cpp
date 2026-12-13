@@ -10,6 +10,14 @@ constexpr uint8_t ACCEL_CONFIG = 0x1C;
 constexpr uint8_t CONFIG_REG  = 0x1A;
 
 static bool multiplexerPresent = false;
+static uint32_t tcaWriteOk = 0;
+static uint32_t tcaWriteFailed = 0;
+
+void takeTcaWriteCounts(uint32_t &ok, uint32_t &failed) {
+    ok = tcaWriteOk;
+    failed = tcaWriteFailed;
+    tcaWriteOk = tcaWriteFailed = 0;
+}
 static bool initialized[MPU_COUNT] = {};
 static uint8_t selectedAddress = MPU_ADDR;
 #ifdef SPT_WOKWI_MPU_ADDRESSES
@@ -49,7 +57,9 @@ static bool readMPURegister(uint8_t reg, uint8_t &value) {
 static bool writeMultiplexerMask(uint8_t mask) {
     Wire.beginTransmission(TCA_ADDR);
     Wire.write(mask);
-    return Wire.endTransmission() == 0;
+    const bool ok = Wire.endTransmission() == 0;
+    if (ok) ++tcaWriteOk; else ++tcaWriteFailed;
+    return ok;
 }
 
 // Select one TCA9548A channel

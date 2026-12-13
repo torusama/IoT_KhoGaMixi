@@ -9,21 +9,31 @@ static ReminderMetric reminderMetric(uint64_t timeUs, float deviation, bool vali
 }
 
 void runVibrationControllerTests() {
+    assert(captureBuffered(false, 0, 1000000));
+    assert(!captureBuffered(true, 0, 1000000));
+    assert(!captureBuffered(true, 1000000, 2999999));
+    assert(captureBuffered(true, 1000000, 3000000));
+    assert(!captureBuffered(true, 0, 3000000));
+    std::puts("PASS: delayed receipts mark buffered captures despite a connected broker socket");
     assert(DefaultReminderConfig.enabled);
     assert(DefaultReminderConfig.triggerDeg == 5);
     assert(DefaultReminderConfig.releaseDeg == 4);
     assert(DefaultReminderConfig.holdMs == 0);
-    assert(DefaultReminderConfig.cooldownMs == 0);
+    assert(DefaultReminderConfig.cooldownMs == 3000);
     assert(DefaultReminderConfig.pulseMs == 200);
 
     VibrationController immediateController(DefaultReminderConfig);
-    immediateController.observe(reminderMetric(500000, 5));
+    immediateController.observe(reminderMetric(480000, 5));
+    assert(!immediateController.motorOn(480000));
+    immediateController.observe(reminderMetric(500000, 5.1f));
     assert(immediateController.motorOn(500000));
     const uint64_t firstSeriesEnd = 500000 + 1480000;
     immediateController.expire(firstSeriesEnd);
-    immediateController.observe(reminderMetric(firstSeriesEnd + 20000, 5));
-    assert(immediateController.motorOn(firstSeriesEnd + 20000));
-    std::puts("PASS: default threshold triggers immediately and repeats without cooldown");
+    immediateController.observe(reminderMetric(firstSeriesEnd + 20000, 5.1f));
+    assert(!immediateController.motorOn(firstSeriesEnd + 20000));
+    immediateController.observe(reminderMetric(firstSeriesEnd + 3000000, 5.1f));
+    assert(immediateController.motorOn(firstSeriesEnd + 3000000));
+    std::puts("PASS: default threshold triggers immediately and repeats after cooldown");
 
     ReminderConfig config = {true, 15, 10, 100, 1000, 200};
     VibrationController controller(config);

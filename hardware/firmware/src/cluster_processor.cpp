@@ -16,6 +16,7 @@ SensorQuality worse(SensorQuality left, SensorQuality right) {
 void ClusterProcessor::reset() {
     active_ = false;
     count_ = 0;
+    capturedOffline_ = false;
     for (uint8_t i = 0; i < 4; ++i) {
         sinSum_[i] = 0;
         cosSum_[i] = 0;
@@ -59,6 +60,7 @@ bool ClusterProcessor::add(const SensorFrame &frame, SensorCluster &cluster) {
             worstQuality_[i] = worse(worstQuality_[i], frame.quality[i]);
         }
     }
+    capturedOffline_ = capturedOffline_ || frame.capturedOffline;
     ++count_;
     previousUs_ = frame.timeUs;
     previousSeq_ = frame.sampleSeq;
@@ -72,6 +74,7 @@ bool ClusterProcessor::add(const SensorFrame &frame, SensorCluster &cluster) {
     cluster.sampleCount = count_;
     cluster.sessionGeneration = generation_;
     cluster.gapBefore = gapBefore_;
+    cluster.capturedOffline = capturedOffline_;
     for (uint8_t i = 0; i < 4; ++i) {
         cluster.validCount[i] = validCount_[i];
         if (validCount_[i] == ClusterSampleCount) {
@@ -81,7 +84,7 @@ bool ClusterProcessor::add(const SensorFrame &frame, SensorCluster &cluster) {
             cluster.quality[i] = SensorQuality::Ok;
         } else {
             cluster.pitch[i] = NAN;
-            cluster.quality[i] = validCount_[i] ? worstQuality_[i] : SensorQuality::Missing;
+            cluster.quality[i] = worstQuality_[i];
         }
     }
     gapBefore_ = false;

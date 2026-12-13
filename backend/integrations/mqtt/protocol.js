@@ -6,7 +6,7 @@ const STATES = ['IDLE', 'PREFLIGHT', 'RUNNING', 'STOPPING'];
 const QUALITY = ['OK', 'MISSING', 'READ_ERROR', 'MOTION', 'STALE', 'WARMING_UP'];
 const TYPES = ['state', 'ack', 'data', 'summary', 'event'];
 const DEFAULT_REMINDER_CONFIG = Object.freeze({
-  enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 200
+  enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 3000, pulse_ms: 200
 });
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 function id(value, label = 'id') { assert(typeof value === 'string' && ID.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value), 'INVALID_MESSAGE', `Invalid ${label}`); return value; }
@@ -165,6 +165,17 @@ function validateMessage(topic, raw) {
   } else {
     id(message.session_id, 'session_id');
     if (type === 'data') {
+      if (message.delivery_mode !== undefined)
+        assert(['live', 'offline_cache'].includes(message.delivery_mode), 'INVALID_MESSAGE', 'Invalid delivery mode');
+      if (message.cache_hit !== undefined) {
+        assert(typeof message.cache_hit === 'boolean', 'INVALID_MESSAGE', 'Invalid cache flag');
+        if (message.delivery_mode !== undefined)
+          assert(message.cache_hit === (message.delivery_mode === 'offline_cache'), 'INVALID_MESSAGE', 'Cache flags disagree');
+      }
+      if (message.captured_at_mono_us !== undefined) {
+        integer(message.captured_at_mono_us, 'captured_at_mono_us');
+        assert(message.captured_at_mono_us === message.t_mono_us, 'INVALID_MESSAGE', 'Capture time must match frame time');
+      }
       for (const key of ['config_rev', 'geometry_rev', 'calibration_rev', 'algorithm_version']) id(message[key], key);
       assert(message.reference_rev === null || (typeof message.reference_rev === 'string' && ID.test(message.reference_rev)), 'INVALID_MESSAGE', 'Invalid reference_rev');
       if (message.reference_rev !== null) id(message.reference_rev, 'reference_rev');

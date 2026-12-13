@@ -129,9 +129,12 @@ uint64_t lastTelemetryAt = 0;
 uint64_t pendingTelemetryAttempt = 0;
 uint64_t stopBarrierSequence = 0;
 uint64_t stopRequestedUs = 0;
+uint64_t lastStopDiagnosticUs = 0;
 uint64_t nextWifi = 0;
 uint64_t nextMqtt = 0;
 std::atomic<uint32_t> sampleGeneration{0};
+std::atomic<bool> sampleTransportOnline{false};
+std::atomic<uint64_t> telemetryPendingSinceUs{0};
 uint32_t runningGeneration = 0;
 uint32_t publishIntervalMs = 100;
 char pendingTelemetryId[64] = {};
@@ -351,10 +354,18 @@ void publishState(uint64_t now) {
     doc["cluster_overflows"] = clusterOverflowCount();
     doc["cluster_gaps"] = clusterGapCount();
     doc["partial_cluster_drops"] = partialClusterDropCount();
-    if (phase == Phase::Idle && fresh(latestFrame, now)) {
-        JsonObject sample = doc["idle_sample"].to<JsonObject>();
-        sample["t_mono_us"] = latestFrame.timeUs;
-        angles(sample, latestFrame);
+    if (phase == Phase::Idle) {
+        // Idle samples bypass the durable cluster ring; use the synchronized
+        // sensor preview so dashboard and calibration still receive fresh data.
+        SensorFrame idleFrame;
+        portENTER_CRITICAL(&liveFrameMux);
+        idleFrame = liveFrame;
+        portEXIT_CRITICAL(&liveFrameMux);
+        if (fresh(idleFrame, now)) {
+            JsonObject sample = doc["idle_sample"].to<JsonObject>();
+            sample["t_mono_us"] = idleFrame.timeUs;
+            angles(sample, idleFrame);
+        }
     }
     if (referenceCaptureActive && referenceCommand) {
         JsonObject capture = doc["reference_capture"].to<JsonObject>();
@@ -457,6 +468,7 @@ void receipt(const uint8_t *payload, unsigned int length) {
     if (pendingTelemetryCount && doc["session_id"] == pendingTelemetrySession && doc["message_id"] == pendingTelemetryId) {
         acknowledgeProcessedClusters(pendingTelemetryCount);
         pendingTelemetryCount = 0;
+        telemetryPendingSinceUs.store(0);
         pendingTelemetryAttempt = 0;
         pendingTelemetryId[0] = '\0';
         stateDirty = true;
@@ -593,6 +605,8 @@ void telemetryFrame(JsonObject doc, const SensorCluster &cluster, uint64_t seque
     doc["cluster_end_mono_us"] = cluster.timeUs;
     doc["sample_count"] = cluster.sampleCount;
     doc["sample_gap_before"] = cluster.gapBefore;
+    doc["delivery_mode"] = cluster.capturedOffline ? "offline_cache" : "live";
+    doc["captured_at_mono_us"] = cluster.timeUs;
     JsonArray validCounts = doc["sensor_valid_count"].to<JsonArray>();
     for (uint8_t count : cluster.validCount) validCounts.add(count);
     revisions(doc);
@@ -702,12 +716,14 @@ void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t no
         stableLastTime = 0;
         stableLastSeq = 0;
         preflightCommand = &command;
+        setPreflightClusterCollection(true);
         phase = Phase::Preflight;
         stateDirty = true;
         acknowledge(command, "accepted");
     } else if (!strcmp(kind, "STOP")) {
         if (phase != Phase::Running || strcmp(command.session, sessionId))
             return acknowledge(command, "rejected", "SESSION_MISMATCH");
+        setPreflightClusterCollection(false);
         phase = Phase::Stopping;
         stopRequestedUs = now;
         sampleGeneration.store(0);
@@ -998,6 +1014,10 @@ void connectMQTT(uint64_t now) {
 } // namespace
 
 uint32_t currentSessionGeneration() { return sampleGeneration.load(); }
+bool telemetryTransportOnline() {
+    return !captureBuffered(sampleTransportOnline.load() && WiFi.status() == WL_CONNECTED,
+        telemetryPendingSinceUs.load(), monoUs());
+}
 void noteLiveSensorFrame(const SensorFrame &frame) {
     portENTER_CRITICAL(&liveFrameMux);
     liveFrame = frame;
@@ -1092,6 +1112,7 @@ bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed)
         activate.emailHoldSeconds = emailHoldSeconds;
         if (activate.metricEnabled) memcpy(activate.referencePitch, activeReference()->pitch, sizeof(activate.referencePitch));
         if (xQueueSend(processingQueues.controls, &activate, 0) != pdTRUE) {
+            setPreflightClusterCollection(false);
             phase = Phase::Idle;
             *sessionId = '\0';
             sampleGeneration.store(0);
@@ -1102,6 +1123,7 @@ bool handleSensorCluster(const SensorCluster &cluster, SensorCluster &processed)
         }
         runningGeneration = nextGeneration;
         sampleGeneration.store(runningGeneration);
+        setPreflightClusterCollection(false);
         phase = Phase::Running;
         stateDirty = true;
         acknowledge(*preflightCommand, "applied", nullptr, measurement.startedUs);
@@ -1151,6 +1173,7 @@ void collectTelemetry(uint64_t now) {
     strcpy(pendingTelemetrySession, sessionId);
     pendingTelemetrySeq = telemetrySeq + 1;
     telemetrySeq += pendingTelemetryCount;
+    telemetryPendingSinceUs.store(now);
     pendingTelemetryAttempt = 0;
 }
 
@@ -1173,8 +1196,10 @@ void finishStop() {
 }
 
 void loopMQTT() {
+    if (!mqtt.connected() || WiFi.status() != WL_CONNECTED) sampleTransportOnline.store(false);
     connectMQTT(monoUs());
     if (mqtt.connected()) mqtt.loop();
+    sampleTransportOnline.store(mqtt.connected() && WiFi.status() == WL_CONNECTED);
     processProcessingResults();
     processVibrationResults();
     uint64_t now = monoUs();
@@ -1184,6 +1209,7 @@ void loopMQTT() {
         now = monoUs();
     }
     if (phase == Phase::Preflight && now >= preflightEnd) {
+        setPreflightClusterCollection(false);
         phase = Phase::Idle;
         *sessionId = '\0';
         stateDirty = true;
@@ -1208,6 +1234,14 @@ void loopMQTT() {
         stopFlushSent = xQueueSend(processingQueues.controls, &flush, 0) == pdTRUE;
     }
     if (phase == Phase::Stopping) ensureVibrationStopCommand();
+    if (phase == Phase::Stopping && now - lastStopDiagnosticUs >= 5000000) {
+        lastStopDiagnosticUs = now;
+        Serial.printf("[STOPPING] flush_sent=%d flush_done=%d processed_seq=%llu barrier_seq=%llu telemetry_pending=%u reminder_pending=%d email_pending=%d email_queue=%u vibration_done=%d clusters_empty=%d mqtt=%d\n",
+            stopFlushSent, stopFlushDone, static_cast<unsigned long long>(processedSensorSequence()),
+            static_cast<unsigned long long>(stopBarrierSequence), pendingTelemetryCount, pendingReminderEvent,
+            pendingEmailEvent.qualifiedUs != 0, static_cast<unsigned>(uxQueueMessagesWaiting(processingQueues.emailAlerts)),
+            vibrationStopDone, processedClustersEmpty(), mqtt.connected());
+    }
     collectTelemetry(now);
     queuePendingEmailEvent();
     finishStop();

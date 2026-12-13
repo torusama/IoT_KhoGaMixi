@@ -2,12 +2,14 @@
 #include "mpu_reader.h"
 #include "data_types.h"
 #include "sensor_setup.h"
+#include "zero_sample_recovery.h"
 #include <Wire.h>
 
 constexpr uint8_t ACCEL_XOUT_H = 0x3B;
 
 constexpr float ACCEL_SCALE = 16384.0f;
 constexpr float GYRO_SCALE  = 131.0f;
+static ZeroSampleRecovery zeroRecovery[MPU_COUNT];
 
 // Read one signed 16-bit value from I2C buffer
 static int16_t readInt16() {
@@ -60,6 +62,13 @@ static bool readPerMPU(uint8_t index, MPUData *data) {
     int16_t rawGY = readInt16();
     int16_t rawGZ = readInt16();
 
+    const bool allZero = rawAX == 0 && rawAY == 0 && rawAZ == 0 &&
+        rawGX == 0 && rawGY == 0 && rawGZ == 0;
+    if (zeroRecovery[index].observe(allZero, millis())) {
+        Serial.printf("[DIAG] P%u: repeated all-zero accel/gyro; retrying MPU initialization\n", index + 1);
+        invalidateSensor(index);
+    }
+
     // Step 5: Convert to physical units
     data->accelX = rawAX / ACCEL_SCALE;
     data->accelY = rawAY / ACCEL_SCALE;
@@ -80,6 +89,9 @@ static bool readPerMPU(uint8_t index, MPUData *data) {
 // Read all four sensors
 void readAllMPU(MPUData data[4]) {
     for (uint8_t i = 0; i < MPU_COUNT; i++) {
-        if (!readPerMPU(i, &data[i]) && data[i].quality == SensorQuality::ReadError) invalidateSensor(i);
+        if (!readPerMPU(i, &data[i])) {
+            zeroRecovery[i].observe(false, millis());
+            if (data[i].quality == SensorQuality::ReadError) invalidateSensor(i);
+        }
     }
 }

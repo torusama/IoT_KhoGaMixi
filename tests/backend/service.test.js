@@ -289,9 +289,9 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
 });
 
-test('hardware reminder defaults trigger immediately at five degrees with no cooldown', async () => {
+test('hardware reminder defaults trigger above five degrees with a three-second cooldown', async () => {
   assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
-    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 0, pulse_ms: 200
+    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 3000, pulse_ms: 200
   });
   const f = await fixture();
   await f.ingest(state({ config: snapshot(true) }));
@@ -461,6 +461,48 @@ test('a telemetry batch commits all clusters together before a single receipt an
   assert.deepEqual(receipts().map(item => item.payload.message_id), ['batch_1', 'batch_1']);
   assert.equal(f.service.device(device_id).telemetry.telemetry_seq, 2);
   await rejects(ingest({ ...batch, t_mono_us: 3100001 }), 'MESSAGE_CONFLICT');
+});
+
+test('offline clusters are stored and receipted without replacing live telemetry', async () => {
+  const f = await running();
+  const live = clusterData(f.command, { delivery_mode: 'live', captured_at_mono_us: 3000000 });
+  await f.ingest(live);
+  const cached = clusterData(f.command, { message_id: 'cluster_cached', delivery_mode: 'offline_cache',
+    captured_at_mono_us: 3100000, telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19,
+    t_mono_us: 3100000, cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
+  await f.ingest(cached);
+  await f.ingest(cached);
+  const stored = await f.store.get(`sessions/${cached.session_id}/keyframes/${cached.boot_id}_${String(cached.sample_seq).padStart(12, '0')}`);
+  assert.equal(stored.delivery_mode, 'offline_cache');
+  assert.equal(stored.captured_at_mono_us, cached.t_mono_us);
+  assert.ok(Number.isFinite(stored.received_at_ms));
+  assert.equal(f.service.device('esp32_01').telemetry.sample_seq, live.sample_seq);
+  assert.equal(f.transport.sent.filter(x => x.topic.endsWith('/receipt') && x.payload.message_id === cached.message_id).length, 2);
+  await rejects(f.ingest({ ...cached, delivery_mode: 'live' }), 'MESSAGE_CONFLICT');
+  await rejects(f.ingest({ ...cached, message_id: 'bad_cache', cache_hit: false }), 'INVALID_MESSAGE');
+  await rejects(f.ingest({ ...cached, message_id: 'bad_time', captured_at_mono_us: 1 }), 'INVALID_MESSAGE');
+  const next = clusterData(f.command, { message_id: 'cluster_live_2', delivery_mode: 'live',
+    captured_at_mono_us: 3200000, telemetry_seq: 3, sample_seq_first: 20, sample_seq: 24,
+    t_mono_us: 3200000, cluster_start_mono_us: 3120000, cluster_end_mono_us: 3200000 });
+  await f.ingest(next);
+  assert.equal(f.service.device('esp32_01').telemetry.sample_seq, next.sample_seq);
+});
+
+test('mixed cached and live clusters in one retried batch retain individual labels', async () => {
+  const f = await running();
+  const old = clusterData(f.command, { delivery_mode: 'offline_cache', captured_at_mono_us: 3000000 });
+  const fresh = clusterData(f.command, { message_id: 'cluster_fresh', delivery_mode: 'live', captured_at_mono_us: 3100000,
+    telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19, t_mono_us: 3100000,
+    cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
+  const batch = { schema_version: 2, device_id: old.device_id, boot_id: old.boot_id, session_id: old.session_id,
+    message_id: 'mixed_batch', t_mono_us: 3100000, frames: [old, fresh] };
+  const ingest = () => f.service.ingest(`posture/${old.device_id}/data`, batch);
+  await ingest();
+  await ingest();
+  const stored = await f.store.get(`sessions/${old.session_id}/keyframes`);
+  assert.deepEqual(Object.values(stored).map(x => x.delivery_mode).sort(), ['live', 'offline_cache']);
+  assert.equal(f.service.device(old.device_id).telemetry.sample_seq, fresh.sample_seq);
+  assert.equal(f.transport.sent.filter(x => x.topic.endsWith('/receipt') && x.payload.message_id === batch.message_id).length, 2);
 });
 
 test('live cluster telemetry starts at the first sequence of each session on the same boot', async () => {
@@ -644,4 +686,20 @@ test('late storage commit preserves command reservation and final retry refreshe
   await rejects(f.ingest(final), 'STORAGE_UNAVAILABLE');
   await f.ingest(final);
   assert.equal((await f.service.sessionInfo(command.payload.session_id)).meta.storage_status, 'saved');
+});
+
+test('file-backed running heartbeats avoid rewriting history but preserve state transitions', async () => {
+  const f = await running();
+  const current = structuredClone(f.service.devices.get('esp32_01').state);
+  let writes = 0;
+  const update = f.store.update.bind(f.store);
+  f.store.update = async changes => { writes++; return update(changes); };
+  await f.service.onState({ ...current, state: 'RUNNING', state_seq: current.state_seq + 1,
+    t_mono_us: current.t_mono_us + 1000000, cluster_overflows: 3 }, false, Date.now());
+  assert.equal(writes, 0);
+  assert.equal(f.service.devices.get('esp32_01').state.cluster_overflows, 3);
+  await f.service.onState({ ...current, state: 'STOPPING', state_seq: current.state_seq + 2,
+    t_mono_us: current.t_mono_us + 2000000 }, false, Date.now());
+  assert.equal(writes, 1);
+  assert.equal((await f.store.get('devices/esp32_01/state')).state, 'STOPPING');
 });

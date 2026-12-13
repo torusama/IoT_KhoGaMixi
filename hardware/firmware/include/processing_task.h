@@ -53,6 +53,7 @@ struct ProcessingQueues {
 };
 
 void processingTask(void *argument);
+void setPreflightClusterCollection(bool enabled);
 bool peekProcessedCluster(SensorCluster &cluster, uint32_t offset = 0);
 void acknowledgeProcessedClusters(uint32_t count = 1);
 bool processedClustersEmpty();

@@ -286,7 +286,7 @@
       <div class="live-details">
         <div class="live-details-heading"><h2>{{s.session==='stopping'?'Mẫu cuối trong phiên':'Cảm biến'}} <span class="sensor-count" :class="{offline:s.connection!=='online' || readySensors<4}" role="status">{{s.connection==='online'?readySensors+' / 4':'Mất kết nối'}}</span></h2><a href="#tracking-chart">Xem biểu đồ</a></div>
         <div class="live-readings"><button v-for="(name,index) in regionNames" :key="name" class="live-reading" :class="{selected:activeSensor===index}" @mouseenter="activeSensor=index" @mouseleave="activeSensor=null" @focus="activeSensor=index" @blur="activeSensor=null"><span class="reading-index" :style="{'--sensor-color':colors[index]}">P{{index+1}}</span><span class="reading-name">{{name}}<small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></span><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></button></div>
-        <div v-if="page!=='Demo' && referencePitch" class="live-insight"><span>{{sessionReference?'Góc lưng trên thay đổi so với tư thế đã lưu':'Góc lưng trên thay đổi so với mốc trên trình duyệt'}}</span><strong>{{degrees(upperBackChange)}}</strong></div>
+        <div v-if="page!=='Demo' && referencePitch" class="live-insight"><span>{{sessionReference?'Mức lệch tổng hợp 4 cảm biến so với tư thế đã lưu (RMS)':'Mức lệch tổng hợp 4 cảm biến so với mốc trên trình duyệt (RMS)'}}</span><strong>{{degrees(referenceChangeRms)}}</strong></div>
         <p v-if="s.mode==='connected' && !sessionReference" class="monitor-note">Phiên chỉ ghi góc. Thống kê vượt ngưỡng, nhắc rung và email cần mốc lưu trên ESP32.</p>
         <div v-if="page==='Demo'" class="live-insight"><div><span>Độ nghiêng</span><strong>{{curve?signed(curve.lean)+'°':'—'}}</strong></div><div><span>{{comparisonMode==='personal'&&referencePitch?'Lệch so với mốc':'Lệch so với 0°'}}</span><strong>{{maxDifference?fmt(maxDifference.value)+'°':'—'}}</strong></div></div>
       </div>
@@ -314,7 +314,7 @@
       <div class="monitor-series" role="group" aria-label="Chọn đường biểu đồ"><button v-for="(name,index) in names" :key="name" :style="{'--series-color':colors[index]}" :class="{selected:selected.includes(index)}" :aria-pressed="selected.includes(index)" @click="toggleSeries(index)">{{name}}</button></div>
       <div class="plot-wrap"><div class="monitor-unit">Góc (°) · 60 giây gần nhất</div><div class="signal-chart"><div class="y-labels" aria-hidden="true"><span v-for="tick in visibleChartTicks" :key="tick.value" :style="{top:(tick.y/220*100)+'%'}">{{tick.value}}°</span></div><svg class="timeline" viewBox="0 0 720 220" preserveAspectRatio="none" role="img" aria-label="Biểu đồ góc trong 60 giây gần nhất"><line v-for="tick in visibleChartTicks" :key="tick.value" x1="0" :y1="tick.y" x2="720" :y2="tick.y" :class="{'chart-zero':tick.value===0}" stroke="#dfe7ed"/><path v-for="index in selected" :key="index" :d="timeline(index)" fill="none" :stroke="colors[index]" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg></div><div class="chart-axis"><span v-for="offset in (chartExpanded?[60000,45000,30000,15000,0]:[60000,0])" :key="offset">{{chartSamples.length?timeLabel(chartSamples[chartSamples.length-1].t-offset):'--:--'}}</span></div></div>
       <p class="monitor-note">{{chartSamples.length?'Khoảng trống là dữ liệu bị thiếu.':'Đang chờ dữ liệu cảm biến.'}}</p>
-    </section></teleport><aside class="monitor-sensors"><div class="monitor-heading"><div><span class="monitor-kicker">CẢM BIẾN</span><h2>{{s.session==='stopping'?'Mẫu cuối trong phiên':'Góc hiện tại'}}</h2></div><span class="monitor-count-light">{{readySensors}} / 4</span></div><div class="monitor-readings"><div class="monitor-reading" v-for="(name,index) in regionNames" :key="name" :style="{'--sensor-color':colors[index]}"><div><span class="monitor-index">P{{index+1}}</span><span class="monitor-name">{{name}}</span><small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></div><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></div></div><div class="monitor-updated">Cập nhật {{timeLabel(s.updated)}}</div><p v-if="readySensors<4 && s.session!=='stopping'" class="monitor-warning">Kiểm tra dây và nguồn cảm biến bị thiếu.</p></aside></div>
+    </section></teleport><aside class="monitor-sensors"><div class="monitor-heading"><div><span class="monitor-kicker">CẢM BIẾN</span><h2>{{s.session==='stopping'?'Mẫu cuối trong phiên':'Góc hiện tại'}}</h2></div><span class="monitor-count-light">{{readySensors}} / 4</span></div><div class="monitor-readings"><div class="monitor-reading" v-for="(name,index) in regionNames" :key="name" :style="{'--sensor-color':colors[index]}"><div><span class="monitor-index">P{{index+1}}</span><span class="monitor-name">{{name}}</span><small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></div><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></div></div><div class="monitor-updated">Cập nhật {{timeLabel(s.updated)}}</div><p v-if="readySensors<4 && s.session!=='stopping'" class="monitor-warning">Kiểm tra trạng thái từng cảm biến.</p></aside></div>
   </template>
     <section v-if="page==='Dashboard'" id="posture-analysis" class="overview-f04-preview" aria-label="Phân tích các phiên đã lưu"><h2>Phân tích các phiên đã lưu</h2><div ref="trendsHost"></div></section>
     <section v-if="page==='Demo'" class="demo-f04-preview" aria-label="Xu hướng từ lịch sử các phiên Demo"><div ref="demoTrendsHost"></div></section>
@@ -355,6 +355,19 @@
       <div class="grid metrics"><div class="card"><small>Thời gian phiên</small><strong>{{duration(elapsed(chosen))}}</strong></div><div class="card"><small>Đo hợp lệ</small><strong>{{duration(chosen.validMs)}}</strong></div><div v-if="s.mode==='connected'" class="card"><small>Thiếu dữ liệu</small><strong>{{duration(chosen.invalidMs)}}</strong></div><div class="card"><small>Sự kiện vượt ngưỡng</small><strong>{{chosen.events ?? '—'}}</strong><p v-if="chosen.deviationStats">Ngưỡng {{degrees(chosen.deviationStats.threshold_deg)}}</p><p v-else-if="chosen.diagnosticOnly">Phiên chỉ đo góc, chưa dùng mốc trên ESP32.</p><p v-else-if="chosen.validMetricMs===0">Chưa có thời gian đo hợp lệ so với mốc.</p></div><div v-if="s.mode==='demo'" class="card"><small>Nhắc rung</small><strong>{{chosen.vibrations || 0}}</strong><p>Số lần mô phỏng</p></div></div>
       <div class="grid two"><div class="card"><h2>Diễn biến góc trong phiên</h2><p>Pitch bốn cảm biến · dữ liệu đã lưu</p><svg class="timeline" viewBox="0 0 600 180" preserveAspectRatio="none"><line x1="0" y1="90" x2="600" y2="90" stroke="#dbe4ea"/><path v-for="i in 4" :key="i" :d="historyLine(chosen,i-1)" fill="none" :stroke="colors[i-1]" stroke-width="2.5"/></svg><div class="legend"><span v-for="i in 4" :key="i" :style="{color:colors[i-1]}">P{{i}}　</span></div><div class="chart-axis"><span>{{date(chosen.started)}}</span><span>{{date(chosen.ended)}}</span></div></div>
       <div class="card"><h2>Phân bố độ lệch so với mốc</h2><p>{{chosen.metricLabel || 'Không rõ phiên bản metric'}} · đơn vị độ · thời lượng hợp lệ {{duration(binTotal)}}</p><div v-if="!chosen.metricLabel || !binTotal" class="empty">Không có phân bố được xác định metric cho phiên này.</div><div v-else v-for="(b,i) in bins" :key="i" class="bin"><span>{{['0–&lt;5°','5–&lt;10°','10–&lt;15°','15–&lt;20°','20–&lt;25°','≥25°'][i]}}</span><div><i :style="{width:(100*b/binTotal)+'%'}"></i></div><span>{{(b/60000).toFixed(2)}} phút · {{(100*b/binTotal).toFixed(1)}}%</span></div><p class="muted">Các nhóm góc chỉ để quan sát, không phải đánh giá y khoa.</p></div></div>
+      <div v-if="s.mode==='connected'" class="card cache-records">
+        <h2>Trạng thái đồng bộ mẫu</h2>
+        <p>Mẫu chỉ được đánh dấu CACHE HIT khi thiết bị gửi thông tin xác nhận đã lưu đệm.</p>
+        <div v-if="!(chosen.samples||[]).length" class="empty">Chưa có mẫu đã lưu để kiểm tra.</div>
+        <div v-else class="cache-records-list">
+          <div v-for="sample in (chosen.samples||[]).slice(-50).reverse()" :key="sample.seq" class="cache-record-row">
+            <b :class="{'cache-hit-label':sample.deliveryMode==='offline_cache'}">{{sample.deliveryMode==='offline_cache'?'CACHE HIT · Đồng bộ lại':sample.deliveryMode==='live'?'LIVE':'Chưa có thông tin cache'}}</b>
+            <span>Mẫu {{sample.seq ?? '—'}}<template v-if="sample.cacheSeq !== null"> · Cache #{{sample.cacheSeq}}</template></span>
+            <small>Đo: {{sample.t ? date(sample.t) : 'Không rõ'}}<template v-if="sample.capturedEstimated"> (ước tính)</template> · Nhận: {{sample.receivedAt ? date(sample.receivedAt) : 'Không rõ'}}</small>
+          </div>
+        </div>
+        <p v-if="(chosen.samples||[]).length>50" class="muted">Hiển thị 50 mẫu mới nhất trong dữ liệu đã tải.</p>
+      </div>
       <div v-if="chosen.cursors?.samples" class="actions"><button class="secondary" @click="loadOlder('samples')">Tải mẫu góc cũ hơn</button></div>
       <div v-if="s.mode==='connected'" class="card"><h2>Thống kê góc</h2><p>Trung bình theo thời lượng đo hợp lệ.</p><div class="grid pitch">
         <div v-for="(stat,i) in savedAngles" :key="names[i]" class="angle-summary"><small>{{names[i]}}</small><strong>{{degrees(stat?.mean_deg)}}</strong><span>Nhỏ nhất {{degrees(stat?.min_deg)}} · Lớn nhất {{degrees(stat?.max_deg)}}</span></div>
@@ -641,10 +654,9 @@ export default {
     },
     totalBend() { return this.viewMath().differences([this.s?.pitch?.[0]], [this.s?.pitch?.[3]])[0]; },
     comparisonPlot() { return this.viewMath().profileComparison(this.curve, this.refCurve); },
-    upperBackChange() {
+    referenceChangeRms() {
       if (!this.s.valid || !this.referencePitch) return null;
-      const [change] = this.viewMath().differences([this.s.pitch?.[0]], [this.referencePitch[0]]);
-      return Number.isFinite(change) ? Math.abs(change) : null;
+      return this.rmsReferenceDeviation(this.s.pitch, this.referencePitch);
     },
     relativeAngles() { return [0, 1, 2].map(index => this.viewMath().differences([this.s?.pitch?.[index]], [this.s?.pitch?.[index+1]])[0]); },
     chartSamples() { return this.s?.liveSamples?.length ? this.s.liveSamples : this.s?.samples || []; },
@@ -884,7 +896,7 @@ export default {
       return globalThis.PostureView;
     },
     toggleSeries(index) { this.selected = this.selected.includes(index) ? this.selected.filter(value => value !== index) : [...this.selected, index]; },
-    sensorQuality(index) { const quality = this.s?.sensorStatus?.[index]; return ({missing:'Không tìm thấy MPU',read_error:'Lỗi đọc I2C',stale:'Mẫu quá cũ',motion:'Đang chuyển động mạnh',offline:'Mất kết nối'})[quality] || 'Chưa có dữ liệu'; },
+    sensorQuality(index) { const quality = this.s?.sensorStatus?.[index]; return ({missing:'Không tìm thấy MPU',read_error:'Lỗi đọc I2C',stale:'Mẫu quá cũ',motion:'Dữ liệu gia tốc không hợp lệ',offline:'Mất kết nối'})[quality] || 'Chưa có dữ liệu'; },
     signed(value) { return Number.isFinite(value) ? (value > 0.05 ? '+' : '') + (Math.abs(value) < 0.05 ? '0.0' : value.toFixed(1)) : '—'; },
     loadViewConfig(state) {
       this.viewDeviceId = state.deviceId;

@@ -47,7 +47,7 @@ void VibrationController::observe(const ReminderMetric &metric, uint64_t actuati
         return;
     }
 
-    if (!trackingBad_ && metric.deviationDeg >= config_.triggerDeg) {
+    if (!trackingBad_ && metric.deviationDeg > config_.triggerDeg) {
         trackingBad_ = true;
         badSinceUs_ = metric.timeUs;
     }
