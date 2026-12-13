@@ -30,7 +30,7 @@ test('deviation requires all four sensors, reference mode and matching revisions
   const config = snapshot(true);
   Object.assign(config.reference, { pitch_deg: [179, 20, 10, 5], calibration_rev: config.calibration_rev });
   const reading = frame(0, [-179, 20, 10, 5]);
-  assert.equal(evaluateFrame(reading, config, 'reference').deviation.value_deg, 2);
+  assert.equal(evaluateFrame(reading, config, 'reference').deviation.value_deg, 1);
   assert.equal(evaluateFrame(reading, config, 'measurement_only').deviation, null);
   assert.equal(evaluateFrame(reading, { ...config, calibration_rev: 'new_cal' }, 'reference').deviation, null);
   assert.equal(evaluateFrame(frame(0, [-179, 20, null, 5]), config, 'reference').measurement_valid, false);
@@ -40,7 +40,7 @@ test('session counts valid intervals and relative angles, splits events at gaps,
   const config = snapshot(true);
   config.reference.pitch_deg = [179, 20, 10, 5];
   const stats = new SessionStats({ startUs: 0, mode: 'reference', snapshot: config });
-  const tilted = [-161, 25, 10, 5];
+  const tilted = [-151, 35, 10, 5];
   for (const sample of [
     frame(0), frame(100, [-179, 20, 10, 5]), frame(250, tilted), frame(450, tilted),
     frame(550, [-161, 25, null, 5]), frame(650, tilted), frame(850, tilted),
@@ -49,7 +49,7 @@ test('session counts valid intervals and relative angles, splits events at gaps,
   stats.finish(1500000);
   const summary = stats.summary();
   assert.deepEqual([summary.elapsed_ms, summary.valid_measurement_ms, summary.valid_metric_ms, summary.invalid_ms], [1500, 750, 750, 750]);
-  assert.deepEqual(summary.histogram_ms, [250, 0, 0, 0, 500, 0]);
+  assert.deepEqual(summary.histogram_ms, [250, 0, 0, 500, 0, 0]);
   assert.equal(summary.deviation_stats.above_threshold_ms, 500);
   assert.equal(summary.deviation_stats.posture_event_count, 3);
   assert.equal(summary.angle_stats.pitch[0].min_deg, -179);

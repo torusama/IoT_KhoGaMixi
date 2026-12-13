@@ -20,3 +20,4 @@ uint8_t sensorAddress();
 bool sensorReady(uint8_t index);
 bool initializeSensor(uint8_t index);
 void invalidateSensor(uint8_t index);
+void takeTcaWriteCounts(uint32_t &ok, uint32_t &failed);

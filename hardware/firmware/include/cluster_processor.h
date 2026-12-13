@@ -4,6 +4,10 @@
 
 constexpr uint8_t ClusterSampleCount = 5;
 
+inline bool shouldQueueCluster(uint32_t generation, bool preflight) {
+    return generation != 0 || preflight;
+}
+
 class ClusterProcessor {
 public:
     bool add(const SensorFrame &frame, SensorCluster &cluster);
@@ -15,6 +19,7 @@ private:
     void reset();
     bool active_ = false;
     bool gapBefore_ = false;
+    bool capturedOffline_ = false;
     uint8_t count_ = 0;
     uint32_t generation_ = 0;
     uint64_t startUs_ = 0;

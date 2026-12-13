@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { ROOT } = require('../../config/runtime');
 const { withTimeout } = require('../../logic/timeout');
 
@@ -33,23 +33,44 @@ function parts(key) {
   return keys;
 }
 function read(root, key) { return parts(key).reduce((value, part) => value != null && Object.hasOwn(value, part) ? value[part] : null, root) ?? null; }
-function write(root, key, value) {
+// Copy only modified paths so a failed commit cannot mutate the published snapshot.
+function write(root, key, value, owned) {
   const keys = parts(key);
   if (!keys.length) throw new Error('Root replacement is forbidden');
   let parent = root;
   for (const keyPart of keys.slice(0, -1)) {
-    if (!Object.hasOwn(parent, keyPart)) parent[keyPart] = {};
+    if (!Object.hasOwn(parent, keyPart)) {
+      parent[keyPart] = {};
+      owned.add(parent[keyPart]);
+    } else if (parent[keyPart] && typeof parent[keyPart] === 'object' && !owned.has(parent[keyPart])) {
+      parent[keyPart] = Array.isArray(parent[keyPart]) ? parent[keyPart].slice() : { ...parent[keyPart] };
+      owned.add(parent[keyPart]);
+    }
     parent = parent[keyPart];
   }
   if (value === null) delete parent[keys.at(-1)]; else parent[keys.at(-1)] = clone(value);
 }
 class FileStore {
-  constructor(file) { this.file = file; this.data = {}; this.tail = Promise.resolve(); this.kind = 'file'; }
+  constructor(file) { this.file = file; this.data = {}; this.tail = Promise.resolve(); this.kind = 'file'; this.failed = false; }
   async init() {
-    if (this.file) {
-      try { this.data = JSON.parse(await fs.readFile(this.file, 'utf8')); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (!this.file) return this;
+    let baseline = false;
+    try { this.data = JSON.parse(await fs.readFile(this.file, 'utf8')); baseline = true; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const journal = this.file + '.journal';
+    let bytes;
+    try { bytes = await fs.readFile(journal); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; return this; }
+    if (!baseline) throw new Error('Journal exists without its baseline');
+    const end = bytes.lastIndexOf(10) + 1;
+    for (const line of bytes.subarray(0, end).toString('utf8').split('\n').filter(Boolean)) {
+      const record = JSON.parse(line);
+      if (record.version !== 1 || typeof record.payload !== 'string' || createHash('sha256').update(record.payload).digest('hex') !== record.sha256) throw new Error('Invalid file store journal record');
+      const updates = JSON.parse(record.payload), next = { ...this.data }, owned = new WeakSet([next]);
+      for (const [key, value] of Object.entries(updates)) write(next, key, value, owned);
+      this.data = next;
     }
+    if (end !== bytes.length) await fs.truncate(journal, end);
     return this;
   }
   async get(key) { await this.tail; return clone(read(this.data, key)); }
@@ -62,13 +83,23 @@ class FileStore {
   }
   mutate(callback) {
     const work = this.tail.then(async () => {
-      const next = clone(this.data);
-      const result = callback(next);
-      if (this.file) {
-        await fs.mkdir(path.dirname(this.file), { recursive: true });
-        const temp = `${this.file}.${randomUUID()}.tmp`;
-        await fs.writeFile(temp, JSON.stringify(next), { mode: 0o600 });
-        await fs.rename(temp, this.file);
+      if (this.failed) throw new Error('File store requires restart after journal failure');
+      const next = { ...this.data }, owned = new WeakSet([next]), updates = {};
+      const result = callback(next, owned, updates);
+      if (this.file && Object.keys(updates).length) {
+        try {
+          await fs.mkdir(path.dirname(this.file), { recursive: true });
+          try { await fs.access(this.file); }
+          catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            const baseline = await fs.open(this.file, 'wx', 0o600);
+            try { await baseline.writeFile('{}'); await baseline.sync(); } finally { await baseline.close(); }
+          }
+          const payload = JSON.stringify(updates);
+          const line = JSON.stringify({ version: 1, payload, sha256: createHash('sha256').update(payload).digest('hex') }) + '\n';
+          const handle = await fs.open(this.file + '.journal', 'a', 0o600);
+          try { await handle.writeFile(line); await handle.sync(); } finally { await handle.close(); }
+        } catch (error) { this.failed = true; throw error; }
       }
       this.data = next;
       return result;
@@ -76,13 +107,12 @@ class FileStore {
     this.tail = work.catch(() => {});
     return work;
   }
-  async update(updates) { return this.mutate(root => { for (const [key, value] of Object.entries(updates)) write(root, key, value); }); }
+  async update(updates) { return this.mutate((root, owned, recorded) => { for (const [key, value] of Object.entries(updates)) { write(root, key, value, owned); recorded[key] = clone(value); } }); }
   async transaction(key, change) {
-    return this.mutate(root => {
-      const current = clone(read(root, key));
-      const next = change(current);
+    return this.mutate((root, owned, recorded) => {
+      const current = clone(read(root, key)), next = change(current);
       if (next === undefined) return { committed: false, value: current };
-      write(root, key, next);
+      write(root, key, next, owned); recorded[key] = clone(next);
       return { committed: true, value: clone(next) };
     });
   }

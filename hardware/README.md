@@ -2,30 +2,7 @@
 
 Tài liệu dành cho người nhận lại mạch và firmware. Bảng nối dưới đây khớp **source hiện tại**, chưa phải kết quả kiểm tra trên mạch đã lắp. Chưa có ảnh/schematic của đúng breakout thực tế trong repository, nên cần đối chiếu nhãn chân và nguồn của module đang dùng.
 
-Có thể thử đường truyền ESP32 tới Dashboard bằng một MPU. Xem [tích hợp thiết bị thật](../docs/device-integration.md) để cấu hình MQTT v2 và xác nhận phiên chẩn đoán.
-
-## Thử bốn MPU trong Wokwi cho VS Code
-
-Các tệp mô phỏng nằm trong `hardware/wokwi/`. Từ terminal tại gốc repo, build firmware mô phỏng bằng PlatformIO.
-
-```powershell
-pio run -d hardware/wokwi
-```
-
-Nếu `pio` chưa có trong PATH trên Windows, dùng `& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -d hardware/wokwi`.
-
-Để thử đến Dashboard, cài dependencies bằng `npm ci` trong `backend` và `frontend/dashboard` nếu cần. Từ gốc repo, chạy `node hardware/wokwi/run.js` để mở broker, backend và Dashboard mô phỏng. Dashboard mặc định chạy ở cổng `1881`. Đặt `SPT_PORT` nếu cần dùng cổng khác. Runner nghe trên loopback và lưu vào `.runtime/wokwi/store.json`. ESP32 mô phỏng kết nối tới broker qua Wokwi Private IoT Gateway tại `host.wokwi.internal:18883`.
-
-Trong VS Code, dùng **F1 → Wokwi: Select Config File** và chọn `hardware/wokwi/wokwi.toml`, rồi dùng **F1 → Wokwi: Start Simulator**. Nếu mở trực tiếp thư mục `hardware/wokwi` trong VS Code, có thể bắt đầu mô phỏng ngay. Có thể chạy Wokwi riêng và xem số đo qua Serial Monitor khi chỉ cần thử I²C.
-
-1. Serial Monitor cần báo `Sensor bus: TCA9548A`, bốn dòng `MPU 0` đến `MPU 3` đều `READY` và Pitch P1–P4 xấp xỉ `12°, 6°, −3°, −8°`.
-2. Bốn MPU trên sơ đồ, từ trên xuống, tương ứng P1–P4. Nhấp từng MPU, đổi **Pitch (°)** và đợi bộ lọc hội tụ. Chỉ kênh tương ứng phải đổi góc. Đặt **Present** về `0` để mất tín hiệu rồi về `1` để kiểm tra phục hồi.
-3. Sau khi thấy `MQTT connected (v2)`, mở [Dashboard](http://127.0.0.1:1881/spt/dashboard). Giữ bốn MPU ở góc cố định, đánh dấu xác nhận rồi bấm **Lưu tư thế mục tiêu**. Đợi thanh tiến độ đủ 5 giây. Firmware tự bắt đầu lại bộ đếm nếu thiếu mẫu hoặc bất kỳ kênh nào dao động quá 2°. Khi ghi thành công, biểu đồ hiện đường tư thế đã lưu.
-4. Chọn **Bắt đầu kiểm tra** và đổi **Pitch (°)** ở P1 để xem độ lệch lưng trên so với mốc. Bấm **Kết thúc** rồi mở **Nhật ký** để kiểm tra phiên và phân bố độ lệch. Có thể đặt **Present** về `0` trong phiên để kiểm tra xử lý mẫu thiếu.
-
-Hai mô hình linh kiện nằm trong `hardware/wokwi`. TCA nhận mask chọn kênh ở `0x70`. Bốn MPU mô phỏng dùng địa chỉ ảo `0x68`–`0x6B` trên bus dùng chung và chỉ trả lời khi kênh tương ứng được bật. Dây `CH0`–`CH3` biểu diễn hành vi chọn nhánh trong Wokwi. Trên mạch thật, mỗi MPU dùng `0x68` sau một cặp `SDn/SCn` riêng như sơ đồ ở mục 2. Firmware Wokwi dùng khoảng cách giả định `70/75/80 mm`. Mốc được lưu trong NVS của ESP32 mô phỏng. Backend lưu lịch sử mốc và phiên đã nhận.
-
-Wokwi nạp sẵn các tệp `.chip.wasm` đi kèm. Khi sửa mô hình, dùng `wat2wasm` của WABT để biên dịch lại tệp tương ứng, ví dụ `wat2wasm hardware/wokwi/tca9548a.chip.wat -o hardware/wokwi/tca9548a.chip.wasm`. [Cấu hình custom chip trong Wokwi](https://docs.wokwi.com/vscode/project-config#custom-chips).
+Có thể thử đường truyền ESP32 tới Dashboard bằng một MPU. Xem [tích hợp thiết bị thật](../docs/setup.md) để cấu hình MQTT v2 và xác nhận phiên chẩn đoán.
 
 ## 1. Chuẩn bị
 
@@ -50,7 +27,7 @@ GPIO21/22 là **số GPIO**, không phải vị trí chân thứ 21/22 trên hà
 | GND | A0, A1, A2 | Địa chỉ 7-bit `0x70`; kiểm tra jumper/pull-down sẵn có |
 | Không có GPIO reset được cấu hình | RESET/RST | Giữ HIGH bằng pull-up tới nguồn logic theo module; không nối xuống GND khi chạy |
 
-TI quy định A0/A1/A2 chọn địa chỉ và RESET cần pull-up; khi cả ba chân địa chỉ LOW thì địa chỉ là `0x70`. TCA bật các nhánh I2C độc lập để dùng nhiều thiết bị cùng địa chỉ. [Datasheet TCA9548A, §7.4–7.5](https://www.ti.com/lit/ds/symlink/tca9548a.pdf).
+TI quy định A0/A1/A2 chọn địa chỉ và RESET cần pull-up; khi cả ba chân địa chỉ LOW thì địa chỉ là `0x70`. TCA bật các nhánh I2C độc lập để dùng nhiều thiết bị cùng địa chỉ. [Datasheet TCA9548A, `7.4–7.5](https://www.ti.com/lit/ds/symlink/tca9548a.pdf).
 
 Firmware gọi `Wire.begin(21,22)`, clock I2C 100 kHz và timeout 20 ms. Cấu hình nằm trong [sensor_setup.h](firmware/include/sensor_setup.h) và [sensor_setup.cpp](firmware/src/sensor_setup.cpp).
 
@@ -92,9 +69,10 @@ Không đấu cả bốn MPU cùng 0x68 trực tiếp vào một nhánh SDA/SCL.
 - Giữ hướng trục của các module nhất quán; kiểm tra với đồ gá ở 0°, nghiêng trước và nghiêng sau. WHO_AM_I không cho biết module đang ở vị trí nào trên lưng.
 - Đo `d12`, `d23`, `d34` **dọc theo đai** giữa các vị trí đo, ghi rõ mm hoặc cm; không mặc định ba khoảng cách bằng nhau.
 - F02.1 dựng từ P4 lên P1, giữ góc nghiêng tuyệt đối P4; không tự zero cả bốn góc để làm đường trông thẳng.
-- Firmware hiện chưa có lưu calibration/mounting/mapping/geometry revisions. Các trường cấu hình khoảng cách trong dashboard hiện chỉ tác động mô phỏng, chưa gửi xuống ESP32.
 
-Xem [giải thích đo góc và dựng cung](../docs/F02.1-giai-thich.md) để hiểu ý nghĩa Pitch, góc tương đối và cách xử lý dấu.
+- Đối chiếu revision hiệu chuẩn và hình học trước khi dùng lại mốc. Cấu hình khoảng cách của Demo chỉ áp dụng cho dữ liệu mô phỏng.
+
+Xem [giải thích đo góc và dựng cung](../docs/geometry.md) để hiểu ý nghĩa Pitch, góc tương đối và cách xử lý dấu.
 
 ## 4. Nạp firmware và kiểm tra mạch
 
@@ -102,7 +80,7 @@ Xem [giải thích đo góc và dựng cung](../docs/F02.1-giai-thich.md) để 
 
 Firmware dùng GPIO21/22 cho I²C. Mặc định TCA9548A ở địa chỉ 0x70 và các MPU phía sau TCA dùng 0x68. Nếu TCA vắng mặt lúc boot, firmware thử một MPU nối thẳng cho phiên chẩn đoán. Xem các vị trí P1–P4 trong phần đấu mạch.
 
-Sao chép firmware/include/device_config.example.h thành firmware/include/device_config.local.h và điền thông tin Wi-Fi, IPv4 LAN broker, ID và mật khẩu thiết bị. Git bỏ qua tệp local. Ghi ba khoảng cách đo thật theo d12/d23/d34 khi xác nhận cách lắp. [Chi tiết cấu hình và lệnh chạy LAN](../docs/device-integration.md).
+Sao chép firmware/include/device_config.example.h thành firmware/include/device_config.local.h và điền thông tin Wi-Fi, IPv4 LAN broker, ID và mật khẩu thiết bị. Git bỏ qua tệp local. Ghi ba khoảng cách đo thật theo d12/d23/d34 khi xác nhận cách lắp. [Chi tiết cấu hình và lệnh chạy LAN](../docs/setup.md).
 
 ### 4.2. Nạp và kiểm tra
 
@@ -119,7 +97,11 @@ Serial in loại bus, MPU 0 đến MPU 3 READY/FAILED và MQTT connected (v2). R
 
 Khởi động một broker có auth cho ESP32 và backend trên cùng mạng LAN. Backend phát lệnh v2 và cấp session ID. Theo dõi state, ack và telemetry bằng Dashboard connected hoặc API để thấy từng MPU. [Hợp đồng MQTT v2](../docs/mqtt-contract.md).
 
-## 6. Tìm lỗi theo từng chặng
+### Motor rung 3 chân
+
+Firmware mặc định dùng GPIO25, active HIGH: `SPT_VIBRATION_PIN` và `SPT_VIBRATION_ACTIVE_HIGH` có thể override trong `device_config.local.h`; đặt `SPT_VIBRATION_ENABLED=0` để công bố không hỗ trợ. Nối GND chung, chân IN vào GPIO25, và VCC theo thông số module 3–5.3 V. Xác nhận IN nhận mức logic 3.3 V của ESP32. Không cấp dòng motor từ GPIO; module phải có tầng driver phù hợp hoặc dùng driver/nguồn ngoài theo tài liệu phần cứng.
+
+## 5. Tìm lỗi theo từng chặng
 
 | Hiện tượng | Kiểm tra trước |
 |---|---|
@@ -128,15 +110,15 @@ Khởi động một broker có auth cho ESP32 và backend trên cùng mạng LA
 | Cả bốn MPU FAILED | GND/nguồn, GPIO21/22, SDA/SCL bị đảo, TCA 0x70, RESET bị LOW |
 | Một MPU FAILED | Đúng cặp SDn/SCn, AD0/0x68, nguồn và mối nối của nhánh đó |
 | Scanner không thấy bốn MPU trên bus chính | Phải chọn từng kênh TCA; cùng địa chỉ 0x68 không hiện thành bốn địa chỉ |
-| Có READY nhưng không có /data | MQTT chưa kết nối, chưa START hoặc đang STOP; firmware không tự stream ngay sau boot |
-| MQTT failed | Wi-Fi 2.4 GHz, đúng IP, listener LAN/firewall; source hiện thiếu auth với broker dự án |
+| Có READY nhưng không có /data | MQTT chưa kết nối, chưa START hoặc đang STOP; khi IDLE, kiểm tra `/live` và `/state` |
+| MQTT failed | Wi-Fi 2.4 GHz, đúng IP, listener LAN/firewall; đối chiếu ID và mật khẩu MQTT với backend |
 | Broker có JSON nhưng API không thấy telemetry | Kiểm tra version, boot ID, session ID và các revision trong log backend |
-| API đã có telemetry mà dashboard vẫn mô phỏng | Adapter production chưa được triển khai; dashboard demo không đọc API tự động |
+| API đã có telemetry mà dashboard vẫn mô phỏng | Chạy `npm run connected` trong `frontend/dashboard` rồi mở `/spt/dashboard` |
 | Góc ngược/khác vị trí | Mapping 0..3, hướng trục, cách gắn và quy ước góc trên trừ góc dưới; cần kiểm chuẩn ngoài |
 
 Chưa có I2C scanner utility riêng trong repo; không suy ra chỉ một địa chỉ 0x68 trên scanner nghĩa chỉ một module hoạt động. Firmware tự chọn lần lượt kênh để khởi tạo.
 
-## 7. Checklist bàn giao mạch
+## 6. Checklist bàn giao mạch
 
 - [ ] Ghi đúng model ESP32, model/schematic breakout, nguồn sử dụng và ảnh nhãn dây.
 - [ ] Xác nhận logic 3.3 V, GND chung, RESET/pull-up đúng, không chập nguồn.

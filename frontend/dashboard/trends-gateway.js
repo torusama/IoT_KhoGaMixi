@@ -108,6 +108,8 @@ module.exports.preview = async function preview(req,res) {
   res.set('Cache-Control','no-store');
   try {
     const input=await readJsonBody(req);
-    const result=await require('../../backend/analytics/preview').previewReport(input);res.json(withAnalysisKey(result));
+    const detail=Object.hasOwn(input,'detail_session_id');
+    const api=require('../../backend/analytics/preview');
+    const result=await (detail?api.previewDetail(input):api.previewReport(input));res.json(detail?result:withAnalysisKey(result));
   }catch(error){res.status(error.status||400).json({error:{code:error.code||'INVALID_PREVIEW',message:error.status?error.message:'Không phân tích được dữ liệu Demo.'}});}
 };

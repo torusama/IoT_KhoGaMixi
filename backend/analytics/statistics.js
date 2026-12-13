@@ -49,7 +49,7 @@ function results(totals) {
     aboveMs:totals.aboveKnown && totals.metricMs > 0?totals.aboveMs:null,
     aboveRate:totals.aboveKnown && totals.metricMs > 0?totals.aboveMs/totals.metricMs*100:null,
     // Metric time is explicit: measurement-only sessions have no reference metric.
-    eventRate:totals.eventCountKnown!==false && totals.metricMs > 0 && totals.validMs > 0?totals.eventCount/(totals.validMs/3600000):null,
+    eventRate:totals.eventCountKnown!==false && totals.metricMs > 0?totals.eventCount/(totals.metricMs/3600000):null,
     validRate:totals.elapsedMs > 0?totals.validMs/totals.elapsedMs*100:null,
     metricCoverageRate:totals.validMs > 0?totals.metricMs/totals.validMs*100:null };
 }

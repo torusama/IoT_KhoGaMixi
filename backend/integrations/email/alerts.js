@@ -1,7 +1,7 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const { assert } = require('../../logic/errors');
-const { METRIC, MAX_SAMPLE_GAP_US, referenceMatches } = require('../../logic/reference');
+const { METRIC, LEGACY_P1_METRIC, MAX_SAMPLE_GAP_US, referenceMatches } = require('../../logic/reference');
 
 const DEFAULT_PREFERENCES = Object.freeze({ enabled: false, threshold_deg: 15, hold_seconds: 180 });
 const DELIVERY_LEASE_MS = 300000;
@@ -107,7 +107,7 @@ class EmailAlerts {
     const snapshot = session.config_snapshot;
     if (!settings || snapshot.email_events_supported !== true || !this.preferences.enabled || session.meta.simulated || event.simulated ||
         session.meta.mode !== 'reference' || !['running', 'stopped', 'interrupted'].includes(session.meta.status) ||
-        !event.notification_requested || event.type !== 'prolonged' || event.metric !== METRIC ||
+        !event.notification_requested || event.type !== 'prolonged' || ![METRIC, LEGACY_P1_METRIC].includes(event.metric) ||
         !referenceMatches(snapshot) || event.reference_rev !== snapshot.reference_rev ||
         event.threshold_deg !== settings.threshold_deg || event.peak_deg < settings.threshold_deg ||
         !Number.isSafeInteger(session.meta.started_at_mono_us) || event.started_at_mono_us < session.meta.started_at_mono_us ||

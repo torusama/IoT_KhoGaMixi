@@ -221,7 +221,7 @@
    * Nhận bốn Pitch và ba chiều dài cung, trả đường lưng 2D.
    * P4=(0,0); X dương hướng trước cơ thể; Y dương lên trên.
    * Không trừ góc P4, vì cần giữ góc nghiêng thật của cả đường lưng.
-   * Xem docs/F02.1-giai-thich.md để đọc lời giải thích và ví dụ số.
+   * Xem docs/geometry.md để đọc lời giải thích và ví dụ số.
    */
   function reconstructSpine2D(input, options = {}) {
     // Bước 1: kiểm tra cảm biến, đồng bộ, đơn vị, góc và chiều dài.

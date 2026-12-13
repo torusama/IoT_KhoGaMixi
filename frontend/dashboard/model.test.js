@@ -1,5 +1,60 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {step}=require('./model');
 const { BackendDashboard } = require('./backend-adapter');
+test('account calibration uses personal MPU baselines and requests measurement-only sessions without vibration commands', async () => {
+  const firmwareReference = { reference_rev: 'device_old', pitch_deg: [90,90,90,90] };
+  let reference = null;
+  let pitches = [12,8,-6,2];
+  const sent = [];
+  const dashboard = new BackendDashboard({ deviceId:'esp32_01', personalCalibration:true, api: {
+    async device() { return {connection:'online',state:{state:'IDLE',boot_id:'boot_1',t_mono_us:1000000,config:{reference:firmwareReference,reference_rev:'device_old',calibration_rev:'c1',geometry_rev:'g1'},idle_sample:{t_mono_us:1000000,pitch_deg:pitches,relative_deg:[4,14,-8],sensor_quality:['OK','OK','OK','OK']}}}; },
+    async request(path) { assert.equal(path,'/devices/esp32_01/calibration');return {reference,ready:!!reference,capture:null}; },
+    async sessions() { return {items:[]}; }, async references() { return {items:[]}; },
+    async send(_device,command,fields) {sent.push({command,fields});},
+    async command() { return {status:'applied',payload:{command:'START'}}; }
+  }});
+  let result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.personalReference,null);
+  assert.equal(result.personalReferenceReady,false);
+  assert.deepEqual(result.pitch,pitches);
+  reference={reference_rev:'personal_1',pitch_deg:[12,8,-6,2],relative_deg:[4,14,-8],captured_at_unix_ms:1234};
+  pitches=[25,8,-6,2];
+  result=await dashboard.handle({kind:'tick'});
+  assert.deepEqual(result.personalReference.pitch,[12,8,-6,2]);
+  assert.deepEqual(result.pitch,[25,8,-6,2]);
+  await dashboard.handle({kind:'command',command:'START_SESSION',payload:{mode:'reference'}});
+  assert.deepEqual(sent,[{command:'START',fields:{mode:'measurement_only',personal_calibration:true}}]);
+});
+
+test('setup gates history, reference lists and commands until a personal baseline is ready', async () => {
+  let ready=false, historyReads=0, referenceReads=0, commandWrites=0;
+  const device={connection:'online',state:{state:'IDLE',boot_id:'boot_1',t_mono_us:1000000,config:{calibration_rev:'c1',geometry_rev:'g1',reference_rev:null},idle_sample:{t_mono_us:1000000,pitch_deg:[12,8,-6,2],relative_deg:[4,14,-8],sensor_quality:['OK','OK','OK','OK']}}};
+  const dashboard=new BackendDashboard({deviceId:'esp32_01',personalCalibration:true,allHistory:true,api:{
+    async device(){return device;},
+    async request(){return {ready,reference:ready?{reference_rev:'personal_1',pitch_deg:[12,8,-6,2]}:null,capture:null};},
+    async sessions(query){historyReads++;assert.equal(query.device_id,undefined);return {items:[]};},
+    async references(){referenceReads++;return {items:[]};},
+    async send(){commandWrites++;}
+  }});
+  let result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.setupChecked,true);
+  assert.equal(result.personalReferenceReady,false);
+  assert.deepEqual([historyReads,referenceReads,commandWrites],[0,0,0]);
+  await dashboard.handle({kind:'command',command:'START_SESSION'});
+  await dashboard.handle({kind:'historyRefresh'});
+  assert.deepEqual([historyReads,referenceReads,commandWrites],[0,0,0]);
+  ready=true;
+  result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.personalReferenceReady,true);
+  assert.deepEqual([historyReads,referenceReads],[1,1]);
+});
+
+test('an account with no device stays in setup without requesting history', async()=>{
+  const dashboard=new BackendDashboard({personalCalibration:true,allHistory:true,api:{async sessions(){assert.fail('No history before setup');}}});
+  const result=await dashboard.handle({kind:'tick'});
+  assert.equal(result.setupChecked,true);
+  assert.equal(result.deviceId,undefined);
+  assert.deepEqual(result.history,[]);
+});
 const tick=(s,t)=>step(s,{kind:'tick'},t,'demo').state;
 test('demo angles and missing sensor gaps',()=>{let s=tick(null,100000);assert.equal(s.pitch.length,4);assert.equal(s.relative[0],s.pitch[0]-s.pitch[1]);s=step(s,{kind:'scenario',value:'missing'},100001,'demo').state;s=tick(s,101000);assert.equal(s.pitch[2],null);assert.equal(s.pitch.length,4);assert.equal(s.samples.at(-1).pitch,null)});
 test('demo reminder defaults use 5 degrees and zero hold for testing',()=>{const s=tick(null,100000);assert.deepEqual({trigger:s.demoSettings.trigger,release:s.demoSettings.release,hold:s.demoSettings.hold},{trigger:5,release:4,hold:0})});
@@ -76,7 +131,7 @@ test('account history shows the selected device status and opens saved sessions 
   const sessionId = 'spt_old_history';
   const meta = { session_id: sessionId, device_id: 'previous_device', status: 'stopped', storage_status: 'saved' };
   let connection = 'online';
-  const dashboard = new BackendDashboard({ statusDeviceId: 'esp32_01', api: {
+  const api = {
     async device(id) {
       assert.equal(id, 'esp32_01');
       return { connection };
@@ -85,9 +140,11 @@ test('account history shows the selected device status and opens saved sessions 
       assert.equal(query.device_id, undefined);
       return { items: [meta] };
     },
+    async request() { return { ready: true }; },
     async session() { return { meta }; },
     async history() { return { items: [] }; }
-  } });
+  };
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', allHistory: true, personalCalibration: true, api });
 
   const connected = await dashboard.handle({ kind: 'tick' });
   assert.equal(connected.connection, 'online');
@@ -96,6 +153,10 @@ test('account history shows the selected device status and opens saved sessions 
   assert.equal((await dashboard.handle({ kind: 'tick' })).connection, 'offline');
   const detail = await dashboard.handle({ kind: 'historyDetail', id: sessionId });
   assert.equal(detail.historyDetails[sessionId].saved, true);
+
+  const archived = new BackendDashboard({ allHistory: true, personalCalibration: true, archivedHistory: true, api });
+  assert.equal((await archived.handle({ kind: 'tick' })).history[0].id, sessionId);
+  assert.equal((await archived.handle({ kind: 'historyDetail', id: sessionId })).historyDetails[sessionId].saved, true);
 });
 
 test('connected dashboard only shows a running session while the device is online', async () => {

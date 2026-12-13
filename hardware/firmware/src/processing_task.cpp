@@ -9,9 +9,11 @@
 #include "cluster_processor.h"
 #include "cluster_ring.h"
 #include "measurement.h"
+#include "reference_deviation.h"
 
 namespace {
 std::atomic<uint32_t> sensorDrops{0};
+std::atomic<bool> collectPreflightClusters{false};
 std::atomic<uint64_t> latestSequence{0};
 std::atomic<uint64_t> processedSequence{0};
 std::atomic<uint32_t> clusterOverflows{0};
@@ -65,6 +67,7 @@ void sendProgress(ProcessingQueues &queues, const CaptureCommand &capture, Refer
 }
 }
 
+void setPreflightClusterCollection(bool enabled) { collectPreflightClusters.store(enabled); }
 void noteSensorQueueDrop() { ++sensorDrops; }
 void noteSensorFrameProduced(uint64_t sampleSeq) { latestSequence.store(sampleSeq); }
 uint32_t sensorQueueDropCount() { return sensorDrops.load(); }
@@ -87,6 +90,7 @@ void processingTask(void *argument) {
     float referencePitch[4] = {};
     SensorFrame frame;
     bool gapAfterOverflow = false;
+    uint64_t lastReferenceLogUs = 0;
     while (true) {
         ProcessingControl control;
         while (xQueueReceive(queues.controls, &control, 0) == pdTRUE) {
@@ -104,6 +108,7 @@ void processingTask(void *argument) {
             } else if (control.type == ProcessingControlType::SetSessionMetric) {
                 requestVibrationStop(queues.vibration);
                 metricGeneration = control.sessionGeneration;
+                lastReferenceLogUs = 0;
                 metricEnabled = control.metricEnabled;
                 emailEpisode.startSession(control.emailThresholdDeg, control.emailHoldSeconds);
                 memcpy(referencePitch, control.referencePitch, sizeof(referencePitch));
@@ -120,12 +125,27 @@ void processingTask(void *argument) {
         SensorCluster cluster;
         if (aggregator.add(frame, cluster)) {
             if (metricEnabled && cluster.sessionGeneration == metricGeneration) {
-                cluster.metricValid = hasCompleteMeasurement(cluster);
-                if (cluster.metricValid) {
-                    double delta = static_cast<double>(cluster.pitch[0]) - referencePitch[0];
-                    while (delta >= 180) delta -= 360;
-                    while (delta < -180) delta += 360;
-                    cluster.deviation = static_cast<float>(fabs(delta));
+                cluster.metricValid = calculateRmsReferenceDeviation(cluster, referencePitch, cluster.deviation);
+                if (!cluster.metricValid) cluster.deviation = NAN;
+                if (!lastReferenceLogUs || cluster.timeUs - lastReferenceLogUs >= 5000000ULL) {
+                    lastReferenceLogUs = cluster.timeUs;
+                    char line[256];
+                    int used = snprintf(line, sizeof(line), "[REF] session deviation_deg");
+                    for (uint8_t i = 0; i < 4 && used > 0 && static_cast<size_t>(used) < sizeof(line); ++i) {
+                        if (cluster.quality[i] != SensorQuality::Ok || !isfinite(cluster.pitch[i]) || !isfinite(referencePitch[i])) {
+                            used += snprintf(line + used, sizeof(line) - used, " P%u=invalid", i + 1);
+                        } else {
+                            float delta = cluster.pitch[i] - referencePitch[i];
+                            while (delta >= 180) delta -= 360;
+                            while (delta < -180) delta += 360;
+                            used += snprintf(line + used, sizeof(line) - used, " P%u=%+.2f", i + 1, delta);
+                        }
+                    }
+                    if (used > 0 && static_cast<size_t>(used) < sizeof(line)) {
+                        if (cluster.metricValid) snprintf(line + used, sizeof(line) - used, " RMS=%.2f", cluster.deviation);
+                        else snprintf(line + used, sizeof(line) - used, " RMS=invalid");
+                    }
+                    Serial.println(line);
                 }
                 ReminderMetric metric = {};
                 metric.timeUs = cluster.timeUs;
@@ -141,12 +161,16 @@ void processingTask(void *argument) {
             }
             droppedPartials.store(aggregator.partialDrops());
             clusterGaps.store(aggregator.gaps());
-            if (gapAfterOverflow) cluster.gapBefore = true;
-            if (!committedClusters.push(cluster)) {
-                ++clusterOverflows;
-                gapAfterOverflow = true;
-            } else {
-                gapAfterOverflow = false;
+            // Idle and post-STOP clusters are not session data and must not
+            // occupy the receipt-backed ring while the session drains.
+            if (shouldQueueCluster(cluster.sessionGeneration, collectPreflightClusters.load())) {
+                if (gapAfterOverflow) cluster.gapBefore = true;
+                if (!committedClusters.push(cluster)) {
+                    ++clusterOverflows;
+                    gapAfterOverflow = true;
+                } else {
+                    gapAfterOverflow = false;
+                }
             }
         }
         processedSequence.store(frame.sampleSeq);

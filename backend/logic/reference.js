@@ -1,7 +1,10 @@
 'use strict';
 const { wrapDegrees } = require('../../shared/geometry/spine2d');
 
-const METRIC = 'upper_reference_deviation';
+const METRIC = 'rms_reference_deviation';
+const METRIC_VERSION = 1;
+const LEGACY_P1_METRIC = 'upper_reference_deviation';
+const LEGACY_P1_VERSION = 'legacy_p1_only';
 const POSTURES = ['seated', 'standing'];
 const MAX_SAMPLE_GAP_US = 250000;
 const STABILITY_WINDOW_US = 5000000;
@@ -28,17 +31,50 @@ function referenceMatches(snapshot) {
   const reference = snapshot.reference;
   return !!reference &&
     reference.reference_rev === snapshot.reference_rev &&
+    Array.isArray(reference.pitch_deg) && reference.pitch_deg.length === 4 &&
+    reference.pitch_deg.every(value => Number.isFinite(value) && value >= -180 && value < 180) &&
     (reference.calibration_rev == null || reference.calibration_rev === snapshot.calibration_rev) &&
     (reference.geometry_rev == null || reference.geometry_rev === snapshot.geometry_rev);
+}
+
+function rmsReferenceDeviation(pitch, referencePitch) {
+  if (!Array.isArray(pitch) || pitch.length !== 4 || !Array.isArray(referencePitch) || referencePitch.length !== 4 ||
+    !pitch.every(value => Number.isFinite(value) && value >= -180 && value < 180) ||
+    !referencePitch.every(value => Number.isFinite(value) && value >= -180 && value < 180)) return null;
+  const squaredErrorSum = pitch.reduce((sum, value, index) => {
+    const error = wrapDegrees(value - referencePitch[index]);
+    return sum + error * error;
+  }, 0);
+  return Math.sqrt(squaredErrorSum / 4);
+}
+
+function legacyP1Deviation(pitch, referencePitch) {
+  if (!Array.isArray(pitch) || !Array.isArray(referencePitch) ||
+    !Number.isFinite(pitch[0]) || !Number.isFinite(referencePitch[0])) return null;
+  return Math.abs(wrapDegrees(pitch[0] - referencePitch[0]));
 }
 
 function evaluateFrame(frame, snapshot, mode) {
   const measurement_valid = completeFrame(frame);
   const metric_valid = measurement_valid && mode === 'reference' && referenceMatches(snapshot);
+  const value = metric_valid ? rmsReferenceDeviation(frame.pitch_deg, snapshot.reference.pitch_deg) : null;
+  const valid = metric_valid && value !== null;
   return {
     measurement_valid,
-    metric_valid,
-    deviation: metric_valid ? { metric: METRIC, value_deg: Math.abs(wrapDegrees(frame.pitch_deg[0] - snapshot.reference.pitch_deg[0])) } : null
+    metric_valid: valid,
+    deviation: valid ? { metric: METRIC, metric_version: METRIC_VERSION, value_deg: value } : null
+  };
+}
+
+function evaluateLegacyP1Frame(frame, snapshot, mode) {
+  const measurement_valid = completeFrame(frame);
+  const metric_valid = measurement_valid && mode === 'reference' && referenceMatches(snapshot);
+  const value = metric_valid ? legacyP1Deviation(frame.pitch_deg, snapshot.reference.pitch_deg) : null;
+  const valid = metric_valid && value !== null;
+  return {
+    measurement_valid,
+    metric_valid: valid,
+    deviation: valid ? { metric: LEGACY_P1_METRIC, value_deg: value } : null
   };
 }
 
@@ -81,5 +117,6 @@ class ReferenceCapture {
   }
 }
 
-module.exports = { METRIC, POSTURES, MAX_SAMPLE_GAP_US, STABILITY_WINDOW_US, MAX_SPREAD_DEG,
-  relativeAngles, completeFrame, referenceMatches, evaluateFrame, angleMean, ReferenceCapture };
+module.exports = { METRIC, METRIC_VERSION, LEGACY_P1_METRIC, LEGACY_P1_VERSION, POSTURES, MAX_SAMPLE_GAP_US,
+  STABILITY_WINDOW_US, MAX_SPREAD_DEG, relativeAngles, completeFrame, referenceMatches, rmsReferenceDeviation,
+  legacyP1Deviation, evaluateFrame, evaluateLegacyP1Frame, angleMean, ReferenceCapture };

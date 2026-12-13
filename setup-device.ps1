@@ -5,6 +5,7 @@ param(
   [switch]$ReuseWifi,
   [ValidateRange(1, 65535)][ValidateScript({ $_ -notin @(1880, 1883) })][int]$DashboardPort = 1881,
   [switch]$SkipUpload,
+  [switch]$UseExistingBroker,
   [switch]$PromptWifiPassword
 )
 
@@ -126,7 +127,8 @@ try {
   }
 
   & (Join-Path $root 'stop-web.ps1')
-  & (Join-Path $root 'run-web.ps1') -MqttHost $MqttHost -DashboardPort $DashboardPort
+  & (Join-Path $root 'run-web.ps1') -MqttHost $MqttHost -DashboardPort $DashboardPort -UseExistingBroker:$UseExistingBroker
+  Assert-Exit 'Web startup'
   if (-not $SkipUpload) {
     Write-Host 'Waiting up to 45 seconds for a physical ESP32 heartbeat...'
     & node backend/scripts/device-status.js --wait
@@ -138,5 +140,6 @@ try {
     Assert-Exit 'Device status'
   }
   Write-Host "Dashboard: http://127.0.0.1:$DashboardPort/spt/dashboard"
+  Write-Host "To watch sensor diagnostics, keep USB connected and run: .\firmware.ps1 -Task Monitor"
 }
 finally { Pop-Location }

@@ -19,13 +19,13 @@ async function createDevBroker({ port = 1883, host = '127.0.0.1', username, pass
   };
   broker.authorizePublish = (client, packet, done) => {
     if (!client) return done(null);
-    const match = /^posture\/([A-Za-z0-9_-]+)\/(state|ack|data|summary|event|cmd|receipt)$/.exec(packet.topic);
+    const match = /^posture\/([A-Za-z0-9_-]+)\/(state|ack|data|summary|event|live|cmd|receipt)$/.exec(packet.topic);
     const allowed = match && packet.payload.length <= 16384 && (!packet.retain || match[2] === 'state') &&
       (client.role === 'backend' ? ['cmd', 'receipt'].includes(match[2]) : client.role === match[1] && !['cmd', 'receipt'].includes(match[2]));
     done(allowed ? null : new Error('MQTT publish forbidden'));
   };
   broker.authorizeSubscribe = (client, sub, done) => {
-    const match = /^posture\/([A-Za-z0-9_+-]+)\/(state|ack|data|summary|event|cmd|receipt)$/.exec(sub.topic);
+    const match = /^posture\/([A-Za-z0-9_+-]+)\/(state|ack|data|summary|event|live|cmd|receipt)$/.exec(sub.topic);
     const allowed = match && (client.role === 'backend' ? !['cmd', 'receipt'].includes(match[2]) : client.role === match[1] && ['cmd', 'receipt'].includes(match[2]));
     done(null, allowed ? sub : null);
   };

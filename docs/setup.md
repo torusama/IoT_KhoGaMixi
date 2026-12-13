@@ -1,19 +1,31 @@
-# Chạy backend và tích hợp thiết bị
+# Cài đặt và vận hành
 
-Backend chạy bằng Node-RED 5, yêu cầu Node.js **≥22.9**; đã kiểm tra trên Node 24. Firmware dùng PlatformIO/Arduino, là luồng phát triển riêng. [API](api.md), [MQTT v2](mqtt-contract.md), [tích hợp firmware](device-integration.md).
+[Trang chính](../README.md) · [Phần cứng](../hardware/README.md) · [Tài khoản](accounts.md) · [Kiểm thử](../tests/README.md)
 
-## 1. Chạy local không cần tài khoản cloud
+## Chọn cách chạy
+
+Cài Node.js ≥ 22.9 và npm. Các lệnh PowerShell bắt đầu tại gốc repo, trừ nơi ghi rõ thư mục khác. Chỉ chạy một bộ dịch vụ trên cùng cổng.
+
+| Mục tiêu | Lệnh | Kết quả |
+|---|---|---|
+| Thử giao diện độc lập | `npm ci --prefix frontend/dashboard` rồi `npm run demo --prefix frontend/dashboard` | [Demo](http://127.0.0.1:1881/spt/demo) với lịch sử riêng trên trình duyệt |
+| Thử toàn bộ luồng bằng simulator trên Windows | `.\run-web.ps1 -Simulator` | MQTT 1883, Node-RED 1880, simulator và [Dashboard 1881](http://127.0.0.1:1881/spt/dashboard) |
+| Kết nối ESP32 đã nạp firmware | `.\run-web.ps1` | Broker trên mạng LAN và Dashboard connected |
+
+Script Windows cài gói còn thiếu và tạo `backend/.env` khi chưa có. Để thử cục bộ, dùng `ACCOUNT_ENABLED=false` và `STORE_DRIVER=file`. Nếu máy đã cấu hình Firebase, kiểm tra driver và thiết bị trước khi tạo phiên. Xem log trong `.runtime/services/`. Dừng bằng `.\stop-web.ps1` trước khi đổi chế độ. Dùng `-DashboardPort 1884` nếu 1881 bận, `-MqttHost` để chỉ định IPv4 máy chạy broker. Dừng tiến trình chạy trực tiếp bằng Ctrl+C.
+
+## Chạy thủ công với simulator
 
 Từ thư mục gốc:
 
 ```powershell
-cd backend
+Set-Location backend
 npm ci
 npm run configure
 npm run broker
 ```
 
-`configure` tạo `.env` với token/password ngẫu nhiên, không ghi đè tệp đã có và không in secret. Broker Aedes chỉ bind `127.0.0.1:1883`, có xác thực và ACL riêng backend/device. `.env`, `.runtime/`, cache và node_modules không commit.
+`configure` tạo `.env` với token/password ngẫu nhiên, không ghi đè tệp đã có và không in secret. Broker Aedes mặc định nghe trên `127.0.0.1:1883`, có xác thực và ACL riêng backend/device. `.env`, `.runtime/`, cache và node_modules không commit.
 
 Trong terminal thứ hai, tại `backend/`:
 
@@ -27,6 +39,8 @@ Trong terminal thứ ba, tại `backend/`:
 npm run simulator
 ```
 
+Trong terminal thứ tư tại gốc repo, chạy `npm ci --prefix frontend/dashboard` rồi `npm run connected --prefix frontend/dashboard`.
+
 Node-RED phục vụ `http://127.0.0.1:1880/api/v1/`. Editor mặc định tắt. Muốn xem flow trong môi trường local, đặt `ENABLE_EDITOR=true` trong `.env`, restart và mở `/editor`. Khi bind ngoài loopback, editor cần user/bcrypt hash qua `NODE_RED_ADMIN_*`; tạo hash bằng `npx node-red admin hash-pw`. Không mở editor không bảo vệ ra Internet.
 
 Kiểm tra trong PowerShell tại `backend/`:
@@ -36,21 +50,59 @@ $apiToken = ((Get-Content .env | Where-Object { $_ -like 'API_TOKEN=*' }) -split
 $headers = @{ Authorization = "Bearer $apiToken" }
 Invoke-RestMethod http://127.0.0.1:1880/api/v1/health -Headers $headers
 Invoke-RestMethod http://127.0.0.1:1880/api/v1/devices -Headers $headers
-$body = @{ command='START'; command_id=[guid]::NewGuid().ToString(); mode='measurement_only' } | ConvertTo-Json
-$command = Invoke-RestMethod http://127.0.0.1:1880/api/v1/devices/esp32_01/commands -Method Post -Headers $headers -ContentType application/json -Body $body
-Invoke-RestMethod "http://127.0.0.1:1880/api/v1/commands/$($command.command_id)" -Headers $headers
 ```
 
-HTTP 202 chỉ xác nhận backend đã lưu yêu cầu. Chờ command `status=applied` và state/session phù hợp. Khi dừng, gửi STOP với `session_id` nhận từ START; sau đó kiểm tra `storage_status=saved` riêng với ACK STOP.
+Chờ `ready:true` và `mqtt_connected:true`. Xem [API](api.md) để bắt đầu phiên, kiểm tra trạng thái lệnh và kết thúc phiên. Với `STORE_DRIVER=file`, lịch sử nằm tại `backend/.runtime/store.json` nếu chưa đặt `STORE_FILE`.
 
-Chế độ mặc định `STORE_DRIVER=file` lưu `.runtime/store.json`; `cloud_status=not_configured`, không phải Firebase. Simulator không đọc sensor hoặc chạy motor thật; dữ liệu có `simulated:true`. Dừng từng tiến trình bằng Ctrl+C.
+## Thiết lập ESP32 trên LAN
 
-## 2. Firebase Emulator
+Đọc [sơ đồ đấu dây](../hardware/README.md) trước khi cấp nguồn. Máy và ESP32 cần liên lạc được qua LAN, ESP32 dùng Wi-Fi 2,4 GHz. Tắt simulator cùng ID trước khi kết nối mạch thật.
+
+### Tự động trên Windows
+
+Trên Windows, cắm USB và chạy `.\setup-device.ps1` ở thư mục gốc bằng **PowerShell Administrator**. Script lấy IPv4 và SSID đang dùng, đồng bộ credential MQTT, cài driver CP210x và cấu hình firewall LAN, nạp firmware rồi kiểm tra heartbeat. Script dùng lại mật khẩu đã lưu khi SSID trùng khớp và hỏi qua ô nhập ẩn khi cần. Chạy lại script khi IP hoặc Wi-Fi đổi. Dùng `.\stop-web.ps1` để dừng các dịch vụ nền. Ví dụ chọn cổng và nhập lại mật khẩu bằng `.\setup-device.ps1 -Port COM3 -PromptWifiPassword`.
+
+### Nạp thủ công bằng PlatformIO
+
+Sau `npm run configure` tại `backend/`, đặt `MQTT_LISTEN_HOST` cho Aedes và `MQTT_URL` cho Node-RED cùng trỏ đến IPv4 của máy chạy broker, ví dụ `192.168.1.37` và `mqtt://192.168.1.37:1883`. Cho phép TCP 1883 trong LAN. Khởi động broker, backend và dashboard như phần chạy thủ công, bỏ bước simulator.
+
+Sao chép `hardware/firmware/include/device_config.example.h` thành `device_config.local.h` trong cùng thư mục. Điền SSID/mật khẩu Wi-Fi, IPv4 LAN của máy chạy broker vào `SPT_MQTT_HOST`, cùng `SPT_DEVICE_ID` và `SPT_DEVICE_MQTT_PASSWORD` tương ứng với `DEVICE_ID` và `DEVICE_MQTT_PASSWORD` trong `backend/.env`. Git bỏ qua tệp cấu hình firmware cục bộ. Firmware dùng device ID làm cả client ID lẫn username.
+
+Giữ `SPT_MOUNTING_CONFIRMED=false` để thử mạch. Với TCA ở `0x70`, bốn vị trí dùng kênh theo `SPT_TCA_CHANNELS`. Khi TCA không có mặt lúc khởi động, firmware thử một MPU nối thẳng trên GPIO21/22 và mặc định báo mẫu đó ở P4; có thể chọn vị trí bằng `SPT_DIRECT_SENSOR_INDEX`. Khi xác nhận đồ gá, điền **ba khoảng cách đo thật** vào `SPT_DISTANCES_MM` theo thứ tự d12/d23/d34 trước khi bật `SPT_MOUNTING_CONFIRMED`.
+
+```powershell
+# Từ thư mục gốc; chọn cổng ESP32 bằng pio device list.
+.\firmware.ps1 -Task Upload -Port COM10
+.\firmware.ps1 -Task Monitor -Port COM10
+```
+
+Serial hiển thị nguồn dữ liệu `TCA9548A` hoặc `direct MPU diagnostic`, kết quả khởi tạo từng MPU, trạng thái Wi-Fi và `MQTT connected (v2)`. SensorTask giữ chu kỳ 20 ms và chỉ gửi vào bounded queue timeout 0; ProcessingTask gom 5 mẫu/cluster. Mất mẫu, cụm dở dang hoặc tràn cache được báo bằng cờ gap và counter trong state.
+
+## Đọc kết quả chẩn đoán
+
+| Kiểm tra | Kết quả cần thấy |
+| --- | --- |
+| GET `/api/v1/health` | `mqtt_connected:true` |
+| GET `/api/v1/devices/:id` | `connection:online`, `state.schema_version:2`, `state.idle_sample` có ít nhất một góc và chất lượng `OK` |
+| START kiểu `measurement_only` | ACK `accepted` trong preflight; ACK `applied` khi có mẫu ổn định đủ điều kiện và đúng session |
+| Telemetry của một MPU | Một phần tử `pitch_deg` có số, các kênh chưa có dữ liệu là `null`; cung và độ lệch chưa hợp lệ |
+| STOP | ACK `applied` và sau đó phiên có `final.is_final:true`, `meta.storage_status:saved` |
+
+Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng Dashboard connected. Khi chỉ có một MPU, thời gian hợp lệ của phép đo bốn điểm bằng 0 và phần còn lại nằm trong `invalid_ms`. Firmware vẫn ghi nhận được góc và lưu kết quả phiên chẩn đoán. Outbox RAM thử gửi lại bản tổng kết và sự kiện khoảng thiếu dữ liệu trong cùng boot đến khi backend nhận lưu. Mất nguồn sẽ mất phần còn trong hàng đợi.
+
+## Lấy mốc với bốn MPU trên mạch thật
+
+1. Gắn và xác nhận đúng bốn kênh P1–P4. Dùng số đo thật d12/d23/d34, bật `SPT_MOUNTING_CONFIRMED` rồi nạp firmware đã build cho `esp32dev`.
+2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
+
+3. Bắt đầu phiên có mốc, kiểm tra độ lệch RMS của bốn cảm biến và phân bố thời gian. Bấm kết thúc rồi kiểm tra bản tổng kết cuối. Xem [vòng đời phiên](architecture.md) và [mốc theo tài khoản](accounts.md).
+
+## Firebase Emulator
 
 Cần JDK **21** để chạy CLI/emulator đã khóa trong devDependencies. Nếu `java -version` vẫn chọn Java 8, đặt JAVA_HOME tới JDK 21 và đưa `JAVA_HOME/bin` lên đầu PATH cho terminal này. Không cần đăng nhập Firebase để dùng project demo.
 
 ```powershell
-cd backend
+Set-Location backend
 npm run emulators
 ```
 
@@ -65,7 +117,7 @@ FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000
 
 Khởi động lại backend. Host emulator không có tiền tố HTTP. Để thử đăng nhập và ghép ESP32, xem thêm [chế độ tài khoản](accounts.md). Cấu hình và rules nằm ở `backend/integrations/firebase/`. Dùng export/import nếu cần giữ dữ liệu Emulator qua các lần chạy.
 
-## 3. Firebase RTDB thật
+## Firebase RTDB thật
 
 Tạo database dành cho đồ án, lấy chính xác project ID và Database URL từ Firebase Console. Cấu hình `.env`:
 
@@ -82,49 +134,6 @@ Adapter bảo toàn null/collection rỗng của JSON bằng marker nội bộ `
 
 Chỉ một instance backend điều phối cùng bộ thiết bị. Chuyển driver không tự di chuyển lịch sử từ file sang Firebase. `storage_driver` trong metadata cho biết adapter đã dùng; Firebase Emulator cũng dùng driver firebase nhưng không phải cloud thật.
 
-## 4. Mosquitto bằng Docker Compose
+## Khi triển khai ngoài LAN
 
-Cần Docker/Compose, chạy tại `backend/` sau configure:
-
-```powershell
-npm run broker:config
-docker compose up --build
-```
-
-Script tạo password hash PBKDF2 và ACL trong `.runtime/mosquitto/`, không in password. Linux cần bảo đảm user của container Mosquitto đọc được các tệp mount này. Compose này dành cho phát triển, chỉ publish port ra loopback; dừng broker/backend Node local trước để tránh trùng port. Simulator chạy trên host dùng cùng `.env`.
-
-Compose giữ dữ liệu bằng named volume. Không chạy `docker compose down -v` nếu còn cần lịch sử. Môi trường hiện tại chưa chạy kiểm chứng Compose/Mosquitto; đường Node local/Aedes đã được kiểm thử tích hợp.
-
-## 5. Triển khai Internet
-
-- Dùng broker public có DNS, tài khoản/ACL và certificate hợp lệ. Có template `mosquitto-tls.conf.example` cho listener 8883; mount certificate/key riêng. Cập nhật publish port/firewall theo môi trường đã chọn.
-- Backend đặt `MQTT_URL=mqtts://...`, user/password, `MQTT_CA_FILE` nếu CA riêng; ESP32 cũng cần client TLS và xác minh CA.
-- Dùng HTTPS reverse proxy cho API/SSE. Tắt proxy buffering cho `/api/v1/stream`; chỉ cho các origin frontend cần thiết trong ALLOWED_ORIGINS.
-- Đặt NODE_ENV=production: runtime yêu cầu MQTT TLS có auth và Firebase thật. API dùng Bearer token dài ≥24 ký tự; token hiện có quyền quản lý toàn bộ demo, chưa có phân quyền nhiều người dùng. Không nhúng service account vào frontend.
-- Thử điện thoại 4G/5G khác mạng thiết bị trước khi coi đạt yêu cầu Internet. Không coi broker LAN hoặc localhost là bản triển khai Internet.
-
-## 6. Kiểm thử
-
-Từ `backend/`:
-
-```powershell
-npm run check
-npm test
-npm run test:firebase
-```
-
-`npm test` chạy logic và Node-RED/MQTT/REST/SSE với cổng và thư mục tạm riêng. `npm run test:firebase` khởi động Auth và RTDB Emulator cho project demo, kiểm tra lưu trữ, xác minh email, đăng nhập và cách ly giữa hai tài khoản, rồi tắt emulator. Lần đầu cần Internet để tải Database Emulator.
-
-## 7. Firmware
-
-Đọc [bảng đấu ESP32/TCA9548A/bốn MPU6050](../hardware/README.md) trước khi cấp điện. Source dùng ESP32 classic `esp32dev`, GPIO21/22, TCA 0x70, mỗi MPU 0x68 và mapping kênh 0..3 thành P1..P4; cần xác nhận đúng breakout, nguồn/pull-up và hướng lắp thực tế.
-
-Từ gốc repository:
-
-```text
-pio run -d hardware/firmware
-pio run -d hardware/firmware -t upload
-pio device monitor -d hardware/firmware -b 115200
-```
-
-Firmware dùng MQTT v2 và tài khoản riêng của thiết bị. Xem [hướng dẫn LAN và thử với một MPU](device-integration.md) để đặt listener, khởi chạy Dashboard connected và xác nhận IDLE, START/STOP và bản tổng kết. Dùng `npm run demo` để mở chế độ minh họa độc lập, hoặc `npm run connected` để đọc dữ liệu thật hay simulator qua REST.
+Broker Aedes đi kèm phục vụ phát triển. Với `NODE_ENV=production`, dùng Firebase thật và broker MQTT có TLS, xác thực và ACL theo [giao thức](mqtt-contract.md). Cấu hình `mqtts://`, CA và tên DNS khớp chứng chỉ ở cả hai đầu. Đưa Dashboard và API sau HTTPS, giới hạn origin và giữ khóa quản trị trên máy chủ. Kiểm thử lại kết nối trước khi sử dụng.

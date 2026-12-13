@@ -57,5 +57,7 @@ class HistoryApiAnalytics extends HistoryDataService {
     report.warnings.push('Báo cáo được tính từ API Nhật ký của backend đang chạy. Phân bố và thống kê vùng lưng chỉ hiện khi lịch sử có dữ liệu tương ứng.');
     return report;
   }
+  // The legacy History API has no endpoint for this additive sidecar.
+  async postureTimeline() {return {items:[],truncated:false};}
 }
 module.exports = { HistoryApiAnalytics };

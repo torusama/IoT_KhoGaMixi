@@ -21,12 +21,15 @@ function timeComposition(totals) {
     {key:'invalid',label:'Thiếu / lỗi cảm biến',ms:totals.invalidMs,color:'#dce3df'}
   ];
 }
-function summarizeHabits(totals,sessions) {
+function summarizeHabits(totals,sessions,distributions=[]) {
   const durations=sessions.map(s=>s.elapsedMs).filter(finite),bouts=sessions.map(s=>s.longestBoutMs).filter(finite);
+  const distribution=distributions.length===1?distributions[0]:distributions.length===0
+    ?{binsMs:totals.deviationBinsMs||Array(6).fill(0),coverageMs:totals.deviationCoverageMs||0,metricMs:totals.metricMs}
+    :null;
   return {composition:timeComposition(totals),classifiedMs:finite(totals.aboveMs)?totals.metricMs:0,averageSessionMs:durations.length?durations.reduce((sum,ms)=>sum+ms,0)/durations.length:null,
     longestSessionMs:durations.length?Math.max(...durations):null,longestBoutMs:bouts.length?Math.max(...bouts):null,
     boutSessionCount:sessions.filter(s=>s.longestBoutMs!==null).length,
-    distribution:{binsMs:totals.deviationBinsMs||Array(6).fill(0),coverageMs:totals.deviationCoverageMs||0,metricMs:totals.metricMs},
+    distribution,distributionsByMetric:distributions,
     sessions:sessions.sort((a,b)=>a.start-b.start).map(session=>({...session,composition:timeComposition(session)}))};
 }
 module.exports={savedBoutMs,summarizeHabits,timeComposition};

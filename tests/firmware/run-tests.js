@@ -21,7 +21,9 @@ try {
     path.join(repositoryRoot, 'hardware/firmware/src/cluster_processor.cpp'),
     path.join(repositoryRoot, 'hardware/firmware/src/email_alert.cpp'),
     path.join(repositoryRoot, 'hardware/firmware/src/reference_capture.cpp'),
+    path.join(repositoryRoot, 'hardware/firmware/src/reference_deviation.cpp'),
     path.join(repositoryRoot, 'hardware/firmware/src/vibration_controller.cpp'),
+    path.join(__dirname, 'reference_deviation.test.cpp'),
     path.join(__dirname, 'vibration_controller.test.cpp'),
     '-o', executable
   ], { encoding: 'utf8', windowsHide: true });

@@ -6,10 +6,75 @@ const path = require('node:path');
 const os = require('node:os');
 const { FileStore } = require('../../backend/integrations/firebase/store');
 const { validateMessage, DEFAULT_REMINDER_CONFIG } = require('../../backend/integrations/mqtt/protocol');
+const { route } = require('../../backend/node-red/api');
+const { relativeAngles } = require('../../backend/logic/reference');
+const { PostureCalibration } = require('../../backend/logic/posture-calibration');
 const { localDay } = require('../../backend/logic/service');
 const { encode, decode } = require('../../backend/integrations/firebase/store');
 const { fixture, running, state, snapshot, ack, summary, event, data, clusterData, removeTestDir } = require('./helpers');
 const rejects = (operation, code) => assert.rejects(operation, error => error.code === code);
+
+test('command retries preserve wire JSON after Firebase changes object key order', async () => {
+  const f=await fixture();await f.ingest(state());
+  const command=await f.service.command('esp32_01',{command:'START',command_id:'stable_wire'});
+  const first=JSON.stringify(f.transport.sent.at(-1).payload);
+  const stored=await f.store.get(`commands/${command.command_id}`);
+  stored.payload=Object.fromEntries(Object.entries(stored.payload).reverse());
+  await f.store.update({[`commands/${command.command_id}`]:stored});
+  f.advance(2500);await f.service.tick();
+  assert.equal(JSON.stringify(f.transport.sent.at(-1).payload),first);
+});
+
+test('IDLE closed-session evidence recovers a lost STOP result and preserves the saved final', async () => {
+  const f=await running();
+  await f.ingest(summary(f.command,{is_final:true}));
+  const reads=[];
+  const get=f.store.get.bind(f.store);
+  f.store.get=async path=>{reads.push(path);return get(path);};
+  await f.ingest(state({state_seq:2,last_closed_session_id:f.command.payload.session_id}));
+  assert.ok(reads.includes(`sessions/${f.command.payload.session_id}/meta`));
+  assert.ok(reads.includes(`sessions/${f.command.payload.session_id}/final`));
+  assert.ok(!reads.includes(`sessions/${f.command.payload.session_id}`));
+  reads.length=0;
+  await f.ingest(state({state_seq:3,t_mono_us:2000000,last_closed_session_id:f.command.payload.session_id}));
+  assert.deepEqual(reads,[]);
+  const session=await f.service.sessionInfo(f.command.payload.session_id);
+  assert.equal(session.meta.status,'stopped');assert.equal(session.meta.storage_status,'saved');
+  assert.equal(session.meta.ended_at_ms,session.meta.started_at_ms+2000);
+  assert.equal(session.final.is_final,true);
+});
+
+test('device endpoint returns 409 until a new boot state is persisted', async () => {
+  const f=await fixture();
+  let release,started;
+  const blocked=new Promise(resolve=>release=resolve),writing=new Promise(resolve=>started=resolve);
+  const update=f.store.update.bind(f.store);
+  f.store.update=async changes=>{started();await blocked;await update(changes);};
+  const first=f.ingest(state());
+  await writing;
+  await assert.rejects(route(f.service,{url:'/api/v1/devices/esp32_01',method:'GET'}, {}, new Set()),
+    error=>error.code==='DEVICE_SYNCING'&&error.status===409);
+  release();
+  await first;
+  f.store.update=update;
+  assert.equal(f.service.synchronizedDevice('esp32_01').state.state,'IDLE');
+});
+
+test('calibration refuses pending commands and observe tolerates an unsynchronized state', async () => {
+  const f=await fixture();
+  await f.ingest(state());
+  const calibration=new PostureCalibration({store:f.store,service:f.service});
+  f.service.devices.get('esp32_01').control={pending_command_id:'pending_start'};
+  await assert.rejects(calibration.start('esp32_01',true),
+    error=>error.code==='SESSION_LOCKED'&&error.status===409&&/lệnh đang chờ/.test(error.message));
+
+  f.service.devices.set('esp32_01',{state:null,connection:'online',last_state_at_ms:1794405600000,control:{},fresh:false});
+  f.service.heartbeats.set('esp32_01',{state:state({boot_id:'boot_new'}),receivedAt:1794405600000,online:true});
+  calibration.captures.set('esp32_01',{active:true,saving:false,startedAt:1794405600000,progress:{status:'stabilizing'}});
+  await assert.doesNotReject(calibration.observe('esp32_01'));
+  assert.equal(calibration.captures.get('esp32_01').active,false);
+  assert.equal(calibration.captures.get('esp32_01').progress.status,'error');
+});
 
 test('retained state cannot authorize commands; heartbeat sequence controls freshness', async () => {
   const f = await fixture();
@@ -137,8 +202,8 @@ test('reference requires guidance and confirmed applied config; no-reference sup
 
 test('a mounted four-sensor device saves a reference and records threshold time without measured distances', async () => {
   const f = await fixture();
-  const config = { ...snapshot(), distances_mm: null, diagnostic_only: false, reference_supported: true };
-  await rejects(f.ingest(state({ config: { ...config, mounting_confirmed: false } })), 'INVALID_MESSAGE');
+  const config = { ...snapshot(), distances_mm: null, diagnostic_only: false, mounting_confirmed: true, reference_supported: true };
+  await rejects(f.ingest(state({ config: { ...config, mounting_confirmed: false } })), 'INVALID_CONFIG');
   await f.ingest(state({ config }));
   await rejects(f.service.command('esp32_01', { command: 'START', mode: 'reference' }), 'REFERENCE_REQUIRED');
   const capture = await f.service.command('esp32_01', { command: 'SET_REFERENCE', guided_confirmation: true, posture: 'seated' });
@@ -161,28 +226,72 @@ test('a mounted four-sensor device saves a reference and records threshold time 
   assert.deepEqual(detail.final.deviation_stats, stats);
 });
 
+test('personal START with full-precision reference and email fits the receive and retry command buffers', async () => {
+  const f=await fixture();
+  const deviceId='esp32_'+'x'.repeat(58);
+  const config={...snapshot(),personal_reference_supported:true,email_events_supported:true};
+  await f.ingest(state({device_id:deviceId,config}));
+  f.service.alerts={deviceSettings:()=>({threshold_deg:15,hold_seconds:180})};
+  const pitch_deg=[1.234567,-20.123456,30.654321,-179.99999];
+  const personalReference={reference_rev:'personal_'+'a'.repeat(32),device_id:deviceId,posture:'seated',pitch_deg,
+    relative_deg:relativeAngles(pitch_deg),calibration_rev:config.calibration_rev,geometry_rev:config.geometry_rev};
+  const command=await f.service.command(deviceId,{command:'START',mode:'reference'},{personalReference});
+  const bytes=Buffer.byteLength(JSON.stringify(command.payload));
+  assert.ok(bytes>640,`expected regression payload to exceed old 640-byte limit, got ${bytes}`);
+  assert.ok(bytes<1024,`expected payload to fit the shared 1024-byte limit, got ${bytes}`);
+  assert.deepEqual(command.payload.email_alert,{threshold_deg:15,hold_seconds:180});
+});
+
+test('RMS summary with an applied personal revision validates and receives receipts mid-session and at final', async () => {
+  const f=await fixture();
+  const deviceConfig={...snapshot(),personal_reference_supported:true};
+  await f.ingest(state({config:deviceConfig}));
+  const pitch_deg=[1.234567,-20.123456,30.654321,-179.99999];
+  const personalReference={reference_rev:'personal_'+'b'.repeat(32),device_id:'esp32_01',posture:'seated',pitch_deg,
+    relative_deg:relativeAngles(pitch_deg),calibration_rev:deviceConfig.calibration_rev,geometry_rev:deviceConfig.geometry_rev};
+  const command=await f.service.command('esp32_01',{command:'START',mode:'reference'},{personalReference});
+  await f.ingest(ack(command));
+  const metric='rms_reference_deviation',referenceRev=personalReference.reference_rev;
+  const stats={metric,metric_version:1,reference_rev:referenceRev,threshold_deg:15,above_threshold_ms:500,posture_event_count:1};
+  const first=summary(command,{metric,metric_version:1,valid_metric_ms:1000,histogram_ms:[1000,0,0,0,0,0],deviation_stats:stats});
+  await f.ingest(first);
+  const finalStats={...stats,above_threshold_ms:1000,posture_event_count:2};
+  await f.ingest(summary(command,{message_id:'summary_final',summary_seq:2,elapsed_ms:3000,valid_measurement_ms:3000,
+    valid_metric_ms:2000,histogram_ms:[2000,0,0,0,0,0],metric,metric_version:1,deviation_stats:finalStats,is_final:true}));
+  assert.equal(f.transport.sent.filter(item=>item.topic.endsWith('/receipt')).length,2);
+  const saved=await f.service.sessionInfo(command.payload.session_id);
+  assert.equal(saved.latest_summary.deviation_stats.reference_rev,referenceRev);
+  assert.equal(saved.final.metric,metric);
+  assert.equal(saved.final.deviation_stats.metric_version,1);
+});
+
 test('reminder configuration is validated, applied from ACK and idempotent by command ID', async () => {
   const f = await fixture();
-  await f.ingest(state({ config: snapshot(true) }));
+  const reminderConfig = { enabled: true, trigger_deg: 0.1, release_deg: 0.005, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000 };
+  await f.ingest(state({ config: snapshot(true), reminder_enabled: true, reminder_config: reminderConfig }));
+  assert.equal(f.service.device('esp32_01').connection, 'online');
+  assert.throws(() => validateMessage('posture/esp32_01/state', state({
+    config: snapshot(true), reminder_enabled: true,
+    reminder_config: { ...reminderConfig, cooldown_ms: 2001, pulse_ms: 2001 }
+  })), { code: 'INVALID_MESSAGE' });
   const request = { command: 'SET_REMINDER', command_id: 'reminder_config_1', enabled: true,
-    trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 };
+    trigger_deg: 0.1, release_deg: 0.005, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000 };
   const command = await f.service.command('esp32_01', request);
   assert.deepEqual({
     enabled: command.payload.enabled, trigger_deg: command.payload.trigger_deg, release_deg: command.payload.release_deg,
     hold_ms: command.payload.hold_ms, cooldown_ms: command.payload.cooldown_ms, pulse_ms: command.payload.pulse_ms
-  }, { enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 });
+  }, reminderConfig);
   assert.equal((await f.service.command('esp32_01', request)).command_id, command.command_id);
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/cmd')).length, 1);
-  const appliedConfig = { enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 };
-  await f.ingest(ack(command, { reminder_config: appliedConfig }));
-  assert.deepEqual(f.service.device('esp32_01').state.reminder_config, appliedConfig);
+  await f.ingest(ack(command, { reminder_config: reminderConfig }));
+  assert.deepEqual(f.service.device('esp32_01').state.reminder_config, reminderConfig);
   await rejects(f.service.command('esp32_01', { command: 'SET_REMINDER', enabled: true,
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
 });
 
-test('hardware reminder defaults wait 30 seconds and allow an explicit quick-test preset', async () => {
+test('hardware reminder defaults trigger above five degrees with a three-second cooldown', async () => {
   assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
-    enabled: false, trigger_deg: 15, release_deg: 10, hold_ms: 30000, cooldown_ms: 120000, pulse_ms: 200
+    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 3000, pulse_ms: 200
   });
   const f = await fixture();
   await f.ingest(state({ config: snapshot(true) }));
@@ -194,9 +303,9 @@ test('hardware reminder defaults wait 30 seconds and allow an explicit quick-tes
   }, { ...DEFAULT_REMINDER_CONFIG, enabled: true });
   await f.ingest(ack(defaults, { reminder_config: { ...DEFAULT_REMINDER_CONFIG, enabled: true } }));
 
-  const quickTest = { enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200 };
-  const command = await f.service.command('esp32_01', { command: 'SET_REMINDER', ...quickTest });
-  assert.deepEqual(Object.fromEntries(Object.keys(quickTest).map(field => [field, command.payload[field]])), quickTest);
+  const noCooldown = { enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 0, pulse_ms: 200 };
+  const command = await f.service.command('esp32_01', { command: 'SET_REMINDER', ...noCooldown });
+  assert.deepEqual(Object.fromEntries(Object.keys(noCooldown).map(field => [field, command.payload[field]])), noCooldown);
 });
 
 test('STOP targets exact session; final saved differs from STOP applied', async () => {
@@ -354,6 +463,48 @@ test('a telemetry batch commits all clusters together before a single receipt an
   await rejects(ingest({ ...batch, t_mono_us: 3100001 }), 'MESSAGE_CONFLICT');
 });
 
+test('offline clusters are stored and receipted without replacing live telemetry', async () => {
+  const f = await running();
+  const live = clusterData(f.command, { delivery_mode: 'live', captured_at_mono_us: 3000000 });
+  await f.ingest(live);
+  const cached = clusterData(f.command, { message_id: 'cluster_cached', delivery_mode: 'offline_cache',
+    captured_at_mono_us: 3100000, telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19,
+    t_mono_us: 3100000, cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
+  await f.ingest(cached);
+  await f.ingest(cached);
+  const stored = await f.store.get(`sessions/${cached.session_id}/keyframes/${cached.boot_id}_${String(cached.sample_seq).padStart(12, '0')}`);
+  assert.equal(stored.delivery_mode, 'offline_cache');
+  assert.equal(stored.captured_at_mono_us, cached.t_mono_us);
+  assert.ok(Number.isFinite(stored.received_at_ms));
+  assert.equal(f.service.device('esp32_01').telemetry.sample_seq, live.sample_seq);
+  assert.equal(f.transport.sent.filter(x => x.topic.endsWith('/receipt') && x.payload.message_id === cached.message_id).length, 2);
+  await rejects(f.ingest({ ...cached, delivery_mode: 'live' }), 'MESSAGE_CONFLICT');
+  await rejects(f.ingest({ ...cached, message_id: 'bad_cache', cache_hit: false }), 'INVALID_MESSAGE');
+  await rejects(f.ingest({ ...cached, message_id: 'bad_time', captured_at_mono_us: 1 }), 'INVALID_MESSAGE');
+  const next = clusterData(f.command, { message_id: 'cluster_live_2', delivery_mode: 'live',
+    captured_at_mono_us: 3200000, telemetry_seq: 3, sample_seq_first: 20, sample_seq: 24,
+    t_mono_us: 3200000, cluster_start_mono_us: 3120000, cluster_end_mono_us: 3200000 });
+  await f.ingest(next);
+  assert.equal(f.service.device('esp32_01').telemetry.sample_seq, next.sample_seq);
+});
+
+test('mixed cached and live clusters in one retried batch retain individual labels', async () => {
+  const f = await running();
+  const old = clusterData(f.command, { delivery_mode: 'offline_cache', captured_at_mono_us: 3000000 });
+  const fresh = clusterData(f.command, { message_id: 'cluster_fresh', delivery_mode: 'live', captured_at_mono_us: 3100000,
+    telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19, t_mono_us: 3100000,
+    cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
+  const batch = { schema_version: 2, device_id: old.device_id, boot_id: old.boot_id, session_id: old.session_id,
+    message_id: 'mixed_batch', t_mono_us: 3100000, frames: [old, fresh] };
+  const ingest = () => f.service.ingest(`posture/${old.device_id}/data`, batch);
+  await ingest();
+  await ingest();
+  const stored = await f.store.get(`sessions/${old.session_id}/keyframes`);
+  assert.deepEqual(Object.values(stored).map(x => x.delivery_mode).sort(), ['live', 'offline_cache']);
+  assert.equal(f.service.device(old.device_id).telemetry.sample_seq, fresh.sample_seq);
+  assert.equal(f.transport.sent.filter(x => x.topic.endsWith('/receipt') && x.payload.message_id === batch.message_id).length, 2);
+});
+
 test('live cluster telemetry starts at the first sequence of each session on the same boot', async () => {
   const f = await running();
   const first = clusterData(f.command, { telemetry_seq: 548 });
@@ -424,6 +575,27 @@ test('durable file reload keeps pending command without automatic replay until f
   assert.equal(second.service.device('esp32_01').connection, 'offline');
   await second.ingest(state({ state_seq: 2, state: 'RUNNING', session_id: command.payload.session_id }));
   assert.equal((await second.service.commandStatus(command.command_id)).status, 'applied');
+});
+
+test('backend restart cancels pending commands from an older persisted device boot', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'spt-store-'));
+  t.after(() => removeTestDir(directory));
+  const file = path.join(directory, 'state.json'); const store = await new FileStore(file).init();
+  const first = await fixture({ store }); await first.ingest(state());
+  const start = await first.service.command('esp32_01', { command: 'START', command_id: 'start_before_reboot' });
+  await first.ingest(ack(start));
+  const stop = await first.service.command('esp32_01', {
+    command: 'STOP', session_id: start.payload.session_id, command_id: 'stop_before_reboot'
+  });
+  await first.service.close();
+
+  await store.update({ 'devices/esp32_01/state': state({ boot_id: 'boot_2', state_seq: 1 }) });
+  const second = await fixture({ store: await new FileStore(file).init() });
+  await second.service.tick();
+
+  assert.equal((await second.service.commandStatus(stop.command_id)).status, 'cancelled');
+  assert.equal((await second.service.commandStatus(stop.command_id)).result.reason, 'DEVICE_REBOOT');
+  assert.equal(second.service.device('esp32_01').pending_command_id, null);
 });
 
 test('history pagination and report use one cumulative snapshot per session and start-day timezone', async () => {
@@ -514,4 +686,20 @@ test('late storage commit preserves command reservation and final retry refreshe
   await rejects(f.ingest(final), 'STORAGE_UNAVAILABLE');
   await f.ingest(final);
   assert.equal((await f.service.sessionInfo(command.payload.session_id)).meta.storage_status, 'saved');
+});
+
+test('file-backed running heartbeats avoid rewriting history but preserve state transitions', async () => {
+  const f = await running();
+  const current = structuredClone(f.service.devices.get('esp32_01').state);
+  let writes = 0;
+  const update = f.store.update.bind(f.store);
+  f.store.update = async changes => { writes++; return update(changes); };
+  await f.service.onState({ ...current, state: 'RUNNING', state_seq: current.state_seq + 1,
+    t_mono_us: current.t_mono_us + 1000000, cluster_overflows: 3 }, false, Date.now());
+  assert.equal(writes, 0);
+  assert.equal(f.service.devices.get('esp32_01').state.cluster_overflows, 3);
+  await f.service.onState({ ...current, state: 'STOPPING', state_seq: current.state_seq + 2,
+    t_mono_us: current.t_mono_us + 2000000 }, false, Date.now());
+  assert.equal(writes, 1);
+  assert.equal((await f.store.get('devices/esp32_01/state')).state, 'STOPPING');
 });

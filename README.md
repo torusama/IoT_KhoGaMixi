@@ -1,37 +1,116 @@
+<div align="center">
+
 # Smart Posture Tracker
 
-Hệ thống dùng ESP32 và bốn MPU6050 để ước lượng đường cong bề mặt lưng 2D, theo dõi góc và tổng hợp phiên. Đường cong không phải mô hình giải phẫu chính xác và không dùng để chẩn đoán y khoa.
+### Hệ thống IoT theo dõi tư thế ngồi
 
-## Đọc phần này trước khi nối mạch
+Theo dõi chuyển động lưng với ESP32 và bốn cảm biến MPU6050, xem mô hình 2D và 3D trực tiếp, lưu phiên đo và phân tích thay đổi theo thời gian.
 
-**ESP32 và simulator đều có thể kết nối backend bằng MQTT v2.** Có thể kiểm tra đường truyền và phiên chẩn đoán bằng một MPU6050 trên mạch thật.
+![ESP32](https://img.shields.io/badge/ESP32-000000?logo=espressif&logoColor=white)
+![Arduino](https://img.shields.io/badge/Arduino-00878F?logo=arduino&logoColor=white)
+![MQTT](https://img.shields.io/badge/MQTT-660066?logo=mqtt&logoColor=white)
+![Node-RED](https://img.shields.io/badge/Node--RED-8F0000?logo=nodered&logoColor=white)
+![Firebase](https://img.shields.io/badge/Firebase-DD2C00?logo=firebase&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 
-| Chặng | Hiện trạng đã đối chiếu source |
-|---|---|
-| MPU6050 → ESP32 | Đọc qua TCA9548A hoặc thử một MPU nối trực tiếp |
-| ESP32 → MQTT broker | Xác thực bằng tài khoản thiết bị và gửi MQTT v2 |
-| Broker → backend | Có MQTT subscriber, validator v2, quản lý phiên, lưu trữ và REST/SSE; đã kiểm thử bằng simulator |
-| Firmware → backend v2 | Hỗ trợ heartbeat, START/STOP, telemetry, tổng kết và phiên chẩn đoán |
-| Backend → dashboard cổng 1881 | `npm run connected` đọc API để hiển thị góc, mốc cá nhân, trạng thái phiên và lịch sử |
-| Dashboard Simulation | Chạy độc lập, dữ liệu tự sinh trong model; không chứng minh đang nhận ESP32 |
-| USB/Serial → backend | **Chưa có** bộ nhận dữ liệu Serial; USB hiện để nạp, cấp nguồn và xem log |
+**Đồ án IoT · ESP32 · Trực quan hóa tư thế**
 
-Đường dữ liệu đích:
+[Chạy thử](#chạy-thử) · [Tài liệu](docs/README.md) · [Nhật ký thay đổi](report/README.md) · [Kiểm thử](tests/README.md)
+
+</div>
+
+---
+
+## Tổng quan
+
+Smart Posture Tracker thu nhận góc nghiêng từ bốn cảm biến đặt dọc lưng. Hệ thống dựng đường cong ước lượng, hiển thị chuyển động trên dashboard và so sánh số đo với tư thế người dùng đã lưu. Các phiên hoàn tất có thể được xem lại qua biểu đồ, thống kê và nhận xét AI.
+
+## Mô hình tư thế 2D và 3D
+
+Hai mô hình cùng sử dụng số đo P1–P4. Mô hình 2D giúp quan sát đường cong và vị trí cảm biến. Mô hình 3D giúp xem tư thế từ nhiều góc nhìn.
+
+<table>
+  <tr><th>Mô hình 2D</th><th>Mô hình 3D</th></tr>
+  <tr>
+    <td width="50%"><img src="material/2D-vid.gif" alt="Chuyển động của mô hình tư thế 2D" width="100%"></td>
+    <td width="50%"><img src="material/3D-vid.gif" alt="Chuyển động của mô hình tư thế 3D" width="100%"></td>
+  </tr>
+</table>
+
+Đường cong là mô hình ước lượng bề mặt lưng, phục vụ theo dõi tư thế và không dùng để chẩn đoán y khoa. Xem [cách dựng ba cung](docs/geometry.md).
+
+## Tính năng
+
+- **Theo dõi trực tiếp** góc nghiêng và tình trạng của bốn cảm biến trên dashboard.
+- **Lưu tư thế mục tiêu** để so sánh số đo với mốc cá nhân.
+- **Quản lý phiên đo** với trạng thái bắt đầu, kết thúc và xác nhận lưu dữ liệu.
+- **Xem lịch sử và biểu đồ** theo phiên hoặc theo khoảng thời gian.
+- **Nhận xét từ AI** dựa trên thống kê các phiên đã chọn khi dịch vụ được cấu hình.
+- **Nhắc rung và cảnh báo email** theo cấu hình của thiết bị và tài khoản.
+- **Thử Demo** với dữ liệu mô phỏng ngay cả khi chưa kết nối mạch.
+
+## Giao diện
+
+<table>
+  <tr><th>Theo dõi tư thế 2D</th><th>Tổng quan phiên đo</th></tr>
+  <tr>
+    <td width="50%"><img src="material/2D.png" alt="Giao diện theo dõi tư thế 2D" width="100%"></td>
+    <td width="50%"><img src="material/bieu-do-tong.png" alt="Tổng quan và biểu đồ phiên đo" width="100%"></td>
+  </tr>
+  <tr><th>Biểu đồ theo dõi</th><th>Phân tích theo phiên</th></tr>
+  <tr>
+    <td><img src="material/bieu-do-0.png" alt="Biểu đồ theo dõi tư thế" width="100%"></td>
+    <td><img src="material/bieu-do-1.png" alt="Biểu đồ phân tích theo phiên" width="100%"></td>
+  </tr>
+  <tr><th>Chuyển động biểu đồ</th><th>Đánh giá từ AI</th></tr>
+  <tr>
+    <td><img src="material/bieu-do-vid.gif" alt="Biểu đồ cập nhật theo chuyển động" width="100%"></td>
+    <td><img src="material/danh-gia-ai.png" alt="Nhận xét AI trên dashboard" width="100%"></td>
+  </tr>
+</table>
+
+## Chạy thử
+
+Cần **Node.js từ 22.9** và npm. Chạy các lệnh trong PowerShell tại thư mục gốc.
+
+### Xem Demo
+
+```powershell
+npm ci --prefix frontend/dashboard
+npm run demo --prefix frontend/dashboard
+```
+
+Mở [trang Demo](http://127.0.0.1:1881/spt/demo), nhập đủ bốn góc và lưu mốc. Bấm **Bắt đầu** rồi **Kết thúc** để tạo phiên, hoặc dùng nút **Tạo 14 phiên ngẫu nhiên** để xem phân tích.
+
+### Chạy toàn hệ thống trên Windows
+
+```powershell
+.\run-web.ps1 -Simulator
+```
+
+Mở [trang Tổng quan](http://127.0.0.1:1881/spt/dashboard). Script chạy broker, backend, simulator và dashboard. Dùng `.\stop-web.ps1` để dừng. Với ESP32 thật, xem [đấu mạch](hardware/README.md) và [thiết lập thiết bị](docs/setup.md), sau đó chạy `.\run-web.ps1`.
+
+## Kiến trúc
 
 ```mermaid
 flowchart LR
-    Sensors[4 MPU6050] -->|I2C qua TCA9548A| Device[ESP32]
-    Device -->|MQTT v2 có xác thực| Broker[MQTT broker]
-    Simulator[Simulator v2] -->|Đường đã kiểm thử| Broker
-    Broker --> Receiver[Node-RED: nhận và xác thực]
-    Receiver --> Store[File hoặc Firebase]
-    Receiver --> API[REST và SSE: cổng 1880]
-    API -->|REST qua adapter phía máy chủ| Dashboard[Dashboard: cổng 1881]
+    MPU[4 cảm biến MPU6050] -->|I²C| TCA[TCA9548A]
+    TCA -->|I²C| ESP[ESP32]
+    ESP -->|Điều khiển| MOTOR[Motor rung]
+    ESP <-->|MQTT v2| BROKER[Broker MQTT]
+    SIM[Simulator thiết bị] <-->|MQTT v2| BROKER
+    BROKER <-->|MQTT v2| BACKEND[Backend Node-RED]
+    BACKEND <-->|Đọc và lưu| STORE[(File hoặc Firebase RTDB)]
+    BACKEND <-->|Xác thực tài khoản| AUTH[Firebase Authentication]
+    BACKEND <-->|Đánh giá AI| AI[NVIDIA API]
+    BACKEND -->|Gửi email| SMTP[Dịch vụ SMTP]
+    BACKEND <-->|REST và SSE| DASH[Dashboard Node-RED]
+    DASH <-->|HTTP| BROWSER[Trình duyệt]
 ```
 
-Không có kết nối WebSocket trực tiếp từ ESP32 đến trình duyệt trong firmware hiện tại. Socket.IO bên trong FlowFuse Dashboard phục vụ giao diện, không thay đường nhận MQTT của thiết bị.
+ESP32 đọc cảm biến, tính toán và điều khiển rung tại thiết bị. Broker chuyển dữ liệu, lệnh và xác nhận giữa ESP32 với backend. Backend quản lý phiên và lưu lịch sử. Dashboard chạy riêng, lấy dữ liệu qua API backend rồi hiển thị trên trình duyệt.
 
-## Tài liệu bàn giao theo công việc
+Simulator thay nguồn ESP32 khi thử hệ thống. Tab Demo có dữ liệu mô phỏng riêng trong trình duyệt và dùng luồng phân tích riêng của dashboard. Firebase Authentication, Firebase RTDB, NVIDIA và SMTP là các thành phần tùy chọn theo cấu hình. Với phiên thiết bị, backend gọi NVIDIA để tạo đánh giá. Với Demo, dashboard gửi dữ liệu tổng hợp qua luồng riêng để gọi NVIDIA.
 
 | Bạn cần làm gì? | Đọc ở đâu? |
 |---|---|
@@ -44,6 +123,7 @@ Không có kết nối WebSocket trực tiếp từ ESP32 đến trình duyệt 
 | Kết nối frontend với backend | [API REST/SSE](docs/api.md) và [dashboard README](frontend/dashboard/README.md) |
 | Hiểu đo góc và dựng ba cung | [Giải thích từng bước](docs/F02.1-giai-thich.md), [contract F02.1](docs/F02.1.md) |
 | Thử lấy mốc, thống kê phiên hoặc tiếp tục F04/F05 | [Bàn giao F02.2 và F03](docs/F02.2-F03-ban-giao.md) |
+| Tra cứu quyết định hợp nhất posture insights | [Quyết định hợp nhất](docs/merge-decisions.md) |
 | Xem kiến trúc, phạm vi và nghiệm thu | [Kiến trúc](docs/architecture.md), [PLAN](docs/PLAN.md), [báo cáo F02.1](docs/F02.1-report.md) |
 
 ## 1. Đấu mạch theo cấu hình hiện tại
@@ -167,30 +247,23 @@ Làm theo thứ tự trong [hướng dẫn tích hợp](docs/device-integration.
 
 | Thư mục | Nội dung |
 |---|---|
-| `hardware/firmware/` | PlatformIO/Arduino: I2C, lọc góc, FreeRTOS queue, MQTT v2 |
-| `backend/` | Node-RED, MQTT v2, API, persistence, broker/config và simulator |
-| `frontend/dashboard/` | Dashboard 2.0, state machine demo, Vue/CSS và flow sinh ra |
-| `frontend/assets/js/posture-api.js` | Client REST/SSE có Bearer token, dùng bởi adapter dashboard |
-| `frontend/geometry-demo/` | Công cụ kiểm chứng toán học độc lập |
-| `shared/geometry/` | Core F02.1 và adapter F01/v2, dùng được trong Node/browser |
-| `docs/` | Đấu nối/tích hợp, contract, setup, API và giải thích thuật toán |
-| `tests/` | Backend, geometry, C++ host và browser smoke |
+| [hardware](hardware/README.md) | Đấu dây và firmware ESP32 |
+| [backend](backend/README.md) | MQTT, Node-RED, lưu trữ và phân tích |
+| [frontend](frontend/README.md) | Dashboard và Demo hình học |
+| [shared/geometry](shared/geometry/) | Mô hình ba cung và chuyển đổi góc |
+| [docs](docs/README.md) | Cài đặt, giao thức và tài liệu kỹ thuật |
+| [tests](tests/README.md) | Kiểm thử phần mềm và firmware |
+| [report](report/README.md) | Nhật ký thay đổi theo ngày |
+| [material](material/) | Ảnh chụp và video giao diện |
 
-## 7. Kiểm thử
+## Kiểm thử
 
 ```powershell
-# Từ root, không cần phần cứng
-node --test tests/geometry/*.test.js
-node tests/firmware/run-tests.js
-
-# Tại backend
-npm test
-npm run check
-
-# Tại frontend/dashboard
-npm test
-# Mở npm run demo ở terminal khác trước:
-npm run test:browser
+npm ci --prefix backend
+npm ci --prefix frontend/dashboard
+npm test --prefix backend
+npm test --prefix frontend/dashboard
+npm run build --prefix frontend/dashboard
 ```
 
-Test C++ host cần g++ trong PATH hoặc biến `CXX`, không phải build/nạp ESP32. Firebase Emulator và `test:firebase` xem [setup](docs/setup.md). Test không có phần cứng không chứng minh đấu dây, nguồn, hướng lắp, noise, Wi-Fi hoặc motor thật đã hoạt động.
+Xem [hướng dẫn kiểm thử](tests/README.md) để chạy thêm các bài kiểm tra firmware, Chrome và Firebase Emulator.

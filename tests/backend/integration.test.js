@@ -81,17 +81,17 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.equal(storedReference.pitch_deg.length, 4);
   assert.equal(storedReference.relative_deg.length, 3);
   assert.equal(storedReference.calibration.profile, 'simulator_identity');
-  const vibration = await api.vibrate('esp32_01', 100, 'integration_vibration'); await applied(vibration);
+  const vibration = await api.vibrate('esp32_01', 2000, 'integration_vibration'); await applied(vibration);
   assert.equal(simulator.getState().vibrationPulses, 1);
-  await applied(await api.vibrate('esp32_01', 100, 'integration_vibration'));
+  await applied(await api.vibrate('esp32_01', 2000, 'integration_vibration'));
   assert.equal(simulator.getState().vibrationPulses, 1, 'retrying the same test command must not pulse twice');
   const reminder = await request('/devices/esp32_01/commands', {
     command: 'SET_REMINDER', enabled: true, trigger_deg: 15, release_deg: 10,
-    hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200, command_id: 'integration_reminder_on'
+    hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000, command_id: 'integration_reminder_on'
   });
   await applied(reminder);
   assert.deepEqual(simulator.getState().reminderConfig, {
-    enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 0, cooldown_ms: 1000, pulse_ms: 200
+    enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000
   });
   const startBody = { command: 'START', mode: 'reference', command_id: 'integration_start' };
   const start = await request('/devices/esp32_01/commands', startBody); await applied(start);

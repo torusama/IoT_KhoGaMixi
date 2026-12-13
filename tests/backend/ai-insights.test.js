@@ -62,6 +62,7 @@ test('AI context includes angle distributions, valid comparisons, observation-on
   assert.equal(context.coverage.allPeriodRowsRepresented,true);assert.equal(context.coverage.excludedAllocations,1);
   assert.equal(context.coverage.analyzedSessions,1);assert.equal(context.angleStatistics.length,7);
   assert.equal(context.facts.vibrationDelta.value,-10);assert.equal(context.previousPeriod.sessionCount,2);
+  assert.ok(context.charts.some(chart=>chart.id==='vibration'),'Saved vibration evidence must reach AI even when other charts fill the first six slots');
   assert.equal(context.facts.eventRateChange.value,-1);assert.equal(context.thresholdsDeg[0],15);
   assert.equal(JSON.stringify(context).includes('private_'),false);
 });
@@ -174,7 +175,7 @@ test('plain-language evidence preserves actual reference deviations, angle varia
   const context=buildContext(source),out=await createGroqInsights({config:settings,fetchImpl:async()=>response(feedback)}).generate(source);
   const labels=out.feedback.attention.flatMap(item=>[item.chart.label,...item.evidence.map(fact=>fact.label)]).join(' ');
   assert.doesNotMatch(labels,/độ lệch chuẩn|lệch tuyệt đối|phần có phân bố|giờ đo hợp lệ|P[1-4]|sự kiện|khác ban đầu|tư thế ban đầu|mức (đã )?đặt|cúi lâu/i);
-  assert.equal(out.feedback.attention.find(item=>item.chart.id==='exceedance').title,'Thời gian ngồi lệch khỏi tư thế chuẩn');
+  assert.equal(out.feedback.attention.find(item=>item.chart.id==='exceedance').title,'Tư thế thay đổi qua các phiên');
   const region=out.feedback.attention.find(item=>item.chart.id==='regions').evidence;
   const variation=out.feedback.attention.find(item=>item.chart.id==='angles').evidence;
   assert.equal(region.length,4);assert.equal(variation.length,4);
@@ -187,26 +188,30 @@ test('plain-language evidence preserves actual reference deviations, angle varia
   assert.equal(context.facts.dominantDeviationRate.value,62.5);
   assert.equal(context.facts.distributionCoverageMs.value,800,'The denominator remains measured distribution time, not the whole session');
 });
-test('both providers receive concrete natural-language examples and the same conditional slouching reminder',async()=>{
+test('both providers receive grounded writing rules without canned observations, and bounded output schemas',async()=>{
   const {createNvidiaInsights}=require('../../backend/analytics/ai-insights');
   for(const create of [createGroqInsights,createNvidiaInsights]){
     const ai=create({config:settings,fetchImpl:async(url,request)=>{
-      const messages=JSON.parse(request.body).messages;
-      const example=JSON.parse(messages.find(message=>message.role==='assistant').content);
-      assert.match(example.assessments.duration.text,/Có buổi bạn theo dõi lâu hơn những buổi khác/);
-      assert.match(example.assessments.duration.text,/Nếu ngồi học lâu và thấy mỏi/);
-      assert.doesNotMatch(JSON.stringify(example),/không nhất định|ngồi liên tục|cảm giác thoải mái của cơ thể/);
-      assert.equal(example.assessments.exceedance.title,'Thời gian ngồi lệch khỏi tư thế chuẩn');
-      assert.match(example.assessments.exceedance.text,/khi nhận ra mình đang ngồi khom quá mức/);
-      assert.match(example.reminders[0],/^Khi nhận ra mình đang ngồi khom quá mức/);
-      assert.doesNotMatch(JSON.stringify(example),/cúi lâu|khác ban đầu|mức (đã )?đặt/);
-      assert.equal(JSON.parse(messages[1].content).example_only,true);
-      assert.equal(JSON.parse(messages.at(-1).content).facts.sessions.value,1,'Actual evidence stays separate from the example');
+      const body=JSON.parse(request.body),messages=body.messages;
+      assert.equal(messages.some(message=>message.role==='assistant'),false);
+      assert.match(messages[0].content,/durationComparison/);
+      assert.match(messages[0].content,/postureComparison/);
+      assert.match(messages[0].content,/unchanged/);
+      const context=JSON.parse(messages.at(-1).content);
+      assert.equal(context.facts.sessions.value,1);
+      assert.equal(context.durationComparison.sessions,1);
+      assert.ok(context.regionComparison.length<=4);
+      if(body.response_format){
+        const schema=body.response_format.json_schema.schema;
+        assert.equal(schema.properties.overview.maxLength,280);
+        assert.equal(schema.properties.reminders.maxItems,3);
+      }
       return response(feedback);
     }});
     assert.equal((await ai.generate(await report())).status,'ready');
   }
 });
+
 test('AI request rebuilds real reports server-side and keeps browser Demo in its isolated pipeline',async()=>{
   const source=await report();let queries=0;
   const ai={status:()=>({status:'available'}),generate:async value=>({selected:value.current.totals.sessionCount,source:value.source})};
