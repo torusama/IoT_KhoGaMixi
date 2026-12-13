@@ -8,7 +8,6 @@
     "configure": "node scripts/configure.js",
     "start": "node --env-file-if-exists=.env node_modules/node-red/red.js --userDir .runtime/node-red --settings node-red/settings.js",
     "broker": "node --env-file-if-exists=.env scripts/dev-broker.js",
-    "broker:config": "node --env-file-if-exists=.env scripts/mosquitto-config.js",
     "simulator": "node --env-file-if-exists=.env scripts/simulator.js",
     "experiment": "node --env-file-if-exists=.env scripts/experiment-logger.js",
     "test": "node --test ../tests/backend/*.test.js ../tests/geometry/*.test.js",

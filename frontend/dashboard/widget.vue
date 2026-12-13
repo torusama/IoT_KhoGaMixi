@@ -533,7 +533,14 @@ export default {
       globalThis.sptReloadClientLoaded = true;
       const script = document.createElement('script'); script.src = '/spt/dev/live-reload.js'; document.head.appendChild(script);
     }
-      if (this.page === 'Demo') { this.loadDemoHistory(); try { this.localReference=JSON.parse(localStorage.getItem('spt.demo.reference.v1') || 'null'); } catch (_) {} this.demoTimer = setInterval(() => this.tickDemo(), 100); }
+    if (this.page === 'Demo') {
+      this.loadDemoHistory();
+      try {
+        const saved = JSON.parse(localStorage.getItem('spt.demo.reference.v1') || 'null');
+        if (Array.isArray(saved?.pitch) && saved.pitch.length === 4 && saved.pitch.every(this.validDemoPitch)) this.localReference = saved;
+      } catch (_) { /* An unreadable reference leaves Demo in setup. */ }
+      this.demoTimer = setInterval(() => this.tickDemo(), 100);
+    }
     this.chartKeyListener = event => {
       if (event.key === 'Tab' && (this.viewMode === '3d' || this.calibrationModalOpen)) this.modalKeydown(event);
       if (event.key === 'Escape') { if (this.expandedPanel) this.closePanel(); else if (this.calibrationModalOpen) this.closeCalibrationPreview(); else if (this.demoControlsOpen) this.demoControlsOpen = false; else if (this.viewMode === '3d') this.setViewMode('2d'); else this.chartExpanded = false; }
@@ -565,9 +572,9 @@ export default {
     s() {
       if (this.page !== 'Demo') return this.accountMode ? (this.accountState || (this.adminPreview && this.account?.role==='admin' ? {mode:'connected',connection:'offline',session:'idle',valid:false,samples:[],history:[],historyDetails:{},references:[],sensorStatus:[],distances:[]} : null)) : this.msg?.payload;
       const sensorStatus = this.demoOnline ? this.demoSensorStatus : ['offline','offline','offline','offline'];
+      const pitch = this.demoPitch.map((value, index) => sensorStatus[index] === 'ok' && this.validDemoPitch(value) ? value : null);
       return { mode:'demo', deviceId:'browser-dashboard-demo', connection:this.demoOnline?'online':'offline',
-        valid:this.demoOnline && sensorStatus.every(value => value === 'ok'), sensorStatus,
-        pitch:this.demoPitch.map((value, index) => sensorStatus[index] === 'ok' ? value : null),
+        valid:pitch.every(Number.isFinite), sensorStatus, pitch,
         distances:this.demoDistances, session:this.demoStarted === null?'idle':'active', started:this.demoStarted,
         updated:this.demoNow, pending:null, notice:this.demoNotice, samples:this.demoSamples, geometryRev:0, calibrationRev:0 };
     },
@@ -617,6 +624,7 @@ export default {
       if (state.pending) return 'Đang chờ thiết bị hoàn tất thao tác.';
       if (state.session !== 'idle') return 'Kết thúc phiên trước khi lưu tư thế mới.';
       if (state.connection !== 'online') return 'Kết nối thiết bị để lưu tư thế.';
+      if (this.page === 'Demo' && !this.demoPitch.every(this.validDemoPitch)) return 'Nhập đủ bốn góc từ −90° đến 90° để lưu mốc Demo.';
       if (!state.valid) return 'Cần dữ liệu từ đủ bốn cảm biến để lưu tư thế.';
       if (!this.accountMode && state.mode === 'connected' && this.canSaveSessionReference && !state.mountingConfirmed) return 'Cần xác nhận cách lắp cảm biến trước khi lưu tư thế.';
       return '';
@@ -732,6 +740,7 @@ export default {
       event.preventDefault(); items[(index + (event.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
     },
     toggleDemoPlayback() { this.demoPlaying = !this.demoPlaying; },
+    validDemoPitch(value) { return Number.isFinite(value) && value >= -90 && value <= 90; },
     onDemoPitchInput() { this.demoPlaying = false; this.demoSampleGap = true; this.recordDemoSample(); },
     tickDemo() {
       this.demoNow = Date.now();
@@ -891,13 +900,14 @@ export default {
       this.persistViewConfig();
     },
     captureViewReference() {
-      if (!this.s.valid || !this.s.pitch?.every(Number.isFinite)) return;
+      if (!this.s.valid || this.s.pitch?.length !== 4 || !this.s.pitch.every(Number.isFinite)) return false;
       this.localReference = { pitch: [...this.s.pitch], timestamp: Date.now(), geometryRev: this.s.geometryRev, calibrationRev: this.s.calibrationRev };
       this.guideExpanded = false;
       this.showSavedCurve = true;
       if (this.page === 'Demo') this.comparisonMode = 'personal';
       this.viewNotice = this.accountMode ? 'Đã lưu tư thế ngồi để so sánh trên trang này.' : 'Đã lưu tư thế ngồi trên trình duyệt này.';
       this.persistViewConfig();
+      return true;
     },
     clearViewReference() {
       this.localReference = null;
@@ -979,7 +989,15 @@ export default {
     },
     saveReference() {
       if (this.referenceBlock || !this.targetConfirmed) return;
-      if (this.page==='Demo') { this.demoPlaying=false; this.captureViewReference(); this.demoCalibrationSaved=true; try { localStorage.setItem('spt.demo.reference.v1',JSON.stringify(this.localReference)); } catch (_) {} return; }
+      if (this.page === 'Demo') {
+        this.demoPlaying = false;
+        if (this.captureViewReference()) {
+          this.demoCalibrationSaved = true;
+          try { localStorage.setItem('spt.demo.reference.v1', JSON.stringify(this.localReference)); }
+          catch (_) { this.viewNotice = 'Trình duyệt chưa cho phép lưu. Mốc Demo chỉ giữ đến khi tải lại trang.'; }
+        }
+        return;
+      }
       if (this.accountMode) { void this.savePersonalCalibration(); return; }
       this.targetConfirmed = false;
       if (this.canSaveSessionReference) this.command('SAVE_REFERENCE', { posture: 'seated', guided_confirmation: true });

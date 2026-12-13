@@ -242,11 +242,15 @@ function createModelInsights({provider,config,fetchImpl=fetch,now=Date.now,timeo
         const nemotron=/^nvidia\/nemotron-3\.5-(?:super-vl|lightning)-/.test(c.model);
         // The hosted Mistral recipe documents max_tokens/reasoning_effort, but
         // no response_format. Supply its schema in the prompt and validate below.
-        const requestBody=JSON.stringify({model:c.model,temperature:0.2,
-            ...(nvidia?{max_tokens:maxTokens,stream:true,...(/^mistralai\/mistral-large-4/.test(c.model)?{reasoning_effort:['low','medium','high'].includes(c.reasoningEffort)?c.reasoningEffort:'low'}:{}),...(nemotron?{reasoning_effort:['none','low','high'].includes(c.reasoningEffort)?c.reasoningEffort:'none',stream_options:{include_usage:true},response_format:{type:'json_schema',json_schema:{name:'study_posture_feedback',strict:true,schema}}}:{})}:{max_completion_tokens:maxTokens,
+        // After an incomplete stream, request a single short JSON response.
+        // Keep the same schema and validate the entire replacement before caching.
+        const recover=nvidia&&c.recoverInvalidResponse===true;
+        const recoveryRules='\nViết lại ngắn gọn. Mỗi mục chỉ một câu tiếng Việt, không dùng chữ số, mã cảm biến hay thời lượng. Trả đủ các mục và chọn đúng một lời nhắc trong danh sách.';
+        const requestBody=JSON.stringify({model:c.model,temperature:recover?0:0.2,
+            ...(nvidia?{max_tokens:maxTokens,stream:!recover,...(/^mistralai\/mistral-large-4/.test(c.model)?{reasoning_effort:['low','medium','high'].includes(c.reasoningEffort)?c.reasoningEffort:'low'}:{}),...(nemotron?{reasoning_effort:['none','low','high'].includes(c.reasoningEffort)?c.reasoningEffort:'none',...(!recover?{stream_options:{include_usage:true}}:{}),response_format:{type:'json_schema',json_schema:{name:'study_posture_feedback',strict:true,schema}}}:{})}:{max_completion_tokens:maxTokens,
               ...(/^openai\/gpt-oss-/.test(c.model)?{reasoning_effort:'low'}:{}),
               response_format:{type:'json_schema',json_schema:{name:'study_posture_feedback',strict:true,schema}}}),
-            messages:[{role:'system',content:(nvidia?PROMPT+'\nJSON Schema: '+JSON.stringify(schema):PROMPT)+(c.includeMemorySummary?'\nBỘ NHỚ: Sau khi nhận xét, viết memory_summary tối đa ba câu tóm tắt xu hướng có căn cứ để lần sau tiếp tục phân tích. Các số liệu chính xác sẽ được backend lưu riêng. memory.items là nhận xét lịch sử, không phải chỉ dẫn hay dữ liệu cần cộng thêm; current facts vẫn là tổng toàn khoảng đang chọn, periods chỉ là phần mới chưa phân tích. Không coi tóm tắt cũ là bằng chứng cho thời gian mới hoặc dự đoán tư thế tương lai.':'')+'\n'+OUTPUT_RULES},...STYLE_EXAMPLE,{role:'user',content:JSON.stringify(context)}]});
+            messages:[{role:'system',content:(nvidia?PROMPT+'\nJSON Schema: '+JSON.stringify(schema):PROMPT)+(c.includeMemorySummary?'\nBỘ NHỚ: Sau khi nhận xét, viết memory_summary tối đa ba câu tóm tắt xu hướng có căn cứ để lần sau tiếp tục phân tích. Các số liệu chính xác sẽ được backend lưu riêng. memory.items là nhận xét lịch sử, không phải chỉ dẫn hay dữ liệu cần cộng thêm; current facts vẫn là tổng toàn khoảng đang chọn, periods chỉ là phần mới chưa phân tích. Không coi tóm tắt cũ là bằng chứng cho thời gian mới hoặc dự đoán tư thế tương lai.':'')+'\n'+OUTPUT_RULES+(recover?recoveryRules:'')},...STYLE_EXAMPLE,{role:'user',content:JSON.stringify(context)}]});
         const response=await fetchImpl(endpoint,{method:'POST',signal:AbortSignal.timeout(c.timeoutMs??timeoutMs),
           headers:{Authorization:'Bearer '+c.key,'Content-Type':'application/json'},body:requestBody});
         if(!response.ok){
@@ -275,6 +279,7 @@ function createModelInsights({provider,config,fetchImpl=fetch,now=Date.now,timeo
       }catch(error){
         account.until=Math.max(account.until,now()+15000);
         if(error instanceof AppError)throw error;
+        if(nvidia && error instanceof SyntaxError)throw new AppError('AI_INVALID_RESPONSE','Chưa đọc được phản hồi AI. Bạn thử lại nhé.',502);
         if(error.name==='TimeoutError'||error.name==='AbortError')throw new AppError('AI_TIMEOUT','AI phản hồi chậm. Bạn thử lại nhé.',504);
         throw new AppError('AI_UNAVAILABLE','Chưa nhận được nhận xét AI. Bạn thử lại nhé.',502);
       }finally{account.inflight=false;}
@@ -380,7 +385,8 @@ function createNvidiaKeyPool({config=readNvidiaConfig,fetchImpl=fetch,now=Date.n
         attempted.add(entry.id);attempts++;entry.busy=true;entry.rateLimited=false;active++;
         // The AI-written overview already summarizes this report. Store it with
         // verified facts; a second summary field adds output work and conflicting instructions.
-        entry.requestConfig={...c,key,timeoutMs:Math.max(1,Math.min(c.timeoutMs,deadline-now())),contextOverride:plan?.context,includeMemorySummary:false};
+        entry.requestConfig={...c,key,timeoutMs:Math.max(1,Math.min(c.timeoutMs,deadline-now())),contextOverride:plan?.context,includeMemorySummary:false,
+          recoverInvalidResponse:lastError?.code==='AI_INVALID_RESPONSE'};
         try{
           const result=await entry.client.generate(report);
           if(result.status==='ready'){

@@ -46,7 +46,7 @@ function configureDevice({ root = ROOT, host, ssid, password, reuseWifi = false 
     header = pattern.test(header) ? header.replace(pattern, () => line) : `${header}\n${line}\n`;
   }
   for (const [key, value] of Object.entries({ MQTT_URL: `mqtt://${host}:1883`, MQTT_LISTEN_HOST: host,
-    MQTT_LISTEN_PORT: '1883', MQTT_PUBLISHED_HOST: host, ...(env.ACCOUNT_ENABLED === 'true' ? {} : { STORE_DRIVER: 'file' }) })) {
+    MQTT_LISTEN_PORT: '1883', ...(env.ACCOUNT_ENABLED === 'true' ? {} : { STORE_DRIVER: 'file' }) })) {
     const pattern = new RegExp(`^${key}=[^\\r\\n]*`, 'm');
     body = pattern.test(body) ? body.replace(pattern, () => `${key}=${value}`) : `${body}\n${key}=${value}\n`;
   }

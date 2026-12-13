@@ -90,12 +90,19 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
   const operatorToken = randomBytes(24).toString('hex');
   const browserEnabled = process.env.SPT_TEST_ACCOUNT_BROWSER === '1';
   const usbDevice = browserEnabled && process.platform === 'win32' ? 'esp32_usb_test' : '';
-  const preload = usbDevice ? path.join(directory, 'mock-usb.js') : undefined;
+  const preload = path.join(directory, 'mock-services.js');
+  // Exercise the real account gateway and job queue without contacting NVIDIA.
+  await fs.writeFile(preload, `
+    const {aiInsights} = require(${JSON.stringify(path.join(repository,'backend/analytics/ai-insights.js'))});
+    aiInsights.status = () => ({status:'available'});
+    aiInsights.recall = async () => null;
+    aiInsights.generate = async report => ({status:'ready',feedback:{overview:String(report.current.totals.sessionCount),attention:[],reminders:[]}});
+  `);
   const usbConnection = usbDevice ? path.join(directory, 'usb-connected') : '';
-  if (preload) {
+  if (usbDevice) {
     const modulePath = path.join(repository, 'backend/integrations/usb/pair-device.js');
     await fs.writeFile(usbConnection, '');
-    await fs.writeFile(preload, `
+    await fs.appendFile(preload, `
       const fs = require('node:fs');
       const usb = require(${JSON.stringify(modulePath)});
       const connected = () => fs.existsSync(${JSON.stringify(usbConnection)});
@@ -184,6 +191,19 @@ test('Firebase emulators verify login, cookie, one-use pairing and cross-account
     [`users/${alice.profile.uid}/email_alerts/alert_a`]: { alert_id: 'alert_a', status: 'accepted', created_at_ms: Date.now() } });
   assert.equal((await request('/sessions/session_alice', undefined, alice.cookie)).status, 200);
   assert.equal((await request('/sessions/session_alice', undefined, bob.cookie)).status, 404);
+  const sample = require('./analytics-fixtures').record('overview_ai', {start:Date.now()-120000});
+  sample.meta.device_id=deviceId;
+  const userRoot = `users/${alice.profile.uid}`;
+  await firebase.update({[`${userRoot}/sessions/overview_ai`]:sample,[`${userRoot}/device_sessions/${deviceId}/overview_ai`]:true});
+  const filters={device_id:deviceId,preset:'7d',source:'real',grouping:'session',completed_only:'1',refresh:'1'};
+  const insightsPath='/reports/trends/insights';
+  const job=await (await request(insightsPath,{filters,async:true},alice.cookie)).json();
+  assert.equal(job.status,'processing');
+  const poll={jobId:job.jobId,filters};
+  assert.equal((await request(insightsPath,poll,bob.cookie)).status,404);
+  const result=await (await request(insightsPath,poll,alice.cookie)).json();
+  assert.equal(result.status,'ready');
+  assert.equal(result.feedback.overview,'1');
   assert.equal((await (await request('/account/alerts', undefined, alice.cookie)).json()).items.length, 1);
   assert.deepEqual(await (await request('/account/alerts', undefined, bob.cookie)).json(), { items: [] });
   assert.equal((await fetch(origin + '/spt/analytics/report')).status, 403);

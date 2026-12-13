@@ -1,6 +1,7 @@
 const fs=require('node:fs');
+const path=require('node:path');
 // Embedded source must not depend on the checkout line endings.
-const readText=file=>fs.readFileSync(file,'utf8').replace(/\r\n/g,'\n');
+const readText=file=>fs.readFileSync(path.resolve(__dirname,file),'utf8').replace(/\r\n/g,'\n');
 const model=readText('model.js').replace(/if \(typeof module !== 'undefined'\)[\s\S]*$/, '');
 // Embed the same UMD core used by Node tests and the standalone geometry demo.
 // Shadow module so Node-RED's widget compiler always takes the browser branch.
@@ -11,7 +12,7 @@ const trendsScript=trends.match(/<script>([\s\S]*)<\/script>/)[1].replace('expor
 const trendsComponent='Object.assign((function(){'+trendsScript+'})(),{template:'+JSON.stringify(trendsTemplate)+'})';
 // Bundle only local, pure CommonJS modules so Demo records the same statistics as History.
 function bundleDemoRecorder() {
- const path=require('node:path'),modules=new Map();
+ const modules=new Map();
  function visit(file) {
   file=path.resolve(file);if(modules.has(file))return modules.get(file).id;
   const entry={id:modules.size,code:''};modules.set(file,entry);
@@ -20,13 +21,13 @@ function bundleDemoRecorder() {
    return 'require('+visit(path.resolve(path.dirname(file),name+(path.extname(name)?'':'.js')))+')';
   });return entry.id;
  }
- const entry=visit('../../backend/analytics/demo-session.js');
+ const entry=visit(path.resolve(__dirname,'../../backend/analytics/demo-session.js'));
  return '(function(){const modules={'+[...modules.values()].map(m=>m.id+':function(module,exports,require){'+m.code+'\n}').join(',')+'},cache={};function load(id){if(!cache[id]){const m=cache[id]={exports:{}};modules[id](m,m.exports,load);}return cache[id].exports;}globalThis.DemoSession=load('+entry+').DemoSession;})();';
 }
 const apiClient=readText('../assets/js/posture-api.js').replace('export class PostureApi', 'class PostureApi');
 const accountAdapter=readText('backend-adapter.js').replace("const { randomUUID } = require('node:crypto');", 'const randomUUID = () => globalThis.crypto.randomUUID();')
   .split('\nfunction createBackendDashboard(')[0];
-const liveClient=require('./live-client').LiveClient.toString();
+const liveClient=require('./live-client').LiveClient.toString().replace(/\r\n/g,'\n');
 const accountClient='(function(){'+apiClient+'\n'+accountAdapter+'\n'+liveClient+'\nreturn {PostureApi, BackendDashboard, LiveClient};})()';
 // FlowFuse reads methods from the top-level component instead of applying Vue mixins.
 const accountMethods=Object.values(require('./account-widget')).map(method=>method.toString().replace(/\r\n/g,'\n')).join(',\n')
@@ -34,7 +35,7 @@ const accountMethods=Object.values(require('./account-widget')).map(method=>meth
 const widget=readText('widget.vue').replace('/* ACCOUNT_METHODS */',()=>accountMethods).replace('/* F04_COMPONENT */',trendsComponent).replace('/* F04_DEMO_CORE */',bundleDemoRecorder()).replace('/* F02.1_CORE */',
   '(function(){const module=undefined;\n'+geometry+'\n})();').replace('/* POSTURE_VIEW_CORE */',
   '(function(){const module=undefined;\n'+readText('view-math.js')+'\n})();');
-const fonts=[['BeVietnamPro-Regular.ttf',400],['BeVietnamPro-SemiBold.ttf',600]].map(([file,weight])=>`@font-face{font-family:'Be Vietnam Pro';font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/ttf;base64,${fs.readFileSync('fonts/'+file).toString('base64')}) format('truetype');}`).join('\n');
+const fonts=[['BeVietnamPro-Regular.ttf',400],['BeVietnamPro-SemiBold.ttf',600]].map(([file,weight])=>`@font-face{font-family:'Be Vietnam Pro';font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/ttf;base64,${fs.readFileSync(path.join(__dirname,'fonts',file)).toString('base64')}) format('truetype');}`).join('\n');
 const styles=fonts+'\n'+readText('styles.css')+'\n'+readText('trends.css');
 const nodes=[
 {id:'f062',type:'tab',label:'F06.2 Smart Posture frontend',disabled:false,info:'Isolated demo and explicit F06.1 integration links.'},
@@ -53,4 +54,7 @@ const nodes=[
  nodes.push({id:'u'+i,type:'ui-template',z:'f062',group:'g'+i,page:'',ui:'',name:'F06.2 '+name,order:1,width:12,height:0,head:'',format:widget.replace('PAGE_NAME',JSON.stringify(name)),storeOutMessages:true,passthru:false,resendOnRefresh:true,templateScope:'local',className:'',x:825,y:80+i*55,wires:[['state062']]});
 });
 nodes.find(node=>node.id==='state062').wires[0].push('u4','u5');
-fs.writeFileSync('flows_spt_frontend.json',JSON.stringify(nodes,null,2)+'\n');
+if (require.main === module) {
+  fs.writeFileSync(path.join(__dirname, 'flows_spt_frontend.json'), JSON.stringify(nodes, null, 2) + '\n');
+}
+module.exports = nodes;
