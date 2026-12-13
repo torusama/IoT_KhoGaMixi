@@ -94,13 +94,23 @@ Mở [trang Tổng quan](http://127.0.0.1:1881/spt/dashboard). Script chạy bro
 
 ```mermaid
 flowchart LR
-    MPU[4 MPU6050] -->|TCA9548A| ESP[ESP32]
-    ESP <--> MQTT[MQTT]
-    SIM[Simulator] <--> MQTT
-    MQTT <--> RED[Node-RED]
-    RED <--> DB[File hoặc Firebase]
-    RED <-->|REST và SSE| WEB[Dashboard]
+    MPU[4 cảm biến MPU6050] -->|I²C| TCA[TCA9548A]
+    TCA -->|I²C| ESP[ESP32]
+    ESP -->|Điều khiển| MOTOR[Motor rung]
+    ESP <-->|MQTT v2| BROKER[Broker MQTT]
+    SIM[Simulator thiết bị] <-->|MQTT v2| BROKER
+    BROKER <-->|MQTT v2| BACKEND[Backend Node-RED]
+    BACKEND <-->|Đọc và lưu| STORE[(File hoặc Firebase RTDB)]
+    BACKEND <-->|Xác thực tài khoản| AUTH[Firebase Authentication]
+    BACKEND <-->|Đánh giá AI| AI[NVIDIA API]
+    BACKEND -->|Gửi email| SMTP[Dịch vụ SMTP]
+    BACKEND <-->|REST và SSE| DASH[Dashboard Node-RED]
+    DASH <-->|HTTP| BROWSER[Trình duyệt]
 ```
+
+ESP32 đọc cảm biến, tính toán và điều khiển rung tại thiết bị. Broker chuyển dữ liệu, lệnh và xác nhận giữa ESP32 với backend. Backend quản lý phiên và lưu lịch sử. Dashboard chạy riêng, lấy dữ liệu qua API backend rồi hiển thị trên trình duyệt.
+
+Simulator thay nguồn ESP32 khi thử hệ thống. Tab Demo có dữ liệu mô phỏng riêng trong trình duyệt và dùng luồng phân tích riêng của dashboard. Firebase Authentication, Firebase RTDB, NVIDIA và SMTP là các thành phần tùy chọn theo cấu hình. Với phiên thiết bị, backend gọi NVIDIA để tạo đánh giá. Với Demo, dashboard gửi dữ liệu tổng hợp qua luồng riêng để gọi NVIDIA.
 
 ## Cấu trúc dự án
 
