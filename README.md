@@ -82,7 +82,7 @@ flowchart LR
 
 The firmware reads and clusters samples and handles vibration locally. MQTT carries telemetry, commands, acknowledgements, and summaries. The backend validates and stores device data and serves history through REST. SSE supplies the live preview. The Dashboard server builds AI requests from session reports when NVIDIA is configured. Direct backend integrations can also use the AI endpoint described in the [API reference](docs/api.md).
 
-The MQTT simulator exercises the device-to-backend path. The Demo page generates its own sessions in the browser and uses the Dashboard's preview analysis endpoint. See the [architecture](docs/architecture.md), [MQTT contract](docs/mqtt-contract.md), and [telemetry caching notes](docs/POSTURE_CONFIG_AND_CACHE.md).
+The MQTT simulator exercises the device-to-backend path. The Demo page generates its own sessions in the browser and uses the Dashboard's preview analysis endpoint. See the [architecture](docs/architecture.md), [MQTT contract](docs/mqtt-contract.md), and [telemetry caching notes](docs/reference/telemetry-cache.md).
 
 ## Quick start
 
@@ -125,7 +125,7 @@ For a manual upload use `.\firmware.ps1 -Task Upload -Port COM3`. Use `.\firmwar
 | HTTP `1881` | Dashboard under `/spt`. Use `-DashboardPort` with the Windows launcher if the port is occupied. |
 | HTTP `1882` | Standalone geometry demo. |
 
-Keep local credentials in `backend/.env` and `hardware/firmware/include/device_config.local.h`. Firebase account mode requires `STORE_DRIVER=firebase`, `ACCOUNT_ENABLED=true`, and the project's Authentication and Realtime Database configuration. SMTP enables email delivery. NVIDIA credentials enable AI feedback on the Dashboard. See the [environment template](backend/.env.example), [account setup](docs/accounts.md), and [AI configuration](docs/F04.md#đánh-giá-ai-bằng-nvidia-và-danh-sách-key).
+Keep local credentials in `backend/.env` and `hardware/firmware/include/device_config.local.h`. Firebase account mode requires `STORE_DRIVER=firebase`, `ACCOUNT_ENABLED=true`, and the project's Authentication and Realtime Database configuration. SMTP enables email delivery. NVIDIA credentials enable AI feedback on the Dashboard. See the [environment template](backend/.env.example), [account setup](docs/accounts.md), and [AI configuration](docs/reference/analytics-and-ai.md#đánh-giá-ai-bằng-nvidia-và-danh-sách-key).
 
 ## Verification
 
@@ -148,5 +148,5 @@ For an experiment on a connected device, run `npm run experiment -- --device esp
 | --- | --- |
 | Setup, hardware, and firmware | [Setup](docs/setup.md) · [Wiring and firmware](hardware/README.md) · [ESP32 integration](docs/device-integration.md) |
 | Backend, interface, and protocol | [Backend](backend/README.md) · [Dashboard](frontend/dashboard/README.md) · [REST/SSE API](docs/api.md) · [MQTT v2](docs/mqtt-contract.md) |
-| Geometry and analytics | [Shared geometry](shared/geometry/) · [Geometry notes](docs/geometry.md) · [Analytics rules](docs/analytics.md) · [Progress and AI](docs/F04.md) |
-| Project records | [Documentation index](docs/readme.md) · [Tests](tests/README.md) · [Development history](report/README.md) · [Media assets](material/) |
+| Geometry and analytics | [Shared geometry](shared/geometry/) · [Geometry notes](docs/geometry.md) · [Analytics rules](docs/analytics.md) · [Progress and AI](docs/reference/analytics-and-ai.md) |
+| Project records | [Documentation index](docs/README.md) · [Tests](tests/README.md) · [Development history](report/README.md) · [Media assets](material/) |

@@ -6,4 +6,4 @@ Xem [hợp đồng MQTT v2](../../../docs/mqtt-contract.md). Backend dùng cùng
 
 `MqttTransport` subscribe `posture/+/{state,ack,data,summary,event}` rồi đưa message qua các node MQTT ingress và `PostureService.ingest()`. Validator yêu cầu schema v2 và kiểm tra state/boot/session/revision. Lệnh backend đi `/cmd`, xác nhận lưu summary/event đi `/receipt`.
 
-Xem [sơ đồ đấu mạch](../../../hardware/README.md) và [cách chạy broker LAN có xác thực cho ESP32](../../../docs/device-integration.md). Aedes chọn địa chỉ nghe bằng `MQTT_LISTEN_HOST`, Compose dùng `MQTT_PUBLISHED_HOST`. `mosquitto-config.js` tạo tệp password hash và ACL.
+Đặt `MQTT_LISTEN_HOST` và `MQTT_LISTEN_PORT` để cấu hình địa chỉ nghe của broker Aedes. Xem [sơ đồ đấu mạch](../../../hardware/README.md) và [cách chạy broker LAN có xác thực cho ESP32](../../../docs/device-integration.md).

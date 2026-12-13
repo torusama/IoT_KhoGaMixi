@@ -88,7 +88,7 @@ flowchart LR
     BROWSER[Trình duyệt] <-->|HTTP| WEB
 ```
 
-Firmware gom mẫu, tính số đo và điều khiển rung tại mạch. Broker MQTT chuyển telemetry, lệnh, xác nhận và bản tổng hợp đến backend Node-RED. Backend lưu phiên vào tệp hoặc Firebase RTDB, cung cấp lịch sử qua REST và dữ liệu xem trước qua SSE. Dashboard dùng báo cáo phiên để tạo yêu cầu đánh giá NVIDIA khi đã cấu hình. Xem [kiến trúc hệ thống](docs/architecture.md), [giao thức MQTT](docs/mqtt-contract.md) và [ghi chú bộ đệm](docs/POSTURE_CONFIG_AND_CACHE.md).
+Firmware gom mẫu, tính số đo và điều khiển rung tại mạch. Broker MQTT chuyển telemetry, lệnh, xác nhận và bản tổng hợp đến backend Node-RED. Backend lưu phiên vào tệp hoặc Firebase RTDB, cung cấp lịch sử qua REST và dữ liệu xem trước qua SSE. Dashboard dùng báo cáo phiên để tạo yêu cầu đánh giá NVIDIA khi đã cấu hình. Xem [kiến trúc hệ thống](docs/architecture.md), [giao thức MQTT](docs/mqtt-contract.md) và [ghi chú bộ đệm](docs/reference/telemetry-cache.md).
 
 Simulator thay thế ESP32 trên đường truyền MQTT để kiểm tra hệ thống. Tab Demo tạo phiên riêng trên trình duyệt và dùng luồng phân tích xem trước của Dashboard.
 
@@ -133,7 +133,7 @@ Nạp lại thủ công bằng `.\firmware.ps1 -Task Upload -Port COM3`. Mở Se
 | HTTP `1881` | Dashboard dưới `/spt`. Có thể đổi bằng `-DashboardPort` với script Windows. |
 | HTTP `1882` | Demo hình học độc lập. |
 
-Credential local nằm trong `backend/.env` và `hardware/firmware/include/device_config.local.h`. Chế độ tài khoản cần `STORE_DRIVER=firebase`, `ACCOUNT_ENABLED=true` và cấu hình Authentication cùng Realtime Database. Email cần SMTP. Đánh giá AI cần khóa NVIDIA. Xem [mẫu biến môi trường](backend/.env.example), [cấu hình tài khoản](docs/accounts.md) và [cấu hình AI](docs/F04.md#đánh-giá-ai-bằng-nvidia-và-danh-sách-key).
+Credential local nằm trong `backend/.env` và `hardware/firmware/include/device_config.local.h`. Chế độ tài khoản cần `STORE_DRIVER=firebase`, `ACCOUNT_ENABLED=true` và cấu hình Authentication cùng Realtime Database. Email cần SMTP. Đánh giá AI cần khóa NVIDIA. Xem [mẫu biến môi trường](backend/.env.example), [cấu hình tài khoản](docs/accounts.md) và [cấu hình AI](docs/reference/analytics-and-ai.md#đánh-giá-ai-bằng-nvidia-và-danh-sách-key).
 
 <a name="kiem-thu"></a>
 
@@ -160,5 +160,5 @@ Kiểm thử C++ trên máy cần `g++`. Build ESP32 bằng `.\firmware.ps1 -Tas
 | --- | --- |
 | Cài đặt và phần cứng | [Cài đặt](docs/setup.md) · [Đấu dây và firmware](hardware/README.md) · [Tích hợp ESP32](docs/device-integration.md) |
 | Backend, giao diện và giao thức | [Backend](backend/README.md) · [Dashboard](frontend/dashboard/README.md) · [API REST/SSE](docs/api.md) · [MQTT v2](docs/mqtt-contract.md) |
-| Hình học và phân tích | [Mã hình học dùng chung](shared/geometry/) · [Dựng ba cung](docs/geometry.md) · [Quy tắc phân tích](docs/analytics.md) · [Tiến trình và AI](docs/F04.md) |
-| Hồ sơ dự án | [Mục lục tài liệu](docs/readme.md) · [Kiểm thử](tests/README.md) · [Nhật ký phát triển](report/README.md) · [Ảnh và video](material/) |
+| Hình học và phân tích | [Mã hình học dùng chung](shared/geometry/) · [Dựng ba cung](docs/geometry.md) · [Quy tắc phân tích](docs/analytics.md) · [Tiến trình và AI](docs/reference/analytics-and-ai.md) |
+| Hồ sơ dự án | [Mục lục tài liệu](docs/README.md) · [Kiểm thử](tests/README.md) · [Nhật ký phát triển](report/README.md) · [Ảnh và video](material/) |

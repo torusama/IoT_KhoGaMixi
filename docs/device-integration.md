@@ -4,7 +4,7 @@ Firmware dùng MQTT v2. ESP32 gửi heartbeat, phản hồi lệnh và dữ li�
 
 ## Chuẩn bị ESP32
 
-Trên Windows, cắm USB và chạy `.\setup-device.ps1` ở thư mục gốc bằng **PowerShell Administrator**. Script lấy IPv4 và SSID đang dùng, đồng bộ credential MQTT, cài driver CP210x và cấu hình firewall LAN, nạp firmware rồi kiểm tra heartbeat. Script dùng lại mật khẩu đã lưu khi SSID trùng khớp và hỏi qua ô nhập ẩn khi cần. Chạy lại script khi IP hoặc Wi-Fi đổi. Dùng `.\stop-web.ps1` để dừng các dịch vụ nền. [Setup Windows](../README.md#setup-lần-đầu-cho-esp32-trên-windows).
+Trên Windows, cắm USB và chạy `.\setup-device.ps1` ở thư mục gốc bằng **PowerShell Administrator**. Script lấy IPv4 và SSID đang dùng, đồng bộ credential MQTT, cài driver CP210x và cấu hình firewall LAN, nạp firmware rồi kiểm tra heartbeat. Script dùng lại mật khẩu đã lưu khi SSID trùng khớp và hỏi qua ô nhập ẩn khi cần. Chạy lại script khi IP hoặc Wi-Fi đổi. Dùng `.\stop-web.ps1` để dừng các dịch vụ nền. Xem [thiết lập ESP32 trên Windows](setup.md#tự-động-trên-windows).
 
 Sao chép `hardware/firmware/include/device_config.example.h` thành `device_config.local.h` trong cùng thư mục. Điền SSID/mật khẩu Wi-Fi, IPv4 LAN của máy chạy broker vào `SPT_MQTT_HOST`, cùng `SPT_DEVICE_ID` và `SPT_DEVICE_MQTT_PASSWORD` tương ứng với `DEVICE_ID` và `DEVICE_MQTT_PASSWORD` trong `backend/.env`. Git bỏ qua tệp cấu hình firmware cục bộ. Firmware dùng device ID làm cả client ID lẫn username.
 
@@ -41,7 +41,7 @@ $env:STORE_DRIVER = 'file'
 npm start
 ```
 
-Thiết lập `STORE_DRIVER=file` ở terminal này chọn phiên kiểm thử lưu cục bộ. Dùng phần [Firebase của hướng dẫn setup](setup.md#3-firebase-rtdb-thật) khi triển khai RTDB. Giữ firewall LAN giới hạn cổng TCP 1883 vào mạng riêng cần thử.
+Thiết lập `STORE_DRIVER=file` ở terminal này chọn phiên kiểm thử lưu cục bộ. Dùng phần [Firebase của hướng dẫn setup](setup.md#firebase-rtdb-thật) khi triển khai RTDB. Giữ firewall LAN giới hạn cổng TCP 1883 vào mạng riêng cần thử.
 
 **Terminal 3**, tại `frontend/dashboard/`:
 
@@ -53,8 +53,6 @@ npm run connected
 Mở [Dashboard connected](http://127.0.0.1:1881/spt/dashboard). Thiết bị thật hiện nhãn **Chẩn đoán cảm biến ESP32** khi dùng cấu hình chẩn đoán. Có thể nhìn giá trị của MPU hiện diện lúc IDLE, bấm **Bắt đầu kiểm tra**, quan sát số đo, rồi kết thúc phiên. `npm run demo` chạy giao diện minh họa. Simulator chạy qua backend được gắn nhãn mô phỏng qua MQTT.
 
 Nếu Wokwi đang dùng Dashboard cổng `1881`, chạy `.\run-web.ps1 -DashboardPort 1882` từ gốc repo để mở [Dashboard mạch thật](http://127.0.0.1:1882/spt/dashboard). Bộ chạy mạch thật dùng backend cổng `1880` và MQTT cổng `1883` trên LAN. Bộ chạy Wokwi dùng backend cổng `18880` và MQTT cổng `18883` trên loopback. Nếu dùng script thiết lập và nạp mạch, truyền cùng cổng bằng `.\setup-device.ps1 -DashboardPort 1882`.
-
-Nếu dùng **Mosquitto Docker** thay Aedes, chạy `npm run broker:config` trong `backend/`, đặt `$env:MQTT_PUBLISHED_HOST = '192.168.1.37'` rồi chạy `docker compose up --build`. Backend trong Compose trỏ tới `mqtt://mqtt:1883`. Xem [cấu hình Docker](setup.md#4-mosquitto-bằng-docker-compose).
 
 ## Đọc kết quả chẩn đoán
 
@@ -72,7 +70,7 @@ Dùng API với Bearer token đọc cục bộ từ `backend/.env` hoặc dùng 
 
 1. Gắn bốn MPU cách đều theo thứ tự P1–P4 trên đai và nạp firmware `esp32dev`. Cấu hình mặc định dùng tỷ lệ `1:1:1`. Có thể khai báo cả ba khoảng cách thật nếu muốn hiển thị theo đơn vị vật lý. Đặt `SPT_MOUNTING_CONFIRMED=false` khi chỉ chạy chẩn đoán.
 2. Chờ Dashboard báo đủ bốn cảm biến, chỉnh cách ngồi theo hướng dẫn, đánh dấu xác nhận và bấm **Lưu tư thế mục tiêu**. ESP32 tự thu đủ 5 giây ổn định với tối đa 2° dao động trên từng kênh. Nếu kênh bị thiếu, mẫu bị gián đoạn hoặc dao động vượt ngưỡng, cửa sổ ổn định bắt đầu lại.
-3. Bấm **Bắt đầu kiểm tra**. Firmware gửi độ lệch Pitch P1 so với mốc đã lưu, phân bố độ lệch và thời gian vượt ngưỡng. Dashboard vẽ hình lưng theo phần trăm chiều dài đai khi dùng tỷ lệ `1:1:1`. ESP32 lưu mốc vào NVS để dùng lại sau khi khởi động.
+3. Bấm **Bắt đầu kiểm tra**. Firmware gửi độ lệch RMS của bốn góc so với mốc, phân bố độ lệch và thời gian vượt ngưỡng. Dashboard vẽ hình lưng theo phần trăm chiều dài đai khi dùng tỷ lệ `1:1:1`. ESP32 lưu mốc thiết bị vào NVS để dùng lại sau khi khởi động. Xem [mốc cá nhân theo tài khoản](accounts.md#hiệu-chỉnh-tư-thế-chuẩn-cá-nhân) nếu bật chế độ tài khoản.
 
 ESP32 giữ tối đa 256 cụm dữ liệu trong RAM trong lúc chờ backend xác nhận đã nhận. Khi mất nguồn, các cụm chưa được xác nhận sẽ mất.
 

@@ -114,7 +114,7 @@ Kiểm thử `tests/backend/ai-key-pool.test.js` bao phủ định dạng env nh
 
 ## Bàn giao Firebase
 
-1. Cấu hình `STORE_DRIVER=firebase`, `FIREBASE_DATABASE_URL`, `FIREBASE_PROJECT_ID`, `FIREBASE_ROOT` và Application Default Credentials ở backend cho project hiện có. Hướng dẫn xác thực và rules nằm trong [setup.md](setup.md).
+1. Cấu hình `STORE_DRIVER=firebase`, `FIREBASE_DATABASE_URL`, `FIREBASE_PROJECT_ID`, `FIREBASE_ROOT` và Application Default Credentials ở backend cho project hiện có. Hướng dẫn xác thực và rules nằm trong [setup.md](../setup.md).
 2. Khởi động lại backend rồi kiểm tra `/api/v1/health` trả `storage: firebase`. Kiểm tra History và Xu hướng trên cùng thiết bị để đối chiếu một phiên và `valid_measurement_ms`. Khi đổi driver, báo cáo đọc lịch sử của driver mới. Các phiên đang nằm trong file local cần kế hoạch nhập dữ liệu riêng nếu muốn giữ chúng trên Firebase.
 3. Giữ phần đọc `get/list` và ghi `update` của adapter. Browser chỉ gọi máy chủ dashboard. Backend có thể báo lỗi quyền hoặc lỗi kết nối, không tự chuyển sang dữ liệu giả. Chưa xác minh kết nối Firebase thực tế trong môi trường này vì chưa có credential sử dụng được.
 

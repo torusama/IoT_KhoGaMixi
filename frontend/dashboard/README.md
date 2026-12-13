@@ -8,7 +8,7 @@ Dashboard có hai chế độ chạy local. `npm run demo` dùng dữ liệu t�
 
 Tổng quan ưu tiên hình minh họa nhìn từ bên hông, đường lưng và bốn điểm đo; rê chuột hoặc đặt focus vào từng dòng cảm biến để đánh dấu vị trí tương ứng. Các thẻ thời gian phiên, thời gian hợp lệ, cảm biến và mốc lấy từ state hiện có. Chọn Gần thẳng/C/S ngay dưới hình, lưu mốc cá nhân và bật/tắt đường so sánh; bắt đầu/kết thúc phiên và nhắc rung vẫn chờ xác nhận lệnh mô phỏng. Các kịch bản lỗi/ACK nằm trong phần **Tùy chọn trải nghiệm**. Menu và giao diện Nhật ký/Tiến trình/Cài đặt dùng tiếng Việt và cùng hệ màu.
 
-Hình thân người là minh họa định hướng; đường cong và marker dùng tọa độ core F02.1. ViewBox giữ tỷ lệ 1:1, dữ liệu lỗi xóa đường hiện tại. Tất cả được gắn nhãn Simulation; thiết kế mới không biến bản mô phỏng thành kết nối thiết bị thật. Xem [giải thích code từng bước](../../docs/F02.1-giai-thich.md) để đọc phần đo góc, góc tương đối, dựng cung và vẽ SVG.
+Hình thân người là minh họa định hướng; đường cong và marker dùng tọa độ core F02.1. ViewBox giữ tỷ lệ 1:1, dữ liệu lỗi xóa đường hiện tại. Tất cả được gắn nhãn Simulation; thiết kế mới không biến bản mô phỏng thành kết nối thiết bị thật. Xem [giải thích code từng bước](../../docs/archive/F02.1-giai-thich.md) để đọc phần đo góc, góc tương đối, dựng cung và vẽ SVG.
 
 ## Chạy demo
 
@@ -51,7 +51,7 @@ Flow có link `F06.1 normalized events and ACK` vào state machine và `F06.1 co
 
 - `START_SESSION` → `START` với mode, `STOP_SESSION` → `STOP` kèm session_id do backend cấp; `SAVE_REFERENCE` → `SET_REFERENCE` với guided_confirmation; `SET_REMINDER` → `SET_REMINDER`; `TEST_VIBRATION` → `TEST_VIBRATION`. Backend dùng `command_id` tương ứng requestId, trả HTTP 202 trước khi thiết bị thực thi. Chỉ `applied` hoặc state được backend đối chiếu mới xác nhận; `accepted` chưa đủ, `unknown` không có nghĩa thất bại. Đối chiếu command_id, device_id và session_id. Backend hiện cho một lệnh pending/device.
 - Telemetry v2 dùng `pitch_deg[4]`, `relative_deg[3]`, `sensor_quality[4]`, `ts_unix_ms`/`received_at_ms`; relative được wrap [-180,180). Cần xác thực identity, timestamp, freshness, chất lượng từng sensor và session trước khi cấp state. Không điền 0 khi thiếu. Source hiện chưa có normalizer production hoàn chỉnh.
-- [F02.1](../../docs/F02.1.md) đặt quy ước dựng cung P4→P1. Dashboard connected chỉ hiển thị đường lưng với khung phiên hiện tại còn mới và `curve_valid:true`. Phiên chẩn đoán một MPU hiển thị góc của kênh có dữ liệu và để trống đường lưng.
+- [F02.1](../../docs/archive/F02.1.md) đặt quy ước dựng cung P4→P1. Dashboard connected chỉ hiển thị đường lưng với khung phiên hiện tại còn mới và `curve_valid:true`. Phiên chẩn đoán một MPU hiển thị góc của kênh có dữ liệu và để trống đường lưng.
 - History cần GET `/sessions`, `/sessions/:id`, `/keyframes`, `/events`, `/summaries` và `/devices/:id/references`; backend trả summary cộng dồn, không cộng các snapshot. `histogram_ms` tổng bằng `valid_metric_ms`, không tính gap. File store không phải cloud; Firebase cần cấu hình riêng.
 - Khi bật [chế độ tài khoản](../../docs/accounts.md), người dùng đăng nhập, ghép ESP32 và đặt cảnh báo email tại **Cài đặt**. Ngưỡng email dùng riêng cho backend. Cấu hình khoảng cách và hiệu chuẩn của mạch vẫn lấy từ firmware.
 
@@ -65,4 +65,4 @@ ACK nội bộ của flow nhận `{kind:'ack',requestId,deviceId,commandType,ses
 
 ## Công cụ kiểm chứng F02.1
 
-Từ root repository: `node frontend/geometry-demo/serve.js`, mở http://127.0.0.1:1882/frontend/geometry-demo/. Demo độc lập có chọn Straight/C/S, chỉnh bốn góc/ba chiều dài, R/κ, trạng thái lỗi và JSON. Chạy T04 bằng `node --test tests/geometry/*.test.js`; xem [báo cáo](../../docs/F02.1-report.md). Khi sửa core, chạy lại `npm run build` ở thư mục dashboard để cập nhật flow được giao.
+Từ root repository: `node frontend/geometry-demo/serve.js`, mở http://127.0.0.1:1882/frontend/geometry-demo/. Demo độc lập có chọn Straight/C/S, chỉnh bốn góc/ba chiều dài, R/κ, trạng thái lỗi và JSON. Chạy T04 bằng `node --test tests/geometry/*.test.js`; xem [báo cáo](../../docs/archive/F02.1-report.md). Khi sửa core, chạy lại `npm run build` ở thư mục dashboard để cập nhật flow được giao.
