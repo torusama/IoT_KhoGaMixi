@@ -50,7 +50,8 @@ test('saved history plots each sensor across partial clusters and breaks at miss
       sample(1500, 25, [12, 40]), sample(1600, 30, [13, 40], true)],
     gaps: [{ startMono: 1100000, endMono: 1300000 }]
   };
-  const paths = computed.historyPaths.call({ chosen: session, elapsed: methods.elapsed, historyLine: methods.historyLine });
+  const paths = computed.historyPaths.call({ chosen: session, historyAngleRange: computed.historyAngleRange.call({ chosen: session }),
+    elapsed: methods.elapsed, historyLine: methods.historyLine });
   assert.match(paths[1], /M 100 10 h 0 L 200 10 L 300 10 M 500 50 h 0 M 600 50 h 0/);
   assert.equal((paths[0].match(/ h 0/g) || []).length, 3);
   assert.equal(paths[2], '');

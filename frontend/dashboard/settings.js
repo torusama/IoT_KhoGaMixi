@@ -60,7 +60,7 @@ function dashboardMiddleware(req, res, next) {
     catch (_) { return res.status(503).json({ revision: null }); }
   }
   if (/^\/spt\/tracking\/?$/.test(req.path)) return res.redirect(307, '/spt/dashboard#tracking-chart');
-  if (/^\/spt\/(?:trends|progress)\/?$/.test(req.path)) return res.redirect(307, '/spt/dashboard#posture-analysis');
+  if (/^\/spt\/trends\/?$/.test(req.path) || req.path === '/spt/progress/') return res.redirect(307, '/spt/progress');
   if (req.path === '/spt/vendor/three.min.js') return res.sendFile(path.join(__dirname, 'node_modules/three/build/three.min.js'));
   if (req.path === '/spt/vendor/posture-3d.js') return res.sendFile(path.join(__dirname, 'posture-3d.js'));
 

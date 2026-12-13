@@ -43,11 +43,11 @@ module.exports = {
         this.usbPairingMessage = '';
       }
       this.account = profile;
-      this.adminPreview = profile.role === 'admin' && (()=>{try{return sessionStorage.getItem('spt.admin.preview.'+profile.uid)==='1';}catch(_){return false;}})();
       if (!refresh || detached) void this.loadNotifications();
       if (!refresh) this.alertPrefs = { ...profile.preferences };
-      if (!profile.devices.includes(this.accountDevice) || !this.accountAdapter) {
-        this.selectAccountDevice(profile.devices[0] || '');
+      const deviceId = profile.devices.includes(this.accountDevice) ? this.accountDevice : profile.devices[0] || '';
+      if (deviceId !== this.accountDevice || !this.accountAdapter) {
+        this.selectAccountDevice(deviceId);
       }
       if (!refresh && this.page === 'Settings' && !this.setupRequired) void this.loadAlerts();
     } catch (error) {
@@ -57,8 +57,6 @@ module.exports = {
     } finally { this.accountLoading = false; }
   },
   clearAccount() {
-    if(this.account?.uid)try{sessionStorage.removeItem('spt.admin.preview.'+this.account.uid);}catch(_){}
-    this.adminPreview=false;
     this.notificationsEpoch++;
     this.notifications = [];
     this.notificationUnread = 0;
@@ -100,7 +98,7 @@ module.exports = {
     this.viewNotice = '';
     this.localReference = null;
     this.displayDistances = null;
-    if (!this.account || (!deviceId && !['History', 'Progress'].includes(this.page))) return;
+    if (!this.account || (!deviceId && !this.accountSetupComplete && !['History', 'Progress'].includes(this.page))) return;
     const uid = this.account.uid;
     const { BackendDashboard, LiveClient } = this.accountClasses();
     const api = this.accountApi(uid);
@@ -121,7 +119,7 @@ module.exports = {
       deviceId: deviceId || undefined,
       personalCalibration: true,
       allHistory: this.page === 'History',
-      archivedHistory: this.account.has_history === true || this.adminPreview
+      archivedHistory: this.account.has_history === true || this.accountSetupComplete
     }));
     if (deviceId && ['Dashboard','Settings'].includes(this.page)) {
       const adapter=this.accountAdapter;

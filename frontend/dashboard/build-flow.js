@@ -47,8 +47,8 @@ const nodes=[
 {id:'state062',type:'function',z:'f062',name:'Frontend state, command correlation and demo',func:model+"\nif (global.get('accountMode')) return [{payload:{mode:'account'}},null];\nconst mode = (env.get('SPT_MODE') || 'production').toLowerCase();\nif (mode === 'connected') return [{payload:await global.get('connectedDashboard').handle(msg.payload)},null];\nconst r=step(flow.get('sptFrontendState'),msg.payload,Date.now(),mode);\nflow.set('sptFrontendState',r.state);\nreturn [{payload:r.state},r.emit.map(payload=>({payload}))];",outputs:2,noerr:0,initialize:'',finalize:'',libs:[],x:440,y:120,wires:[['u0','u2','u3','u4','u5'],['out062']]},
 {id:'out062',type:'link out',z:'f062',name:'F06.1 command adapter OUT',mode:'link',links:[],x:765,y:180,wires:[]}
 ];
-// Preserve existing page IDs; Tracking and Trends are embedded in Dashboard.
-[[0,'Dashboard','Tổng quan','view-dashboard'],[2,'History','Nhật ký','history'],[3,'Progress','Tiến trình','chart-line'],[4,'Settings','Cài đặt','cog'],[5,'Demo','Demo','cube-outline']].forEach(([i,name,pageTitle,icon],order)=>{
+// Preserve existing page IDs so saved dashboard links still work.
+[[0,'Dashboard','Tổng quan','view-dashboard'],[2,'History','Lịch sử','history'],[3,'Progress','Tiến trình','chart-line'],[4,'Settings','Cài đặt','cog'],[5,'Demo','Demo','cube-outline']].forEach(([i,name,pageTitle,icon],order)=>{
  nodes.push({id:'p'+i,type:'ui-page',name:pageTitle,ui:'base062',path:'/'+name.toLowerCase(),icon,layout:'grid',theme:'theme062',breakpoints:[{name:'Default',px:'0',cols:'12'},{name:'Tablet',px:'576',cols:'12'},{name:'Desktop',px:'1024',cols:'12'}],order:order+1,className:'',visible:true,disabled:false});
  nodes.push({id:'g'+i,type:'ui-group',name,page:'p'+i,width:'12',height:'0',order:1,showTitle:false,className:'',visible:true,disabled:false,groupType:'default'});
  nodes.push({id:'u'+i,type:'ui-template',z:'f062',group:'g'+i,page:'',ui:'',name:'F06.2 '+name,order:1,width:12,height:0,head:'',format:widget.replace('PAGE_NAME',JSON.stringify(name)),storeOutMessages:true,passthru:false,resendOnRefresh:true,templateScope:'local',className:'',x:825,y:80+i*55,wires:[['state062']]});

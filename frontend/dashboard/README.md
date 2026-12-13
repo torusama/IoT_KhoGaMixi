@@ -18,7 +18,7 @@ Số mẫu trên biểu đồ là số điểm đo trong bộ đệm, không ph�
 
 Model 3D dựng lưới cơ thể một lần rồi biến dạng các đỉnh theo đường lưng mới. Chốt MPU vẫn lấy vị trí đo từ core hình học. `posture-3d.test.js` kiểm tra dùng lại lưới, vị trí cảm biến và giải phóng tài nguyên; `SPT_DASHBOARD_MODE=demo-tab npm run test:browser` kiểm tra luồng Demo và popup trên trình duyệt (PowerShell: đặt biến môi trường trước khi chạy).
 
-Phân tích các phiên đã lưu được đặt dưới biểu đồ trực tiếp trong Tổng quan, giống bố cục Demo; không còn tab Xu hướng riêng. Truy cập `/spt/dashboard#posture-analysis` hoặc bấm Xem chi tiết ở Tiến trình. Link cũ `/spt/trends` tự chuyển về đây. Tổng quan đọc History của thiết bị, Demo giữ lịch sử riêng. Kiểm tra bằng `SPT_DASHBOARD_MODE=overview-trends` với browser harness.
+Phân tích các phiên đã lưu nằm trong tab **Tiến trình** (`/spt/progress`). Tổng quan hiển thị tư thế và số đo trực tiếp. Các liên kết cũ `/spt/trends` và `/spt/dashboard#posture-analysis` mở tab Tiến trình. Tiến trình đọc lịch sử thiết bị, còn Demo dùng lịch sử riêng trên trình duyệt. Kiểm tra bằng `SPT_DASHBOARD_MODE=overview-trends` với browser harness.
 
 Yêu cầu Node.js >= 22.9; package cố định Node-RED 5.0.9 và FlowFuse Dashboard 1.36.1. Trong PowerShell, từ thư mục này:
 
@@ -31,7 +31,7 @@ Mở http://127.0.0.1:1881/spt/dashboard. Các trang khác: `/spt/history`, `/sp
 
 `SPT_MODE=demo` là lựa chọn tường minh; mặc định là `production`, không sinh telemetry hay ACK mô phỏng. Thay đổi mode cần khởi động lại runtime. Dữ liệu demo chỉ ở bộ nhớ Node-RED, bao gồm bảy phiên minh họa, sẽ mất khi khởi động lại. Điều khiển kịch bản ở Dashboard: gần thẳng, C, S, thiếu cảm biến, ngắt kết nối; tùy chọn ACK thành công, từ chối hoặc timeout. Lưu mốc khi dữ liệu hợp lệ và phiên idle. Đường cong demo dùng core F02.1 tại `shared/geometry/spine2d.js` qua build nhúng vào widget; giữ góc nghiêng tuyệt đối, wrap ±180°, ngưỡng gần thẳng thử nghiệm 0.3° và SVG fit tỷ lệ X:Y=1:1. Timeline chỉ giữ 120 mẫu gần nhất, và phân bố của phiên demo chỉ dựa trên phần mẫu còn giữ.
 
-History demo có biểu đồ mẫu, tổng hợp góc, sự kiện và ghi chú. Progress demo có ví dụ độc lập cho phiên/ngày/7 ngày và phản hồi sau rung. Settings demo có ngưỡng, email và Writing Mode. Quy trình lấy mốc có kiểm tra đủ bốn kênh và độ ổn định nằm trong chế độ `connected`.
+History demo có biểu đồ mẫu, tổng hợp góc, sự kiện và ghi chú. Tab Demo phân tích các phiên giả lập đã lưu trong trình duyệt. Settings demo có ngưỡng, email và Writing Mode. Quy trình lấy mốc có kiểm tra đủ bốn kênh và độ ổn định nằm trong chế độ `connected`.
 
 ## Bàn giao tích hợp
 

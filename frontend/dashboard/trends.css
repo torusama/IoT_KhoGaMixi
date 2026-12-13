@@ -169,8 +169,8 @@
 .trend-loading i { width:16px; height:16px; border:2px solid #c7ded0; border-top-color:#34735e; border-radius:50%; animation:trend-spin 1s linear infinite; }
 @keyframes trend-spin { to {transform:rotate(360deg);} } @media(prefers-reduced-motion:reduce) { .trend-loading i {animation:none;} }
 .trend-error { padding:24px; background:#fff7f2; border:1px solid #edcdbd; border-radius:14px; color:#805b42; }.trend-error button { margin-top:12px; }
-.demo-f04-preview,.overview-f04-preview { margin:24px 0; border:1px solid #dce8e1; border-radius:14px; background:#fff; padding:20px; scroll-margin-top:90px; }.demo-f04-preview>summary { color:#28614b; font-size:14px; font-weight:600; }.demo-f04-preview .trends-panel,.overview-f04-preview .trends-panel { margin-top:22px; }
-@media(max-width:600px){.overview-f04-preview {padding:16px 10px;}}
+.demo-f04-preview,.progress-analysis { margin:24px 0; border:1px solid #dce8e1; border-radius:14px; background:#fff; padding:20px; scroll-margin-top:90px; }.demo-f04-preview>summary { color:#28614b; font-size:14px; font-weight:600; }.demo-f04-preview .trends-panel,.progress-analysis .trends-panel { margin-top:22px; }
+@media(max-width:600px){.progress-analysis {padding:16px 10px;}}
 .trends-panel.compact { margin-bottom:28px; }.trends-panel.compact .trend-kpi { padding:18px; }.trends-panel.compact .trend-data-caption { margin:0 0 16px; }
 @media(max-width:1050px) { .trend-kpis {grid-template-columns:repeat(2,minmax(0,1fr));} .trend-chart-grid,.trend-overview-grid {grid-template-columns:minmax(0,1fr);} .trend-overview-grid {grid-auto-rows:auto;} .trend-overview-grid>.trend-chart-card {min-height:0;} }
 @media(max-width:600px) {.trend-habit-stats {grid-template-columns:minmax(0,1fr);gap:10px;}.trend-habit-stats article {padding:16px;}.trend-donut {max-width:200px;margin:auto;}.trend-time-legend {flex-basis:100%;}}

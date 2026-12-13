@@ -75,9 +75,8 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       const title = await evaluate("document.querySelector('.history-row .session-main b').textContent");
       assert.match(title, /^\d{2}:\d{2}( ngày \d{2}\/\d{2}\/\d{4})? - \d{2}:\d{2} ngày \d{2}\/\d{2}\/\d{4}$/);
       await evaluate("document.querySelector('.history-row').click()");
-      await waitFor("document.querySelector('.history-session-title') !== null");
-      assert.equal(await evaluate("document.querySelector('.history-session-title').textContent"), title);
-      await waitFor("(() => { const bounds = document.querySelector('.history-session-title').getBoundingClientRect(); return bounds.top >= 0 && bounds.bottom <= innerHeight; })()");
+      await waitFor("document.querySelector('.history-row[aria-expanded=true] + .history-detail .history-facts')!==null");
+      assert.equal(await evaluate("document.querySelector('.history-row[aria-expanded=true] .session-main b').textContent"), title);
     };
     const saveTargetPosture = async () => {
       await waitFor("document.querySelector('.seated-confirmation input:not(:disabled)') !== null");
@@ -176,33 +175,159 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       assert.deepEqual(errors,[]);
       console.log('Demo calibration: guided steps, editable simulated MPU angles, 3D, local baseline and recalibration passed.');return;
     }
+    if (process.env.SPT_DASHBOARD_MODE === 'history-layout') {
+      const start=Date.UTC(2026,11,5,6,56);
+      const angleStats = means => means.map(mean => ({ mean_deg:mean, min_deg:mean-1, max_deg:mean+1 }));
+      const sessions=[0,1].map(index=>({session_id:`history_${index}`,started_at_ms:start-index*86400000,
+        ended_at_ms:start-index*86400000+69000,status:'stopped',storage_status:'saved',diagnostic_only:index===0,mode:'measurement_only',
+        summary:{elapsed_ms:69000,valid_measurement_ms:11000,invalid_ms:58000,
+          angle_stats:{pitch:angleStats([25.5,12,15,7.9]),relative:angleStats([13.5,-3,7.1])}}}));
+      const samples=Array.from({length:12},(_,i)=>({t_mono_us:i*1000000,sample_seq:i+1,sample_seq_first:i+1,
+        pitch_deg:[25.5+Math.sin(i)*3,12+Math.sin(i/2),15+Math.cos(i/2),7.9]}));
+      const gap={event_id:'missing_data',type:'data_gap',started_at_mono_us:11000000,ended_at_mono_us:69000000,duration_ms:58000};
+      const detailReads=[];
+      socket.addEventListener('message',event=>{
+        const message=JSON.parse(event.data);
+        if(message.method!=='Fetch.requestPaused')return;
+        const {requestId,request}=message.params;
+        const route=new URL(request.url).pathname.split('/api/v1')[1];
+        const session=sessions.find(item=>route===`/sessions/${item.session_id}`);
+        let body={items:[],next_cursor:null};
+        if(route==='/account/me')body={uid:'history_user',email:'history@example.test',has_history:true,devices:[]};
+        if(route==='/account/notifications')body={items:[],unread_count:0};
+        if(route==='/sessions')body={items:sessions,next_cursor:null};
+        if(session){detailReads.push(session.session_id);body={meta:session,summary:session.summary,
+          config_snapshot:{calibration_rev:'imu_pitch_v1',distances_mm:session.diagnostic_only?null:[65,75,80]}};}
+        if(route.endsWith('/keyframes'))body={items:samples,next_cursor:null};
+        if(route.endsWith('/events'))body={items:[gap],next_cursor:null};
+        void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
+      });
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/account/api/v1/*',requestStage:'Request'}]});
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/history'});
+      await waitFor("document.querySelectorAll('.history-row').length===2");
+      assert.equal(await evaluate("document.querySelector('#history-title').textContent"),'Lịch sử');
+      assert.equal(await evaluate("document.querySelector('.v-navigation-drawer a[href=\"/spt/history\"]').textContent.trim()"),'Lịch sử');
+      assert.equal(await evaluate("document.querySelector('.history-page > .history-toolbar .history-count').textContent"),'2 phiên');
+      assert.equal(await evaluate("document.querySelector('.history-page > .history-content > .history-list')!==null"),true);
+      assert.deepEqual(detailReads,[]);
+      await openHistorySession();
+      assert.match(await evaluate("document.querySelector('.history-measurement').textContent"),/kiểm tra hoạt động của cảm biến/);
+      await evaluate("document.querySelector('#history-toggle-history_0').click()");
+      await waitFor("document.querySelector('.history-detail')===null");
+      await evaluate("document.querySelector('#history-toggle-history_0').click()");
+      await waitFor("document.querySelector('#history-detail-history_0 .history-facts')!==null");
+      assert.deepEqual(detailReads,['history_0']);
+      await evaluate("document.querySelector('#history-toggle-history_1').click()");
+      await waitFor("document.querySelector('#history-detail-history_1 .history-facts')!==null");
+      assert.equal(await evaluate("document.querySelectorAll('.history-detail').length"),1);
+      const measurement=await evaluate("document.querySelector('.history-measurement').textContent");
+      assert.match(measurement,/chỉ ghi lại góc đo/);
+      assert.match(measurement,/65 \/ 75 \/ 80 mm/);
+      assert.doesNotMatch(measurement,/imu_pitch_v1/);
+      assert.equal(await evaluate("document.querySelectorAll('.history-plot path[d*=\" L \"]').length"),4);
+      const bandWidth=await evaluate("Number(document.querySelector('.history-gap-band').getAttribute('width'))");
+      assert.ok(Math.abs(bandWidth-600*58/69)<0.01);
+      for(const width of [1440,375]){
+        await send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
+        await waitFor(`innerWidth===${width}`);
+        assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+        assert.equal(await evaluate("document.querySelector('.history-detail').parentElement.querySelector('.history-row').getAttribute('aria-expanded')"),'true');
+        const [duration,valid]=await evaluate("[...document.querySelectorAll('.history-entry--open .session-time')].map(el=>el.getBoundingClientRect().toJSON())");
+        assert.ok(Math.abs(duration.top-valid.top)<1 && valid.left>=duration.right && valid.width>60,
+          `Session metrics should align at ${width}px, got ${JSON.stringify([duration,valid])}`);
+        await evaluate('window.scrollTo(0,0)');
+        assert.equal(await evaluate('document.scrollingElement.scrollHeight<=innerHeight'),true,`The outer page should not scroll at ${width}px`);
+        await screenshot(`history-layout-${width}.png`);
+      }
+      await evaluate("(()=>{const input=document.querySelector('.history-filters input');input.value='2026-12-05';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await waitFor("document.querySelectorAll('.history-row').length===1 && document.querySelector('.history-detail')===null");
+      const panelHeight=await evaluate("document.querySelector('.history-page').getBoundingClientRect().height");
+      assert.equal(await evaluate("document.querySelector('.history-content').offsetWidth-document.querySelector('.history-content').clientWidth"),0);
+      await evaluate("document.querySelector('.history-row').click()");
+      await waitFor("document.querySelector('.history-detail .history-facts')!==null");
+      assert.equal(await evaluate(`(() => {
+        const body=document.querySelector('.history-content');
+        const entry=document.querySelector('.history-entry');
+        return body.scrollHeight>body.clientHeight && body.offsetWidth-body.clientWidth>=10 &&
+          entry.getBoundingClientRect().right<body.getBoundingClientRect().left+body.clientWidth;
+      })()`),true,'A single expanded session should have a scrollbar outside its card');
+      assert.equal(await evaluate("document.querySelector('.history-page').getBoundingClientRect().height"),panelHeight);
+      await evaluate("document.querySelector('.history-row').click()");
+      await evaluate("(()=>{const input=document.querySelector('.history-filters input');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      for(let index=2;index<12;index++){
+        const started=start+index*86400000;
+        sessions.push({...sessions[1],session_id:`history_${index}`,started_at_ms:started,ended_at_ms:started+69000});
+      }
+      await waitFor("document.querySelectorAll('.history-row').length===12");
+      assert.equal(await evaluate("document.querySelector('.history-row').id"),'history-toggle-history_11');
+      assert.equal(await evaluate("document.querySelector('.history-page').getBoundingClientRect().height"),panelHeight);
+      assert.equal(await evaluate(`(() => {
+        const body=document.querySelector('.history-content');
+        const header=document.querySelector('.history-toolbar');
+        const top=header.getBoundingClientRect().top;
+        body.scrollTop=body.scrollHeight;
+        return body.scrollTop>0 && header.getBoundingClientRect().top===top;
+      })()`),true,'Overflow should scroll inside the panel and keep its header in place');
+      await send('Emulation.setDeviceMetricsOverride',{width:1440,height:850,deviceScaleFactor:1,mobile:false});
+      await waitFor('innerWidth===1440');
+      await evaluate('window.scrollTo(0,0)');
+      const thumb=await evaluate(`(() => {
+        const body=document.querySelector('.history-content');
+        body.scrollTop=0;
+        const bounds=body.getBoundingClientRect();
+        return {x:Math.floor(bounds.right-(body.offsetWidth-body.clientWidth)/2),y:Math.floor(bounds.top+20)};
+      })()`);
+      await screenshot('history-scrollbar-desktop.png');
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',...thumb});
+      await send('Input.dispatchMouseEvent',{type:'mousePressed',...thumb,button:'left',buttons:1,clickCount:1});
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:thumb.x,y:thumb.y+100,button:'left',buttons:1});
+      await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:thumb.x,y:thumb.y+100,button:'left',clickCount:1});
+      await waitFor("document.querySelector('.history-content').scrollTop>0");
+      await send('Emulation.setDeviceMetricsOverride',{width:1280,height:614,deviceScaleFactor:1,mobile:false});
+      await waitFor('innerHeight===614');
+      assert.equal(await evaluate('document.scrollingElement.scrollHeight<=innerHeight'),true,'The outer page should fit a shorter viewport');
+      assert.deepEqual(errors,[]);
+      console.log('History layout, inline expand and collapse, cached detail, date filters, sidebar label and mobile passed.');return;
+    }
     if (process.env.SPT_DASHBOARD_MODE === 'admin-setup') {
-      let role='admin', trendReads=0;
+      let setupComplete=true, trendReads=0;
       socket.addEventListener('message',event=>{
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
         const {requestId,request}=message.params,path=new URL(request.url).pathname.split('/api/v1')[1];
         if(path==='/reports/trends')trendReads++;
-        const body=path==='/account/me'?{uid:'admin_test',email:'admin@example.test',role,devices:[],preferences:{enabled:false,threshold_deg:15,hold_seconds:180},usb_pairing:false,usb_paired:false}:path==='/account/notifications'?{items:[],unread_count:0}:{items:[],next_cursor:null};
+        const body=path==='/account/me'?{uid:setupComplete?'completed_user':'new_admin',email:'setup@example.test',role:setupComplete?'user':'admin',setup_complete:setupComplete,devices:[],preferences:{enabled:false,threshold_deg:15,hold_seconds:180},usb_pairing:false,usb_paired:false}:path==='/account/notifications'?{items:[],unread_count:0}:{items:[],next_cursor:null};
         void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
       });
       await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/account/api/v1/*',requestStage:'Request'}]});
       await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
-      await waitFor("document.querySelector('.admin-skip-setup')!==null");
-      await evaluate("document.querySelector('.admin-skip-setup').click()");
       await waitFor("document.querySelector('.setup-intro')===null && document.querySelector('.live-workspace')!==null");
       assert.equal(await evaluate("document.querySelector('.account-shell')===null"),true);
-      await waitFor("document.querySelector('.trends-panel .trend-empty')!==null");
-      assert.equal(await evaluate("document.querySelector('.trends-panel .trend-error')===null"),true);
-      assert.equal(trendReads,0,'No report request should contain an empty device id');
+      assert.equal(await evaluate("document.querySelector('.start-session').disabled"),true);
+      assert.equal(await evaluate("document.querySelector('.trends-panel')===null"),true);
       await send('Page.reload');
       await waitFor("document.querySelector('.live-workspace')!==null");
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
       await waitFor("document.querySelector('.trends-panel .trend-empty')!==null");
-      assert.equal(trendReads,0);
-      role='user';await send('Page.reload');
+      assert.equal(await evaluate("document.querySelector('#posture-analysis-title').textContent"),'Phân tích các phiên đã lưu');
+      assert.equal(await evaluate("document.querySelector('.trends-panel .trend-error')===null"),true);
+      assert.equal(trendReads,0,'No report request should contain an empty device id');
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/settings'});
+      await waitFor("document.querySelector('.settings-email-panel')!==null");
+      for (const width of [1440,390]) {
+        await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+        await waitFor(`innerWidth===${width}`);
+        assert.equal(await evaluate(`(() => {
+          const pairing = document.querySelector('.settings-pairing-panel').getBoundingClientRect();
+          const email = document.querySelector('.settings-email-panel').getBoundingClientRect();
+          return Math.abs(pairing.left-email.left)<1 && Math.abs(pairing.right-email.right)<1;
+        })()`),true,`Settings panels should align at ${width}px`);
+      }
+      setupComplete=false;
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
       await waitFor("document.querySelector('.setup-intro')!==null");
       assert.equal(await evaluate("document.querySelector('.admin-skip-setup')===null"),true);
       assert.deepEqual(errors,[]);
-      console.log('Admin setup bypass and regular account setup gate passed.');return;
+      console.log('Saved account setup opens Dashboard after reload and other accounts still see onboarding.');return;
     }
     if (['calibration','account-insights'].includes(process.env.SPT_DASHBOARD_MODE)) {
       const testInsights=process.env.SPT_DASHBOARD_MODE==='account-insights';
@@ -264,7 +389,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
       });
       await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/account/api/v1/*',requestStage:'Request'}]});
-      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      await send('Page.navigate',{url:dashboardOrigin+(testInsights?'/spt/progress':'/spt/dashboard')});
       if(testInsights){
         await waitFor("document.querySelector('#posture-analysis .trend-ai-overview, #posture-analysis [role=alert]')!==null");
         assert.equal(await evaluate("document.querySelector('#posture-analysis .trend-ai-overview')?.textContent"),'Đã nhận xét các phiên đã lưu.');
@@ -276,9 +401,9 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         assert.equal(await evaluate("document.querySelector('#trend-insights .trend-ai-overview')"),null);
         assert.ok(await evaluate("document.querySelector('#trend-insights .trend-insights p')?.textContent.length>0"));
         await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
-        await waitFor("location.pathname==='/spt/dashboard' && document.querySelector('#posture-analysis .trends-panel')!==null");
+        await waitFor("location.pathname==='/spt/progress' && document.querySelector('#posture-analysis .trends-panel')!==null");
         assert.deepEqual(errors,[]);
-        console.log('Account overview recovered an expired AI job with the original device filters.');return;
+        console.log('Account Progress recovered an expired AI job with the original device filters.');return;
       }
       await waitFor("document.querySelector('.setup-intro')!==null");
       const setupOnly = "document.querySelector('.live-workspace, .live-summary, .personal-comparison, .trends-panel, .history-row, .account-alerts')===null && getComputedStyle(document.querySelector('.v-navigation-drawer')).display==='none'";
@@ -437,7 +562,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       assert.deepEqual(errors,[]);
       hasHistory=true;
       await send('Page.navigate',{url:dashboardOrigin+'/spt/history?session=old_session'});
-      await waitFor("document.querySelector('.history-session-title')!==null");
+      await waitFor("document.querySelector('.history-row[aria-expanded=true] + .history-detail .history-facts')!==null");
       assert.equal(historyQueries.at(-1),null,'History must list sessions across the account');
       usbPairing=true;
       await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
@@ -450,7 +575,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       linked=false;
       usbPairing=false;
       await send('Page.navigate',{url:dashboardOrigin+'/spt/history?session=old_session'});
-      await waitFor("document.querySelector('.history-session-title')!==null");
+      await waitFor("document.querySelector('.history-row[aria-expanded=true] + .history-detail .history-facts')!==null");
       assert.equal(await evaluate("document.querySelector('.setup-intro')===null"),true);
       assert.deepEqual(errors,[]);
       console.log('Personal calibration, pairing and USB reconnect, REST chart fallback, full account History and archived sessions passed.');return;
@@ -731,9 +856,9 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         if(width===390){await evaluate("document.querySelector('#trend-angles').scrollIntoView({block:'center'})");await screenshot('chart-layout-mobile.png');}
       }
       await send('Page.reload');await waitFor("document.querySelector('#trend-angles .trend-line-plot svg')!==null");await check('reload with saved assessment/filter state');
-      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});await waitFor("document.querySelector('#posture-analysis #trend-angles .trend-line-plot svg')!==null");await check('Overview with 17 saved sessions');
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});await waitFor("document.querySelector('#posture-analysis #trend-angles .trend-line-plot svg')!==null");await check('Progress with 17 saved sessions');
       assert.equal(await evaluate("document.querySelector('#trend-angles .trend-count').textContent"),'17 phiên');
-      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:1000,deviceScaleFactor:1,mobile:false});await check('Overview after resize');
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:1000,deviceScaleFactor:1,mobile:false});await check('Progress after resize');
       assert.deepEqual(errors,[]);console.log('Chart layout fills each panel on initial load, saved-session filter changes, refresh, navigation reload and desktop/mobile resize.');return;
     }
     if(process.env.SPT_DASHBOARD_MODE==='ai-cache-live') {
@@ -799,36 +924,56 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
         const {requestId,request}=message.params,isInsights=request.url.includes('/insights');
         let body;
-        if(isInsights){insightsCalls++;const input=JSON.parse(request.postData);assert.equal(input.preview,undefined,'Overview must use device History');body={status:'not_configured'};}
+        if(isInsights){insightsCalls++;const input=JSON.parse(request.postData);assert.equal(input.preview,undefined,'Progress must use device History');body={status:'not_configured'};}
         else{historyReads++;body=report;}
         void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
       });
       await send('Fetch.enable',{patterns:[{urlPattern:'*/spt/analytics/report*',requestStage:'Request'},{urlPattern:'*/spt/analytics/insights',requestStage:'Request'}]});
       await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor("document.querySelector('#tracking-chart')!==null");
+      assert.equal(await evaluate("document.querySelector('#posture-analysis, .trends-panel')===null"),true);
+      assert.equal(historyReads,0);
+      const menu=await evaluate("[...document.querySelectorAll('.v-navigation-drawer a')].map(a=>a.getAttribute('href'))");
+      assert.deepEqual(menu,['/spt/dashboard','/spt/history','/spt/progress','/spt/settings','/spt/demo']);
+      await evaluate("document.querySelector('.v-navigation-drawer a[href=\"/spt/progress\"]').click()");
       await waitFor("document.querySelectorAll('#posture-analysis .trend-kpi').length===4");
-      assert.equal(await evaluate("document.querySelectorAll('.overview-f04-preview .trends-panel').length"),1);
-      assert.equal(await evaluate("document.querySelector('#posture-analysis').getBoundingClientRect().top>document.querySelector('#tracking-chart').getBoundingClientRect().bottom"),true);
+      assert.equal(await evaluate("location.pathname==='/spt/progress' && document.querySelector('#tracking-chart')===null"),true);
+      assert.equal(await evaluate("document.querySelectorAll('.progress-analysis .trends-panel').length"),1);
       assert.equal(await evaluate("document.querySelector('.trend-source').textContent.includes('LỊCH SỬ THIẾT BỊ')"),true);
       assert.equal(await evaluate("document.querySelector('.trend-generate')===null"),true);
       assert.equal(await evaluate("document.querySelector('#trend-insights').nextElementSibling.id"),'trend-details');
-      const menu=await evaluate("[...document.querySelectorAll('.v-navigation-drawer a')].map(a=>a.getAttribute('href'))");
-      assert.deepEqual(menu,['/spt/dashboard','/spt/history','/spt/settings','/spt/demo']);
-      await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,650))");await screenshot('overview-saved-analysis-desktop.png');
+      await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,650))");await screenshot('progress-saved-analysis-desktop.png');
       const beforeTicks=historyReads;await evaluate("new Promise(resolve=>setTimeout(resolve,2200))");assert.equal(historyReads,beforeTicks,'Live state ticks must not remount the historical analysis');
       assert.ok(insightsCalls<=1);
       await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
-      await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,450))");await screenshot('overview-saved-analysis-mobile.png');
+      await evaluate("document.querySelector('#posture-analysis').scrollIntoView()");await evaluate("new Promise(resolve=>setTimeout(resolve,450))");await screenshot('progress-saved-analysis-mobile.png');
       assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
       await send('Page.navigate',{url:dashboardOrigin+'/spt/trends'});
-      await waitFor("location.pathname==='/spt/dashboard'&&location.hash==='#posture-analysis'&&document.querySelector('#posture-analysis .trends-panel')!==null");
-      await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
-      await waitFor("location.pathname==='/spt/dashboard'&&location.hash==='#posture-analysis'&&document.querySelector('#posture-analysis .trends-panel')!==null");
+      await waitFor("location.pathname==='/spt/progress'&&document.querySelector('#posture-analysis .trends-panel')!==null");
+      const legacyHashRedirect = new Promise((resolve,reject) => {
+        const onNavigation = event => {
+          const message = JSON.parse(event.data);
+          if (message.method === 'Page.frameNavigated' && message.params.frame.url === dashboardOrigin+'/spt/progress') {
+            clearTimeout(timer);
+            socket.removeEventListener('message',onNavigation);
+            resolve();
+          }
+        };
+        const timer = setTimeout(() => {
+          socket.removeEventListener('message',onNavigation);
+          reject(new Error('The old Dashboard analysis link did not open Progress'));
+        },10000);
+        socket.addEventListener('message',onNavigation);
+      });
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard#posture-analysis'});
+      await legacyHashRedirect;
+      await waitFor("location.pathname==='/spt/progress'&&document.querySelector('#posture-analysis .trends-panel')!==null");
       const legacyProgress = await fetch(dashboardOrigin + '/spt/progress/');
-      assert.equal(legacyProgress.url, dashboardOrigin + '/spt/dashboard');
+      assert.equal(legacyProgress.url, dashboardOrigin + '/spt/progress');
       await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
       await waitFor("document.querySelector('.demo-f04-preview .trends-panel')!==null");
-      assert.equal(await evaluate("document.querySelector('.overview-f04-preview')===null"),true);assert.deepEqual(errors,[]);
-      console.log('Overview embeds full saved-session analysis below live charts; navigation, legacy redirect, Progress link, stable mounting, source separation and mobile passed.');return;
+      assert.equal(await evaluate("document.querySelector('#posture-analysis')===null"),true);assert.deepEqual(errors,[]);
+      console.log('Progress owns saved-session analysis. Overview, navigation, legacy links, source separation and mobile passed.');return;
     }
     if(process.env.SPT_DASHBOARD_MODE==='trend-tooltips') {
       socket.addEventListener('message',event=>{
@@ -1147,7 +1292,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await evaluate("(()=>{const select=document.querySelector('.trend-filter-fields select');select.value='simulated';select.dispatchEvent(new Event('change',{bubbles:true}));})()");
       await waitFor("document.querySelector('.trend-loading') === null && document.querySelectorAll('.trend-kpi').length === 4");
       await send('Page.navigate', {url:dashboardOrigin+'/spt/progress'});
-      await waitFor("document.querySelectorAll('.trends-panel.compact .trend-kpi').length === 4");
+      await waitFor("document.querySelectorAll('#posture-analysis .trend-kpi').length === 4");
       assert.deepEqual(errors, []);
       console.log('Live web: Trends and Progress load local History through the old backend without API route errors.');
       return;
@@ -1192,7 +1337,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.reload');
       await waitFor("document.querySelector('.trend-empty') !== null");
       await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
-      await waitFor("document.querySelector('.trends-panel.compact .trend-empty') !== null");
+      await waitFor("document.querySelector('#posture-analysis .trends-panel') !== null");
       await send('Page.navigate',{url:dashboardOrigin+'/spt/demo'});
       await waitFor("document.querySelector('.demo-f04-preview .trends-panel') !== null");
       await evaluate("document.querySelector('.session-action').click()");
@@ -1358,7 +1503,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate', { url: dashboardOrigin + '/spt/history' });
       await waitFor("document.querySelector('.history-row')?.textContent.includes('Chẩn đoán cảm biến')");
       await openHistorySession();
-      await waitFor("document.querySelector('.spt')?.textContent.includes('Đã lưu bản tổng hợp cuối')");
+      await waitFor("document.querySelector('.history-storage')?.textContent==='Đã lưu tổng hợp'");
       assert.deepEqual(errors, []);
       console.log('ESP32 diagnostic dashboard: one live MPU, START/STOP, and saved final summary.');
       return;
@@ -1384,7 +1529,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate', { url: dashboardOrigin + '/spt/history' });
       await waitFor("document.querySelector('.history-row')?.textContent.includes('Mô phỏng')");
       await openHistorySession();
-      await waitFor("document.querySelector('.spt')?.textContent.includes('Đã lưu bản tổng hợp cuối') && document.querySelectorAll('.bin').length === 6");
+      await waitFor("document.querySelector('.history-storage')?.textContent==='Đã lưu tổng hợp' && document.querySelectorAll('.bin').length===6");
       assert.deepEqual(errors, []);
       console.log('PASS: Wokwi firmware captured a stable reference and saved a reference session through MQTT.');
       return;
@@ -1427,7 +1572,7 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await send('Page.navigate', { url: dashboardOrigin + '/spt/history' });
       await waitFor("document.querySelector('.history-row')?.textContent.includes('Mô phỏng')");
       await openHistorySession();
-      await waitFor("document.querySelector('.spt')?.textContent.includes('Đã lưu bản tổng hợp cuối')");
+      await waitFor("document.querySelector('.history-storage')?.textContent==='Đã lưu tổng hợp'");
       await waitFor("document.querySelectorAll('.angle-summary').length === 7 && document.querySelectorAll('.bin').length === 6");
       assert.match(await evaluate("document.querySelector('.spt').textContent"), /Mất dữ liệu.*Vượt ngưỡng · RMS bốn cảm biến|Vượt ngưỡng · RMS bốn cảm biến.*Mất dữ liệu/s);
       await screenshot('connected-history.png');

@@ -46,7 +46,6 @@
   <span class="calibration-eyebrow">THIẾT LẬP CÁ NHÂN</span>
   <h1 id="setup-title">Thiết lập tư thế của bạn</h1>
   <p>Ghép ESP32, lấy mốc tư thế rồi bắt đầu đo.</p>
-  <button v-if="account.role==='admin'" type="button" class="secondary admin-skip-setup" @click="skipSetupForTesting">Vào giao diện để kiểm thử</button>
   <ol class="setup-stepper" aria-label="Tiến trình thiết lập"><li class="setup-step-done"><span><v-icon icon="mdi-check" size="16" aria-hidden="true"></v-icon></span><b>Đăng nhập</b></li><li :class="{'setup-step-done':!!accountDevice}" :aria-current="!accountDevice?'step':undefined"><span><v-icon v-if="accountDevice" icon="mdi-check" size="16" aria-hidden="true"></v-icon><template v-else>2</template></span><b>Ghép thiết bị</b></li><li :aria-current="accountDevice?'step':undefined"><span>3</span><b>Lưu mốc tư thế</b></li></ol>
   <p v-if="accountDevice && !accountState" class="setup-loading" role="status">Đang kiểm tra thiết bị và mốc đã lưu…</p>
   <p v-if="accountState?.personalReference && !accountState.personalReferenceReady" class="setup-loading" role="status">Cấu hình cảm biến đã thay đổi. Hãy hiệu chỉnh lại mốc trước khi đo tiếp.</p>
@@ -114,7 +113,7 @@
   <template v-else>
     <p v-if="accountError" class="alert" role="alert">{{accountError}}</p>
     <p v-if="accountNotice" class="notice" role="status">{{accountNotice}}</p>
-    <section v-if="showPairing" class="card account-panel" aria-labelledby="pairing-title">
+    <section v-if="showPairing" class="card account-panel" :class="{'settings-pairing-panel':page==='Settings' && !setupRequired}" aria-labelledby="pairing-title">
       <h2 id="pairing-title">Ghép nối ESP32</h2>
       <template v-if="account.usb_pairing">
         <p v-if="account.usb_paired">ESP32 đã được ghép với tài khoản này.</p>
@@ -132,12 +131,14 @@
   </template>
 </div>
 
-<div class="spt" v-if="s && (!accountMode || (account && (accountDevice || adminPreview || archivedHistory)))" :class="{'setup-stage':setupRequired,'settings-page':page==='Settings'}">
+<div class="spt" v-if="s && (!accountMode || (account && (accountDevice || accountSetupComplete || archivedHistory)))" :class="{'setup-stage':setupRequired,'settings-page':page==='Settings','history-shell':page==='History' && !setupRequired}">
   <template v-if="!setupRequired">
-  <div class="page-topline"><span class="brand-caption">SMART POSTURE TRACKER</span><span class="banner" :class="{prod:page!=='Demo' && !s.simulated && s.mode!=='demo'}">{{page==='Demo'?'Demo · dữ liệu giả lập':accountMode && !accountDevice?'Chưa ghép thiết bị':s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
-  <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'TỔNG QUAN':'SMART POSTURE TRACKER'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Demo'?'Chỉnh thông số MPU để thử mô hình, không cần mạch.':page==='Dashboard'?'Tư thế và số đo hiện tại.':page==='Tracking'?'Biểu đồ và trạng thái cảm biến theo thời gian thực.':page==='History'?'Các phiên đã lưu.':'Cấu hình thiết bị.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:page!=='Demo' && s.connection!=='online'}"><i></i>{{page==='Demo'?'Giả lập trên trình duyệt':s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
-  <div v-if="s.error" class="alert" role="alert">{{s.error}}</div><div v-if="s.notice" class="notice">{{s.notice}}</div><div v-if="viewNotice" class="notice" role="status">{{viewNotice}}</div>
-  <p v-if="s.sessionDetailError" class="connection-note" role="status">Tạm thời chưa tải được chi tiết phiên. Hệ thống sẽ tự thử lại.</p>
+  <template v-if="page!=='History'">
+    <div class="page-topline"><span class="brand-caption">SMART POSTURE TRACKER</span><span class="banner" :class="{prod:page!=='Demo' && !s.simulated && s.mode!=='demo'}">{{page==='Demo'?'Demo · dữ liệu giả lập':accountMode && !accountDevice?'Chưa ghép thiết bị':s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
+    <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'TỔNG QUAN':'SMART POSTURE TRACKER'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Demo'?'Chỉnh thông số MPU để thử mô hình, không cần mạch.':page==='Dashboard'?'Tư thế và số đo hiện tại.':page==='Tracking'?'Biểu đồ và trạng thái cảm biến theo thời gian thực.':page==='Progress'?'So sánh các phiên đo theo thời gian.':'Cấu hình thiết bị.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:page!=='Demo' && s.connection!=='online'}"><i></i>{{page==='Demo'?'Giả lập trên trình duyệt':s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
+    <div v-if="s.error" class="alert" role="alert">{{s.error}}</div><div v-if="s.notice" class="notice">{{s.notice}}</div><div v-if="viewNotice" class="notice" role="status">{{viewNotice}}</div>
+    <p v-if="s.sessionDetailError" class="connection-note" role="status">Tạm thời chưa tải được chi tiết phiên. Hệ thống sẽ tự thử lại.</p>
+  </template>
   <div v-if="page==='Dashboard' || (page==='Demo' && !demoSetupRequired)" class="live-summary">
     <div class="live-summary-title"><h2>Tư thế ngồi của bạn</h2></div>
     <div class="live-session">
@@ -336,7 +337,6 @@
       <p class="monitor-note">{{chartSamples.length?'Khoảng trống là dữ liệu bị thiếu.':'Đang chờ dữ liệu cảm biến.'}}</p>
     </section></teleport><aside class="monitor-sensors"><div class="monitor-heading"><div><span class="monitor-kicker">CẢM BIẾN</span><h2>{{s.session==='stopping'?'Mẫu cuối trong phiên':'Góc hiện tại'}}</h2></div><span class="monitor-count-light">{{readySensors}} / 4</span></div><div class="monitor-readings"><div class="monitor-reading" v-for="(name,index) in regionNames" :key="name" :style="{'--sensor-color':colors[index]}"><div><span class="monitor-index">P{{index+1}}</span><span class="monitor-name">{{name}}</span><small v-if="s.sensorStatus?.[index]!=='ok'">{{sensorQuality(index)}}</small></div><strong>{{finite(s.pitch?.[index])?signed(s.pitch[index])+'°':'—'}}</strong></div></div><div class="monitor-updated">Cập nhật {{timeLabel(s.updated)}}</div><p v-if="readySensors<4 && s.session!=='stopping'" class="monitor-warning">Kiểm tra trạng thái từng cảm biến.</p></aside></div>
   </template>
-    <section v-if="page==='Dashboard'" id="posture-analysis" class="overview-f04-preview" aria-label="Phân tích các phiên đã lưu"><h2>Phân tích các phiên đã lưu</h2><div ref="trendsHost"></div></section>
     <section v-if="page==='Demo'" class="demo-f04-preview" aria-label="Xu hướng từ lịch sử các phiên Demo"><div ref="demoTrendsHost"></div></section>
   <teleport to="body">
     <div v-if="viewMode==='3d'" class="spt posture-modal-backdrop" @click.self="setViewMode('2d')">
@@ -350,66 +350,113 @@
       </section>
     </div>
   </teleport>
-  <template v-if="page==='History'">
-    <div class="section"><div><span class="eyebrow">NHẬT KÝ PHIÊN ĐO</span><h2>Nhìn lại các phiên của bạn</h2></div><span class="muted">{{filtered.length}} phiên</span></div>
-    <div id="history-session-list" class="card history-list"><div class="section compact"><div><h2>Danh sách phiên</h2><p>Chọn phiên để xem chi tiết.</p></div><div class="actions"><label>Từ ngày <input type="date" v-model="from"></label><label>Đến ngày <input type="date" v-model="to"></label></div></div>
-      <div v-if="!filtered.length" class="empty">Chưa có phiên trong khoảng thời gian này.</div>
-      <button v-for="h in filtered" :key="h.id" type="button" class="history-row" :class="{active:chosenId===h.id}"
-        :aria-expanded="chosenId===h.id" :aria-controls="chosenId===h.id ? 'history-session-detail' : undefined" @click="chooseSession(h)">
-        <span class="session-main"><b>{{sessionTitle(h)}}</b><small v-if="h.simulated">Mô phỏng</small><small v-else-if="h.diagnosticOnly">Chẩn đoán cảm biến</small></span>
-        <span class="session-time">{{duration(elapsed(h))}}<small>Thời gian phiên</small></span><span class="session-time">{{duration(h.validMs)}}<small>Dữ liệu hợp lệ</small></span><span class="session-link">Xem chi tiết</span>
-      </button>
-      <div v-if="s.mode==='connected'" class="actions">
-        <button class="secondary" @click="dispatch({kind:'historyRefresh',id:chosenId})">Làm mới lịch sử</button>
-        <button v-if="s.historyCursor" class="secondary" @click="dispatch({kind:'historyMore'})">Tải phiên cũ hơn</button>
+  <section v-if="page==='History'" class="history-page" aria-labelledby="history-title">
+    <header class="history-toolbar">
+      <div class="history-title"><h1 id="history-title">{{title}}</h1><p class="history-count">{{filtered.length}} phiên</p></div>
+      <div class="history-filters" role="group" aria-label="Lọc theo ngày">
+        <label>Từ ngày <input type="date" v-model="from" @change="chosenId=null"></label>
+        <label>Đến ngày <input type="date" v-model="to" @change="chosenId=null"></label>
+        <button v-if="s.mode==='connected'" type="button" class="secondary history-refresh" title="Làm mới lịch sử" aria-label="Làm mới lịch sử" @click="dispatch({kind:'historyRefresh',id:chosenId})"><v-icon icon="mdi-refresh" size="20" aria-hidden="true"></v-icon></button>
       </div>
-    </div>
-    <section v-if="chosenId" id="history-session-detail" ref="historyDetail" tabindex="-1" aria-label="Chi tiết phiên">
-      <a href="#history-session-list">Về danh sách phiên</a>
-      <div v-if="!chosen && s.error" class="alert" role="alert">
-        <p>{{s.error}}</p><button type="button" class="secondary" @click="chooseSession({id:chosenId})">Thử lại</button>
-      </div>
-      <p v-else-if="!chosen" role="status">Đang tải chi tiết phiên…</p>
-      <template v-else><div class="section"><div><span class="eyebrow">CHI TIẾT PHIÊN</span><h2 class="history-session-title">{{sessionTitle(chosen)}}</h2></div><span class="status-pill">{{chosen.status || 'Đã kết thúc'}}</span></div>
-      <p v-if="s.mode==='connected'">Dữ liệu phiên: {{chosen.saved?'Đã lưu bản tổng hợp cuối':'Chưa có bản tổng hợp cuối'}}</p>
-      <div class="grid metrics"><div class="card"><small>Thời gian phiên</small><strong>{{duration(elapsed(chosen))}}</strong></div><div class="card"><small>Đo hợp lệ</small><strong>{{duration(chosen.validMs)}}</strong></div><div v-if="s.mode==='connected'" class="card"><small>Thiếu dữ liệu</small><strong>{{duration(chosen.invalidMs)}}</strong></div><div class="card"><small>Sự kiện vượt ngưỡng</small><strong>{{chosen.events ?? '—'}}</strong><p v-if="chosen.deviationStats">Ngưỡng {{degrees(chosen.deviationStats.threshold_deg)}}</p><p v-else-if="chosen.diagnosticOnly">Phiên chỉ đo góc, chưa dùng mốc trên ESP32.</p><p v-else-if="chosen.validMetricMs===0">Chưa có thời gian đo hợp lệ so với mốc.</p></div><div v-if="s.mode==='demo'" class="card"><small>Nhắc rung</small><strong>{{chosen.vibrations || 0}}</strong><p>Số lần mô phỏng</p></div></div>
-      <div class="grid two"><div class="card"><h2>Diễn biến góc trong phiên</h2><p>Pitch bốn cảm biến · dữ liệu đã lưu</p><svg class="timeline" viewBox="0 0 600 180" preserveAspectRatio="none"><line x1="0" y1="90" x2="600" y2="90" stroke="#dbe4ea"/><path v-for="i in 4" :key="i" :d="historyLine(chosen,i-1)" fill="none" :stroke="colors[i-1]" stroke-width="2.5"/></svg><div class="legend"><span v-for="i in 4" :key="i" :style="{color:colors[i-1]}">P{{i}}　</span></div><div class="chart-axis"><span>{{date(chosen.started)}}</span><span>{{date(chosen.ended)}}</span></div></div>
-      <div class="card"><h2>Phân bố độ lệch so với mốc</h2><p>{{chosen.metricLabel || 'Không rõ phiên bản metric'}} · đơn vị độ · thời lượng hợp lệ {{duration(binTotal)}}</p><div v-if="!chosen.metricLabel || !binTotal" class="empty">Không có phân bố được xác định metric cho phiên này.</div><div v-else v-for="(b,i) in bins" :key="i" class="bin"><span>{{['0–&lt;5°','5–&lt;10°','10–&lt;15°','15–&lt;20°','20–&lt;25°','≥25°'][i]}}</span><div><i :style="{width:(100*b/binTotal)+'%'}"></i></div><span>{{(b/60000).toFixed(2)}} phút · {{(100*b/binTotal).toFixed(1)}}%</span></div><p class="muted">Các nhóm góc chỉ để quan sát, không phải đánh giá y khoa.</p></div></div>
-      <div v-if="s.mode==='connected'" class="card cache-records">
-        <h2>Trạng thái đồng bộ mẫu</h2>
-        <p>Mẫu chỉ được đánh dấu CACHE HIT khi thiết bị gửi thông tin xác nhận đã lưu đệm.</p>
-        <div v-if="!(chosen.samples||[]).length" class="empty">Chưa có mẫu đã lưu để kiểm tra.</div>
-        <div v-else class="cache-records-list">
-          <div v-for="sample in (chosen.samples||[]).slice(-50).reverse()" :key="sample.seq" class="cache-record-row">
-            <b :class="{'cache-hit-label':sample.deliveryMode==='offline_cache'}">{{sample.deliveryMode==='offline_cache'?'CACHE HIT · Đồng bộ lại':sample.deliveryMode==='live'?'LIVE':'Chưa có thông tin cache'}}</b>
-            <span>Mẫu {{sample.seq ?? '—'}}<template v-if="sample.cacheSeq !== null"> · Cache #{{sample.cacheSeq}}</template></span>
-            <small>Đo: {{sample.t ? date(sample.t) : 'Không rõ'}}<template v-if="sample.capturedEstimated"> (ước tính)</template> · Nhận: {{sample.receivedAt ? date(sample.receivedAt) : 'Không rõ'}}</small>
+    </header>
+    <div class="history-content" role="region" aria-label="Danh sách phiên đo" tabindex="0">
+    <div v-if="s.error && (!chosenId || chosen)" class="alert" role="alert">{{s.error}}</div>
+    <div v-if="!historyRows.length" class="card history-empty" role="status">{{from || to ? 'Không có phiên trong khoảng ngày này.' : 'Chưa có phiên đã lưu.'}}</div>
+    <ul v-else id="history-session-list" class="history-list">
+      <li v-for="session in historyRows" :key="session.id" class="history-entry" :class="{'history-entry--open':chosenId===session.id}">
+        <button :id="'history-toggle-'+session.id" type="button" class="history-row"
+          :aria-expanded="chosenId===session.id" :aria-controls="chosenId===session.id ? 'history-detail-'+session.id : undefined" @click="toggleHistorySession(session)">
+          <span class="history-session-icon" aria-hidden="true"><v-icon icon="mdi-calendar-clock-outline" size="22"></v-icon></span>
+          <span class="session-main"><b>{{session.pendingLink ? 'Phiên từ liên kết' : sessionTitle(session)}}</b><small v-if="session.simulated">Mô phỏng</small><small v-else-if="session.diagnosticOnly">Chẩn đoán cảm biến</small></span>
+          <span class="session-time"><small>Thời lượng</small>{{duration(elapsed(session))}}</span>
+          <span class="session-time"><small>Đo hợp lệ</small>{{duration(session.validMs)}}</span>
+          <span class="history-chevron" aria-hidden="true"><v-icon icon="mdi-chevron-down" size="20"></v-icon></span>
+        </button>
+        <section v-if="chosenId===session.id" :id="'history-detail-'+session.id" :aria-labelledby="'history-toggle-'+session.id" class="history-detail">
+          <div v-if="!chosen && s.error" class="alert" role="alert">
+            <p>{{s.error}}</p><button type="button" class="secondary" @click="loadOlder()">Thử lại</button>
           </div>
-        </div>
-        <p v-if="(chosen.samples||[]).length>50" class="muted">Hiển thị 50 mẫu mới nhất trong dữ liệu đã tải.</p>
-      </div>
-      <div v-if="chosen.cursors?.samples" class="actions"><button class="secondary" @click="loadOlder('samples')">Tải mẫu góc cũ hơn</button></div>
-      <div v-if="s.mode==='connected'" class="card"><h2>Thống kê góc</h2><p>Trung bình theo thời lượng đo hợp lệ.</p><div class="grid pitch">
-        <div v-for="(stat,i) in savedAngles" :key="names[i]" class="angle-summary"><small>{{names[i]}}</small><strong>{{degrees(stat?.mean_deg)}}</strong><span>Nhỏ nhất {{degrees(stat?.min_deg)}} · Lớn nhất {{degrees(stat?.max_deg)}}</span></div>
-      </div></div>
-      <div v-else class="card"><h2>Góc theo cảm biến</h2><p>Trung bình và lớn nhất trong các mẫu hợp lệ đã lưu.</p><div class="grid pitch"><div v-for="n in 4" :key="n" class="angle-summary"><small>P{{n}}</small><strong>{{sessionAverage(chosen,n-1)}}°</strong><span>Lớn nhất {{sessionMax(chosen,n-1)}}°</span></div></div><p>Góc tương đối trung bình: P1–P2 {{sessionRelative(chosen,0)}}° · P2–P3 {{sessionRelative(chosen,1)}}° · P3–P4 {{sessionRelative(chosen,2)}}°</p></div>
-      <div class="grid two"><div class="card"><h2>Nhật ký sự kiện</h2><div v-if="!(chosen.eventLog||[]).length" class="empty">Chưa có sự kiện đã lưu.</div><div v-for="(e,i) in chosen.eventLog || []" :key="e.id ?? i" class="event-row"><b>{{e.metric}}<template v-if="finite(e.peak)"> · {{degrees(e.peak)}}</template></b><span>{{date(e.start)}} – {{e.end ? date(e.end) : 'Đang mở'}}</span><small>{{duration(e.durationMs ?? (e.end ? e.end-e.start : null))}}<template v-if="e.vibrated"> · {{s.mode==='demo'?'Đã rung demo':'Đã ghi nhận rung'}}</template></small><small v-if="e.response">{{e.response}}</small></div><button v-if="chosen.cursors?.events" class="secondary" @click="loadOlder('events')">Tải sự kiện cũ hơn</button></div>
-      <div class="card"><h2>Điều kiện phiên</h2><p>{{chosen.conditions || 'Chưa có thông tin'}}</p><p v-if="chosen.deviationStats">Thời gian vượt ngưỡng: {{duration(chosen.deviationStats.above_threshold_ms)}}</p><template v-if="s.mode==='demo'"><label class="field">Ghi chú phiên <textarea v-model="noteDraft" rows="3" placeholder="Ví dụ: học trên máy tính"></textarea></label><button class="secondary" @click="dispatch({kind:'sessionNote',id:chosen.id,value:noteDraft})">Lưu ghi chú demo</button></template></div></div>
-      </template>
-    </section>
-  </template>
-  <template v-if="page==='Progress'">
+          <p v-else-if="!chosen" role="status">Đang tải chi tiết…</p>
+          <template v-else>
+            <div class="history-facts">
+              <span v-if="chosen.status" class="status-pill">{{chosen.status}}</span>
+              <span v-if="s.mode==='connected'" class="history-storage">{{chosen.saved?'Đã lưu tổng hợp':'Chưa có tổng hợp cuối'}}</span>
+              <span v-if="chosen.invalidMs>0" class="history-missing">Thiếu dữ liệu · {{duration(chosen.invalidMs)}}</span>
+              <span v-if="finite(chosen.events)">Vượt ngưỡng · {{chosen.events}} lần</span>
+              <span v-if="s.mode==='demo'">Nhắc rung · {{chosen.vibrations || 0}} lần</span>
+            </div>
+            <div class="history-charts" :class="{'history-charts--split':chosen.metricLabel && binTotal}">
+              <div class="card history-detail-card history-trace">
+                <div class="history-chart-header">
+                  <h2>Góc trong phiên</h2>
+                  <div v-if="historyPaths.some(Boolean)" class="history-chart-legend" aria-label="Chú giải biểu đồ">
+                    <span v-for="i in 4" :key="i"><i :style="{backgroundColor:colors[i-1]}" aria-hidden="true"></i>P{{i}}</span>
+                    <span v-if="historyGapBands.length"><i class="history-gap-key" aria-hidden="true"></i>Mất dữ liệu</span>
+                  </div>
+                </div>
+                <template v-if="historyPaths.some(Boolean)">
+                  <div class="history-plot">
+                    <div class="history-y-axis" aria-hidden="true"><span>{{historyAngleRange}}°</span><span>0°</span><span>−{{historyAngleRange}}°</span></div>
+                    <svg class="timeline" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Góc của bốn cảm biến trong phiên">
+                      <rect v-for="(gap,index) in historyGapBands" :key="index" :x="gap.x" :width="gap.width" y="0" height="180" class="history-gap-band"/>
+                      <line v-for="y in [10,50,90,130,170]" :key="'y'+y" x1="0" :y1="y" x2="600" :y2="y" class="history-grid-line" :class="{'history-zero-line':y===90}" vector-effect="non-scaling-stroke"/>
+                      <line v-for="x in [150,300,450]" :key="'x'+x" :x1="x" y1="0" :x2="x" y2="180" class="history-grid-line" vector-effect="non-scaling-stroke"/>
+                      <path v-for="(path,i) in historyPaths" :key="i" :d="path" fill="none" :stroke="colors[i]" stroke-width="1.75" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <div class="history-x-axis" aria-hidden="true"><span>{{timeLabel(chosen.started)}}</span><span v-if="finite(chosen.ended)">{{timeLabel(chosen.ended)}}</span></div>
+                  </div>
+                </template>
+                <p v-else class="muted">Chưa có mẫu góc.</p>
+                <button v-if="chosen.cursors?.samples" type="button" class="secondary" @click="loadOlder('samples')">Tải mẫu cũ hơn</button>
+              </div>
+              <div v-if="chosen.metricLabel && binTotal" class="card history-detail-card">
+                <h2>Phân bố độ lệch</h2><p class="muted">{{chosen.metricLabel}} · {{duration(binTotal)}}</p>
+                <div v-for="(b,i) in bins" :key="i" class="bin"><span>{{['0–&lt;5°','5–&lt;10°','10–&lt;15°','15–&lt;20°','20–&lt;25°','≥25°'][i]}}</span><div><i :style="{width:(100*b/binTotal)+'%'}"></i></div><span>{{(b/60000).toFixed(2)}} phút</span></div>
+              </div>
+            </div>
+            <div v-if="s.mode==='connected' && chosen.angleStats" class="card history-detail-card">
+              <h2>Thống kê góc</h2>
+              <div class="history-angle-grid"><div v-for="(stat,i) in savedAngles" :key="names[i]" class="angle-summary"><small :style="{color:colors[i]}">{{names[i]}}</small><strong>{{degrees(stat?.mean_deg)}}</strong><span v-if="finite(stat?.min_deg) && finite(stat?.max_deg)" class="history-angle-span">{{degrees(stat.min_deg)}} – {{degrees(stat.max_deg)}}</span></div></div>
+            </div>
+            <div v-else-if="s.mode==='demo' && historyPaths.some(Boolean)" class="card history-detail-card">
+              <h2>Thống kê góc</h2>
+              <div class="history-angle-grid"><div v-for="n in 4" :key="n" class="angle-summary"><small>P{{n}}</small><strong>{{sessionAverage(chosen,n-1)}}°</strong><span>Lớn nhất {{sessionMax(chosen,n-1)}}°</span></div></div>
+              <p class="muted">Góc tương đối trung bình · P1–P2 {{sessionRelative(chosen,0)}}° · P2–P3 {{sessionRelative(chosen,1)}}° · P3–P4 {{sessionRelative(chosen,2)}}°</p>
+            </div>
+            <div v-if="chosen.eventLog?.length || chosen.cursors?.events" class="card history-detail-card">
+              <h2>Sự kiện</h2>
+              <div v-for="(e,i) in chosen.eventLog || []" :key="e.id ?? i" class="event-row"><b>{{e.metric}}<template v-if="finite(e.peak)"> · {{degrees(e.peak)}}</template></b><span>{{date(e.start)}} – {{e.end ? date(e.end) : 'Đang mở'}}</span><small>{{duration(e.durationMs ?? (e.end ? e.end-e.start : null))}}<template v-if="e.vibrated"> · {{s.mode==='demo'?'Đã rung demo':'Đã ghi nhận rung'}}</template></small><small v-if="e.response">{{e.response}}</small></div>
+              <button v-if="chosen.cursors?.events" type="button" class="secondary" @click="loadOlder('events')">Tải sự kiện cũ hơn</button>
+            </div>
+            <details v-if="s.mode==='connected' && chosen.samples?.length" class="card history-detail-card cache-records">
+              <summary>Đồng bộ mẫu</summary>
+              <div class="cache-records-list">
+                <div v-for="sample in chosen.samples.slice(-50).reverse()" :key="sample.seq" class="cache-record-row">
+                  <b :class="{'cache-hit-label':sample.deliveryMode==='offline_cache'}">{{sample.deliveryMode==='offline_cache'?'CACHE HIT · Đồng bộ lại':sample.deliveryMode==='live'?'Trực tiếp':'Chưa rõ nguồn'}}</b>
+                  <span>Mẫu {{sample.seq ?? '—'}}<template v-if="sample.cacheSeq !== null"> · Cache #{{sample.cacheSeq}}</template></span>
+                  <small>Đo {{sample.t ? date(sample.t) : '—'}}<template v-if="sample.capturedEstimated"> (ước tính)</template> · Nhận {{sample.receivedAt ? date(sample.receivedAt) : '—'}}</small>
+                </div>
+              </div>
+              <p v-if="chosen.samples.length>50" class="muted">50 mẫu mới nhất đã tải.</p>
+            </details>
+            <div v-if="historyMeasurementDescription || chosen.sensorDistances || chosen.deviationStats || s.mode==='demo'" class="card history-detail-card history-measurement">
+              <h2>Thông tin đo</h2>
+              <p v-if="historyMeasurementDescription">{{historyMeasurementDescription}}</p>
+              <p v-if="chosen.sensorDistances">Khoảng cách giữa các cảm biến liền kề: {{chosen.sensorDistances.join(' / ')}} mm (P1–P2, P2–P3, P3–P4).</p>
+              <p v-if="chosen.deviationStats">Ngưỡng lệch so với mốc {{degrees(chosen.deviationStats.threshold_deg)}} · Vượt ngưỡng {{duration(chosen.deviationStats.above_threshold_ms)}}</p>
+              <template v-if="s.mode==='demo'"><label class="field">Ghi chú phiên <textarea v-model="noteDraft" rows="3"></textarea></label><button type="button" class="secondary" @click="dispatch({kind:'sessionNote',id:chosen.id,value:noteDraft})">Lưu ghi chú</button></template>
+            </div>
+          </template>
+        </section>
+      </li>
+    </ul>
+    <button v-if="s.mode==='connected' && s.historyCursor" type="button" class="secondary history-more" @click="dispatch({kind:'historyMore'})">Tải phiên cũ hơn</button>
+    </div>
+  </section>
+  <section v-if="page==='Progress'" id="posture-analysis" class="progress-analysis" aria-labelledby="posture-analysis-title">
+    <h2 id="posture-analysis-title">Phân tích các phiên đã lưu</h2>
     <div ref="trendsHost"></div>
-    <div v-if="s.mode==='demo'">
-      <div class="period-tabs" aria-label="Khoảng thời gian"><button v-for="period in ['Phiên','Ngày','7 ngày']" :key="period" :class="{selected:progressPeriod===period}" @click="progressPeriod=period">{{period}}</button><span>Đang xem: {{progressPeriod}} · số liệu minh họa</span></div>
-      <div class="section"><div><span class="eyebrow">{{progressPeriod.toUpperCase()}} · DỮ LIỆU MINH HỌA</span><h2>Tổng quan tiến trình</h2></div><span class="muted">Thống kê demo, chưa kết nối F04</span></div>
-      <div class="grid metrics"><div class="card"><small>Thời gian hợp lệ</small><strong>{{periodSummary.time}}</strong><p>Trong khoảng đã chọn</p></div><div class="card"><small>Phiên đo</small><strong>{{periodSummary.sessions}} phiên</strong><p>Dữ liệu minh họa</p></div><div class="card"><small>Sự kiện vượt ngưỡng</small><strong>{{periodSummary.events}} sự kiện</strong><p>Theo ngưỡng cấu hình demo</p></div><div class="card"><small>Nhắc rung</small><strong>{{periodSummary.vibrations}} lần</strong><p>Giả lập trong khoảng đã chọn</p></div></div>
-      <div class="grid two"><div class="card"><h2>Tỷ lệ thời gian vượt ngưỡng</h2><p>Phần trăm trên thời gian đo hợp lệ · theo ngày</p><div class="bar-chart"><div v-for="(v,i) in visibleRates" :key="i" class="bar-col"><b>{{v}}%</b><div class="bar-track"><i :style="{height:(v*3)+'%'}"></i></div><span>{{dayLabel(i+7-visibleRates.length)}}</span></div></div></div><div class="card"><h2>Sự kiện trên giờ hợp lệ</h2><p>Số lần vượt ngưỡng / giờ · dữ liệu minh họa</p><div class="bar-chart"><div v-for="(v,i) in visibleEvents" :key="i" class="bar-col"><b>{{v}}</b><div class="bar-track light"><i :style="{height:(v*12)+'%'}"></i></div><span>{{dayLabel(i+7-visibleEvents.length)}}</span></div></div></div></div>
-      <div class="grid two"><div class="card"><h2>Xu hướng góc tương đối</h2><p>Góc trung bình từng vùng trong 7 ngày · độ (°)</p><svg class="timeline" viewBox="0 0 600 180" preserveAspectRatio="none"><line x1="0" y1="140" x2="600" y2="140" stroke="#cbd5e1"/><path v-for="(series,i) in demoAngles" :key="i" :d="demoLine(series)" fill="none" :stroke="colors[i]" stroke-width="3"/></svg><div class="legend"><span v-for="(name,i) in ['P1–P2','P2–P3','P3–P4']" :key="name" :style="{color:colors[i]}">{{name}}</span></div></div><div class="card"><h2>Phân bố độ lệch so với mốc</h2><p>Tổng thời gian minh họa · không phải đánh giá y khoa</p><div v-for="(v,i) in [76,94,68,42,25,15]" :key="i" class="bin"><span>{{['0–5°','5–10°','10–15°','15–20°','20–25°','≥25°'][i]}}</span><div><i :style="{width:(v/94*100)+'%'}"></i></div><span>{{v}} phút · {{(v/320*100).toFixed(1)}}%</span></div></div></div>
-      <div class="card"><h2>So sánh gần đây</h2><div class="comparison"><div><small>Hôm qua</small><strong>15%</strong><p>Thời gian vượt ngưỡng</p></div><div><small>Trung bình 7 ngày</small><strong>20%</strong><p>Thời gian vượt ngưỡng</p></div><div><small>Sự kiện / giờ</small><strong>3,6</strong><p>Trên thời gian hợp lệ</p></div></div><p class="muted">Số liệu trên chỉ để minh họa, không dùng để đánh giá sức khỏe.</p></div>
-      <div class="grid two"><div class="card"><span class="eyebrow">DỮ LIỆU MINH HỌA</span><h2>Phản hồi sau rung</h2><p>Theo dõi chỉ số sau mỗi lần nhắc; chỉ đánh giá khi dữ liệu liên tục hợp lệ.</p><div class="response-stat"><strong>8 / 12</strong><span>lần quay về gần mốc<br>trong cửa sổ 60 giây</span></div><div class="info-row"><span>Chỉ số trước rung</span><b>18,4°</b></div><div class="info-row"><span>Chỉ số sau rung</span><b>7,2°</b></div><div class="info-row"><span>Mẫu bị loại</span><b>1 lần thiếu dữ liệu</b></div></div><div class="card"><span class="eyebrow">LƯU Ý KHI SO SÁNH</span><h2>Điều kiện đo</h2><p>Chỉ đối chiếu các phiên có vị trí gắn, khoảng cách, mốc và ngưỡng tương đối nhất quán.</p><div class="comparison-warning">Các chỉ số và phản hồi ở đây là ví dụ demo. Khi backend cung cấp thông tin khác biệt giữa các phiên, cảnh báo sẽ được hiển thị tại đây.</div><p>Độ bao phủ, cửa sổ phân tích và số mẫu loại cần được kiểm tra trước khi kết luận xu hướng.</p></div></div>
-    </div><div v-else class="card"><h2>Xu hướng tư thế</h2><div class="empty">Chưa đủ dữ liệu phân tích xu hướng từ F04.</div></div>
-  </template>
+  </section>
   <template v-if="page==='Settings' && s.mode==='connected'">
     <div v-if="s.referenceSupported && !accountMode" class="grid two seated-reference-details">
       <div class="card">
@@ -453,7 +500,7 @@ export default {
   data() {
     return {
       account: null, accountDevice: '', accountAdapter: null, accountState: null, accountVersion: 0,
-      accountLoading: true, accountBusy: false, accountError: '', accountNotice: '', accountAction: 'login', adminPreview: false,
+      accountLoading: true, accountBusy: false, accountError: '', accountNotice: '', accountAction: 'login',
       accountEmail: '', accountPassword: '', accountPasswordConfirm: '', accountShowPassword: false,
       accountRegistrationCode: '', accountRegistrationTicket: '', accountResendAt: 0, authClock: Date.now(),
       pairingCode: '', alertPrefs: null, alertLog: [],
@@ -488,7 +535,6 @@ export default {
       localReference: null,
       regionNames: ['Lưng trên', 'Giữa trên', 'Giữa dưới', 'Lưng dưới'],
       activeSensor: null,
-      progressPeriod: '7 ngày',
       noteDraft: '',
       guideExpanded: false,
       targetConfirmed: false,
@@ -504,9 +550,6 @@ export default {
         distances: [70, 70, 70], trigger: 15, release: 10, hold: 30,
         cooldown: 60, emailHold: 180, metric: 'rms_reference_deviation', emailEnabled: false, email: ''
       },
-      demoRates: [25, 23, 21, 24, 18, 15, 14],
-      demoEvents: [5.2, 4.8, 4.2, 4.5, 3.5, 3.0, 2.8],
-      demoAngles: [[12, 11, 10, 12, 9, 8, 7], [8, 9, 8, 7, 8, 7, 6], [6, 6, 7, 6, 5, 6, 5]],
       selected: [0, 1, 2, 3],
       from: '',
       to: '',
@@ -540,17 +583,22 @@ export default {
       }
     },
     demoPlaying(value) { if (!value) this.demoSampleGap = true; },
-    openedHistoryId(value) { if (value) this.$nextTick(() => this.showHistoryDetail()); },
     curve: {
       handler(value) { if (this.viewMode === '3d' || this.calibrationModalOpen) { if (!value) this.dispose3d(); else this.$nextTick(() => this.sync3d()); } }
     },
     s: {
       immediate: true,
       handler(state) {
-        if (state && !this.setupRequired && ['Dashboard','Demo','Progress'].includes(this.page))this.$nextTick(()=>this.mountTrends());
+        if (state && !this.setupRequired && ['Demo','Progress'].includes(this.page))this.$nextTick(()=>this.mountTrends());
         if (state && !this.setupRequired && this.page==='History' && !this.historyLinkRequested) {
           const sessionId=new URLSearchParams(location.search).get('session');
-          if (sessionId && /^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) { this.historyLinkRequested=true;this.chooseSession({id:sessionId}); }
+          if (sessionId && /^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) {
+            this.historyLinkRequested = true;
+            const session = state.history?.find(item => item.id === sessionId);
+            if (session || state.mode === 'connected') {
+              this.toggleHistorySession(session || { id: sessionId });
+            }
+          }
         }
         if (state?.deviceId && this.viewDeviceId !== state.deviceId) {
           this.guideExpanded = false;
@@ -568,8 +616,19 @@ export default {
 
   mounted() {
     if (this.page !== 'Demo') this.startAccountTimers();
-    this.accountHashListener = () => { if (this.accountMode && !this.accountBusy) this.handleLegacyRegistrationLink(); };
-    window.addEventListener('hashchange', this.accountHashListener);
+    if (this.page === 'History') {
+      this.historyTimer = setInterval(() => {
+        if (document.visibilityState === 'visible' && !this.setupRequired && this.s?.mode === 'connected') {
+          this.dispatch({ kind: 'historyLatest', id: this.chosenId });
+        }
+      }, 5000);
+    }
+    this.hashListener = () => {
+      if (this.page === 'Dashboard' && location.hash === '#posture-analysis') location.replace('/spt/progress' + location.search);
+      else if (this.accountMode && !this.accountBusy) this.handleLegacyRegistrationLink();
+    };
+    window.addEventListener('hashchange', this.hashListener);
+    if (location.hash === '#posture-analysis') this.hashListener();
     this.$nextTick(()=>this.mountTrends());
     if (!globalThis.sptReloadClientLoaded) {
       globalThis.sptReloadClientLoaded = true;
@@ -595,9 +654,10 @@ export default {
   unmounted() {
     this.closePanel();
     this.stopAccountTimers();
-    window.removeEventListener('hashchange', this.accountHashListener);
+    window.removeEventListener('hashchange', this.hashListener);
     this.disposeTrends();
     clearInterval(this.demoTimer);
+    clearInterval(this.historyTimer);
     this.releaseModal();
     this.dispose3d();
     window.removeEventListener('keydown', this.chartKeyListener);
@@ -608,13 +668,14 @@ export default {
   computed: {
     accountMode() { return this.page !== 'Demo' && this.msg?.payload?.mode === 'account'; },
     archivedHistory() { return this.page==='History' && !this.accountDevice && this.account?.has_history === true; },
-    setupRequired() { return this.accountMode && !!this.account && !this.archivedHistory && !(this.account.role==='admin' && this.adminPreview) && !(this.accountDevice && this.accountState?.setupChecked && this.accountState.personalReferenceReady); },
+    accountSetupComplete() { return this.account?.setup_complete === true; },
+    setupRequired() { return this.accountMode && !!this.account && !this.archivedHistory && !this.accountSetupComplete && !(this.accountDevice && this.accountState?.setupChecked && this.accountState.personalReferenceReady); },
     showPairing() { return !!this.account && ((this.setupRequired && !this.accountDevice) || (this.page==='Settings' && !this.setupRequired)); },
     demoSetupRequired() { return this.page==='Demo' && (!this.localReference || (this.calibrationModalOpen && this.demoCalibrationSaved)); },
     authScreen() { return this.accountScreen(); },
     accountResendSeconds() { return Math.max(0, Math.ceil((this.accountResendAt - this.authClock) / 1000)); },
     s() {
-      if (this.page !== 'Demo') return this.accountMode ? (this.accountState || (this.adminPreview && this.account?.role==='admin' ? {mode:'connected',connection:'offline',session:'idle',valid:false,samples:[],history:[],historyDetails:{},references:[],sensorStatus:[],distances:[]} : null)) : this.msg?.payload;
+      if (this.page !== 'Demo') return this.accountMode ? this.accountState : this.msg?.payload;
       const sensorStatus = this.demoOnline ? this.demoSensorStatus : ['offline','offline','offline','offline'];
       const pitch = this.demoPitch.map((value, index) => sensorStatus[index] === 'ok' && this.validDemoPitch(value) ? value : null);
       return { mode:'demo', deviceId:'browser-dashboard-demo', connection:this.demoOnline?'online':'offline',
@@ -624,7 +685,7 @@ export default {
     },
     page() { return PAGE_NAME; },
     title() {
-      return { Dashboard: 'Tổng quan', Tracking: 'Theo dõi chuyển động', History: 'Nhật ký theo dõi', Progress: 'Tiến trình của bạn', Settings: 'Thiết lập cá nhân', Demo: 'Demo tổng quan' }[this.page];
+      return { Dashboard: 'Tổng quan', Tracking: 'Theo dõi chuyển động', History: 'Lịch sử', Progress: 'Tiến trình của bạn', Settings: 'Thiết lập cá nhân', Demo: 'Demo tổng quan' }[this.page];
     },
     readySensors() { return (this.s?.sensorStatus || []).filter(status => status === 'ok').length; },
     drawingScale() { return this.viewMath().dimensions(this.s || {}, this.page === 'Demo' ? null : this.displayDistances); },
@@ -697,7 +758,6 @@ export default {
       if (!this.chosenId || !this.s) return null;
       return this.s.mode === 'connected' ? this.s.historyDetails?.[this.chosenId] : this.s.history.find(session => session.id === this.chosenId);
     },
-    openedHistoryId() { return this.page === 'History' ? this.chosen?.id : null; },
     captureLabel() {
       const labels = { waiting: 'Đang chờ mẫu', stabilizing: 'Giữ yên để lưu tư thế', unstable: 'Phát hiện chuyển động, đang đếm lại',
         invalid: 'Đang chờ đủ bốn cảm biến', ready: 'Đang lưu tư thế', saving: 'Đang lưu mốc cá nhân', saved: 'Đã lưu tư thế chuẩn' };
@@ -709,33 +769,54 @@ export default {
       const stats = this.chosen?.angleStats;
       return stats ? [...stats.pitch, ...stats.relative] : this.names.map(() => null);
     },
-    historyPaths() {
+    historyAngleRange() {
       const session = this.chosen;
-      if (!session) return [];
       let range = 45;
-      for (const stat of session.angleStats?.pitch ?? []) {
+      for (const stat of session?.angleStats?.pitch ?? []) {
         if (Number.isFinite(stat?.min_deg)) range = Math.max(range, Math.abs(stat.min_deg));
         if (Number.isFinite(stat?.max_deg)) range = Math.max(range, Math.abs(stat.max_deg));
       }
-      for (const sample of session.samples ?? []) {
+      for (const sample of session?.samples ?? []) {
         for (const angle of sample.pitch ?? []) {
           if (Number.isFinite(angle)) range = Math.max(range, Math.abs(angle));
         }
       }
-      return [0, 1, 2, 3].map(index => this.historyLine(session, index, range));
+      return Math.ceil(range / 5) * 5;
     },
-    periodSummary() {
-      if (this.progressPeriod === 'Phiên') return { time: '42 phút', sessions: 1, events: 2, vibrations: 1 };
-      if (this.progressPeriod === 'Ngày') return { time: '1 giờ 5 phút', sessions: 2, events: 4, vibrations: 2 };
-      return { time: '5 giờ 20 phút', sessions: 7, events: 19, vibrations: 12 };
+    historyPaths() {
+      if (!this.chosen) return [];
+      return [0, 1, 2, 3].map(index => this.historyLine(this.chosen, index, this.historyAngleRange));
     },
-    visibleRates() { return this.progressPeriod === '7 ngày' ? this.demoRates : this.demoRates.slice(-1); },
-    visibleEvents() { return this.progressPeriod === '7 ngày' ? this.demoEvents : this.demoEvents.slice(-1); },
+    historyGapBands() {
+      const session = this.chosen;
+      if (!session) return [];
+      const elapsed = this.elapsed(session);
+      if (!(elapsed > 0) || !Number.isFinite(session.started)) return [];
+      const position = time => Math.max(0, Math.min(600, (time - session.started) * 600 / elapsed));
+      return (session.gaps ?? []).flatMap(gap => {
+        if (!Number.isFinite(gap.start)) return [];
+        const x = position(gap.start);
+        const end = position(Number.isFinite(gap.end) ? gap.end : session.started + elapsed);
+        return end > x ? [{ x, width: end - x }] : [];
+      });
+    },
     filtered() {
       return (this.s.history || []).filter(session => {
         const sessionDate = new Date(session.started).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
         return (!this.from || sessionDate >= this.from) && (!this.to || sessionDate <= this.to);
       }).sort((first, second) => second.started - first.started);
+    },
+    historyRows() {
+      if (!this.chosenId || this.filtered.some(session => session.id === this.chosenId)) return this.filtered;
+      return [this.chosen || { id: this.chosenId, pendingLink: true }, ...this.filtered];
+    },
+    historyMeasurementDescription() {
+      if (!this.chosen) return '';
+      if (this.s.mode === 'demo') return 'Phiên dùng dữ liệu mô phỏng.';
+      if (this.chosen.diagnosticOnly) return 'Phiên kiểm tra hoạt động của cảm biến và ghi lại góc đo.';
+      if (this.chosen.measurementMode === 'reference' || this.chosen.deviationStats) return 'Phiên có so sánh với mốc tư thế đã lưu.';
+      if (this.chosen.measurementMode === 'measurement_only') return 'Phiên chỉ ghi lại góc đo.';
+      return '';
     },
     bins() {
       const histogram = [0, 0, 0, 0, 0, 0];
@@ -760,12 +841,6 @@ export default {
 
   methods: {
     /* ACCOUNT_METHODS */,
-    skipSetupForTesting() {
-      if (this.account?.role !== 'admin') return;
-      this.adminPreview = true;
-      try { sessionStorage.setItem('spt.admin.preview.' + this.account.uid, '1'); } catch (_) {}
-      if (this.page === 'History' && !this.accountDevice) this.selectAccountDevice('');
-    },
     togglePanel(id,event) { if(this.expandedPanel===id)return this.closePanel(); this.panelTrigger=event.currentTarget;this.panelOverflow=document.body.style.overflow;this.expandedPanel=id;document.body.style.overflow='hidden'; },
     closePanel() { if(!this.expandedPanel)return;this.expandedPanel=null;document.body.style.overflow=this.panelOverflow||'';this.$nextTick(()=>this.panelTrigger?.focus()); },
     rmsReferenceDeviation(pitch, reference) {
@@ -779,13 +854,12 @@ export default {
     },
     mountTrends() {
       if (this.setupRequired || this.demoSetupRequired) return;
-      // Dashboard contains the full saved-session analysis; Demo stays isolated.
+      // Progress uses saved sessions; Demo uses sessions stored in the browser.
       const host=this.$refs.trendsHost||this.$refs.demoTrendsHost;
       if(!host||host._trendsApp)return;
       const component=/* F04_COMPONENT */;
       const root={render:()=>globalThis.Vue.h(component,this.page==='Demo'?{preview:{sessions:this.demoHistory,generating:this.demoHistoryGenerating,generation:this.demoHistoryGeneration},onGenerateHistory:()=>this.generateDemoHistory()}:{accountUid:this.account?.uid,accountDevice:this.accountDevice})};
       host._trendsApp=globalThis.Vue.createApp(root);this.trendsApp=host._trendsApp;host._trendsApp.mount(host);
-      if(this.page==='Dashboard'&&location.hash==='#posture-analysis')this.$nextTick(()=>document.getElementById('posture-analysis')?.scrollIntoView());
     },
     disposeTrends() {
       this.trendsApp?.unmount();
@@ -1095,16 +1169,12 @@ export default {
     timeline(seriesIndex) {
       return this.viewMath().timeline(this.chartSamples, seriesIndex, this.chartScale.limit);
     },
-    chooseSession(session) {
+    toggleHistorySession(session) {
+      if (this.chosenId === session.id) { this.chosenId = null; return; }
       this.chosenId = session.id;
       this.noteDraft = session.note || '';
-      if (this.s.mode === 'connected') this.dispatch({ kind: 'historyDetail', id: session.id });
-      this.$nextTick(() => this.showHistoryDetail());
-    },
-    showHistoryDetail() {
-      const detail = this.$refs.historyDetail;
-      detail?.focus({ preventScroll: true });
-      detail?.scrollIntoView({ block: 'start' });
+      if (this.s.mode === 'connected' && !this.chosen) this.loadOlder();
+      this.$nextTick(() => document.getElementById('history-toggle-'+session.id)?.scrollIntoView({ block: 'nearest' }));
     },
     loadOlder(more) { this.dispatch({ kind: 'historyDetail', id: this.chosenId, more }); },
     sessionAverage(session, sensorIndex) {
@@ -1144,13 +1214,6 @@ export default {
         previous = sample;
       });
       return path;
-    },
-    dayLabel(dayIndex) {
-      const date = new Date(Date.now() - (6 - dayIndex) * 86400000);
-      return date.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' });
-    },
-    demoLine(values) {
-      return values.map((value, index) => (index ? 'L ' : 'M ') + index * 100 + ' ' + (150 - value * 7)).join(' ');
     }
   }
 };

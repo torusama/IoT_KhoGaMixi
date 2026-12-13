@@ -74,7 +74,7 @@ test('connected diagnostic history displays a saved session without configured d
   const api = {
     async session() {
       return {
-        meta: { session_id: sessionId, diagnostic_only: true, status: 'stopped', storage_status: 'saved' },
+        meta: { session_id: sessionId, diagnostic_only: true, mode: 'measurement_only', status: 'stopped', storage_status: 'saved' },
         summary: { elapsed_ms: 5000, valid_measurement_ms: 0, invalid_ms: 5000 },
         config_snapshot: { diagnostic_only: true, reference_rev: null, calibration_rev: 'imu_pitch_v1', distances_mm: null }
       };
@@ -85,7 +85,28 @@ test('connected diagnostic history displays a saved session without configured d
   dashboard.state.history = [{ id: sessionId }];
   const state = await dashboard.handle({ kind: 'historyDetail', id: sessionId });
   assert.equal(state.historyDetails[sessionId].saved, true);
-  assert.equal(state.historyDetails[sessionId].conditions, 'Chẩn đoán cảm biến · imu_pitch_v1');
+  assert.equal(state.historyDetails[sessionId].diagnosticOnly, true);
+  assert.equal(state.historyDetails[sessionId].measurementMode, 'measurement_only');
+  assert.equal(state.historyDetails[sessionId].sensorDistances, null);
+});
+
+test('refreshing new history retains loaded older pages and their cursor without duplicates', async () => {
+  const session = id => ({ session_id: id, started_at_ms: Number(id.slice(4)), status: 'stopped' });
+  const pages = new Map([
+    [undefined, { items: ['ses_4', 'ses_3'].map(session), next_cursor: 'ses_3' }],
+    ['ses_3', { items: ['ses_2', 'ses_1'].map(session), next_cursor: 'ses_1' }],
+    ['ses_1', { items: ['ses_0'].map(session), next_cursor: null }]
+  ]);
+  const dashboard = new BackendDashboard({ api: { async sessions({ before }) { return pages.get(before); } } });
+  await dashboard.handle({ kind: 'tick' });
+  await dashboard.handle({ kind: 'historyMore' });
+  pages.set(undefined, { items: ['ses_5', 'ses_4'].map(session), next_cursor: 'ses_4' });
+  const refreshed = await dashboard.handle({ kind: 'historyLatest' });
+  assert.deepEqual(refreshed.history.map(item => item.id), ['ses_5', 'ses_4', 'ses_3', 'ses_2', 'ses_1']);
+  assert.equal(refreshed.historyCursor, 'ses_1');
+  const full = await dashboard.handle({ kind: 'historyMore' });
+  assert.equal(full.history.at(-1).id, 'ses_0');
+  assert.equal(full.historyCursor, null);
 });
 
 test('connected history restores saved angle statistics and fetches earlier samples without rereading the report', async () => {

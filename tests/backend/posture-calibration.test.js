@@ -41,6 +41,16 @@ test('account role is read from server-owned data for each authenticated user', 
   await f.runtime.close();
 });
 
+test('saved setup completion belongs to the authenticated account and preserves calibration requirements', async () => {
+  const f = await fixture();
+  await f.store.update({ 'account_setup/alice/completed': true });
+  assert.equal((await f.request('alice', '/account/me')).setup_complete, true);
+  assert.equal((await f.request('bob', '/account/me')).setup_complete, false);
+  await f.feed();
+  await assert.rejects(f.request('alice', '/devices/esp32_01/commands', 'POST', { command: 'START', personal_calibration: true }), { code: 'PERSONAL_REFERENCE_REQUIRED' });
+  await f.runtime.close();
+});
+
 test('a new account starts without a baseline, captures actual MPU angles and freezes them for measurement-only sessions', async () => {
   const f = await fixture();
   await f.feed();

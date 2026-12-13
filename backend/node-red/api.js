@@ -113,11 +113,15 @@ async function accountRoute(runtime, req, res, clients) {
   }
   if (method === 'GET' && path === '/api/v1/account/me') {
     const devices = runtime.devices(account.uid);
-    const role = await runtime.store.get(`account_roles/${account.uid}`);
-    const hasHistory = devices.length === 0 && Object.keys(await service.store.list('session_index', { limit: 1 })).length > 0;
+    const [role, setupComplete, sessionIndex] = await Promise.all([
+      runtime.store.get(`account_roles/${account.uid}`),
+      runtime.store.get(`account_setup/${account.uid}/completed`),
+      devices.length === 0 ? service.store.list('session_index', { limit: 1 }) : {}
+    ]);
     return {
       uid: account.uid, email: account.email, devices, preferences: alerts.preferences, mail_configured: !!alerts.send,
-      has_history: hasHistory,
+      has_history: Object.keys(sessionIndex).length > 0,
+      setup_complete: setupComplete === true,
       role: role?.admin === true ? 'admin' : 'user',
       usb_pairing: !!runtime.usbDevice,
       usb_paired: devices.includes(runtime.usbDevice?.deviceId)

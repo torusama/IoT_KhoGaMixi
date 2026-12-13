@@ -132,6 +132,7 @@ class BackendDashboard {
   }
   handle(input = {}) {
     if (input.kind === 'tick' && this.polling) return this.polling;
+    if (input.kind === 'historyLatest' && this.historyPolling) return this.historyPolling;
     const work = this.tail.then(async () => {
       const state = this.state;
       try {
@@ -141,8 +142,15 @@ class BackendDashboard {
         }
         if (input.kind !== 'tick' && !this.canReadHistory()) return structuredClone(state);
         if (input.kind === 'historyRefresh') {
-          await this.loadHistory();
+          await this.loadHistory(undefined, { keepOlder: true });
           if (state.history.some(session => session.id === input.id)) await this.loadDetail(input.id);
+        }
+        if (input.kind === 'historyLatest') {
+          await this.loadHistory(undefined, { keepOlder: true }).then(() => {
+            const detail = state.historyDetails[input.id];
+            const latest = state.history.find(session => session.id === input.id);
+            if (detail && latest && (detail.status !== latest.status || detail.saved !== latest.saved)) return this.loadDetail(input.id);
+          }).catch(() => {});
         }
         if (input.kind === 'historyMore' && state.historyCursor) await this.loadHistory(state.historyCursor);
         if (input.kind === 'historyDetail' && typeof input.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.id)) {
@@ -160,6 +168,10 @@ class BackendDashboard {
     if (input.kind === 'tick') {
       this.polling = work;
       work.then(() => { this.polling = null; }, () => { this.polling = null; });
+    }
+    if (input.kind === 'historyLatest') {
+      this.historyPolling = work;
+      work.then(() => { this.historyPolling = null; }, () => { this.historyPolling = null; });
     }
     return work;
   }
@@ -333,7 +345,7 @@ class BackendDashboard {
     }
     state.samples = state.samples.slice(-120);
     if (this.finishedSession || !this.historyLoaded) {
-      await this.loadHistory();
+      await this.loadHistory(undefined, { keepOlder: true });
       const finished = state.history.some(item => item.id === this.finishedSession);
       if (finished && state.historyDetails[this.finishedSession]) await this.loadDetail(this.finishedSession);
       if (state.history.some(item => item.id === this.finishedSession && (item.saved || ['Bị gián đoạn', 'Bị từ chối'].includes(item.status)))) this.finishedSession = null;
@@ -343,13 +355,20 @@ class BackendDashboard {
       this.loadedReferenceRev = config.reference_rev;
     }
   }
-  async loadHistory(before) {
+  async loadHistory(before, { keepOlder = false } = {}) {
     const state = this.state;
     if (!this.canReadHistory()) return;
     const result = await this.api.sessions({ device_id: this.allHistory ? undefined : state.deviceId, before });
     const items = result.items.map(meta => sessionView(meta, meta.summary));
-    state.history = before ? [...state.history, ...items] : items;
-    state.historyCursor = result.next_cursor;
+    const returned = new Set(items.map(session => session.id));
+    const overlaps = keepOlder && result.next_cursor && state.history.some(session => returned.has(session.id));
+    if (before || overlaps) {
+      const known = state.history.filter(session => !returned.has(session.id));
+      state.history = before ? [...known, ...items] : [...items, ...known];
+    } else {
+      state.history = items;
+    }
+    if (!overlaps) state.historyCursor = result.next_cursor;
     this.historyLoaded = true;
   }
   async loadReferences(before) {
@@ -400,12 +419,11 @@ class BackendDashboard {
     const allEvents = events ? [...(more ? previous.eventLog : []), ...eventLog].sort((a,b) => b.start - a.start) : previous.eventLog;
     const allSamples = samples ? [...(more ? previous.samples : []), ...samples.items.map(frame => keyframe(frame, view.started, startUs))]
       .sort((a,b) => a.mono - b.mono) : previous.samples;
-    const conditions = config ? [config.reference_rev ?? (config.diagnostic_only ? 'Chẩn đoán cảm biến' : 'Chỉ đo'),
-      config.calibration_rev, config.distances_mm && `${config.distances_mm.join(' / ')} mm`].filter(Boolean).join(' · ') : '';
     if (Object.keys(details).length >= 3 && !previous) delete details[Object.keys(details)[0]];
     details[id] = { ...view, angleStats, samples: allSamples, eventLog: allEvents, gaps: allEvents.filter(event => event.type === 'data_gap'),
       reference: referenceView(detail.personal_reference ?? config?.reference ?? null, detail.meta.device_id || this.state.deviceId),
-      conditions,
+      measurementMode: detail.meta.mode,
+      sensorDistances: Array.isArray(config?.distances_mm) ? config.distances_mm : null,
       cursors: { samples: samples ? samples.next_cursor : previous.cursors.samples, events: events ? events.next_cursor : previous.cursors.events } };
   }
 }

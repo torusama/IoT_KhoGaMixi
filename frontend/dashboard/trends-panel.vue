@@ -1,6 +1,6 @@
 <template>
 <section class="trends-panel" :class="{compact}" aria-label="Phân tích xu hướng F04" @pointerover="chartPointerOver" @pointermove="chartPointerMove" @pointerout="chartPointerOut" @focusin="chartFocus" @focusout="hideChartTooltip" @click="chartClick" @keydown.esc="hideChartTooltip">
-  <div v-if="compact || preview" class="trend-section-head"><h2>{{compact?'Tóm tắt xu hướng':'Xu hướng các phiên Demo'}}</h2><a v-if="compact" href="./dashboard#posture-analysis" class="trend-link">Xem chi tiết ↗</a><button v-if="preview" class="secondary trend-generate" :disabled="preview.generating" @click="generateHistory">{{preview.generating?'Đang tạo phiên…':'Tạo 14 phiên ngẫu nhiên'}}</button></div>
+  <div v-if="compact || preview" class="trend-section-head"><h2>{{compact?'Tóm tắt xu hướng':'Xu hướng các phiên Demo'}}</h2><a v-if="compact" href="/spt/progress" class="trend-link">Xem chi tiết ↗</a><button v-if="preview" class="secondary trend-generate" :disabled="preview.generating" @click="generateHistory">{{preview.generating?'Đang tạo phiên…':'Tạo 14 phiên ngẫu nhiên'}}</button></div>
   <form v-if="!compact && !missingDevice" class="trend-filter-card" @submit.prevent="load(true)">
     <div class="trend-presets" role="group" aria-label="Khoảng phân tích"><button v-for="item in presets" :key="item[0]" type="button" :class="{active:filters.preset===item[0]}" @click="filters.preset=item[0];reloadFilters()">{{item[1]}}</button></div>
     <div class="trend-filter-fields">
