@@ -88,6 +88,51 @@ test('retained state cannot authorize commands; heartbeat sequence controls fres
   assert.equal(f.transport.sent.length, 0);
 });
 
+test('a broker reconnect requires a current heartbeat before sending or retrying commands', async () => {
+  const f = await fixture();
+  f.transport.connectionGeneration = 1;
+  await f.ingest(state());
+  const command = await f.service.command('esp32_01', { command: 'START' });
+
+  f.transport.connected = false;
+  f.advance(2500);
+  f.transport.connectionGeneration = 2;
+  f.transport.connected = true;
+  const nextState = state({ state_seq: 2, t_mono_us: 3500000 });
+  await f.service.ingest('posture/esp32_01/state', nextState, { connectionGeneration: 2, retained: true });
+  await f.service.ingest('posture/esp32_01/state', nextState, { connectionGeneration: 1 });
+  await f.ingest(state());
+  assert.equal(f.service.device('esp32_01').connection, 'offline');
+  await rejects(f.service.command('esp32_01', { command: 'START' }), 'DEVICE_OFFLINE');
+  await f.service.tick();
+  assert.equal(f.transport.sent.length, 1);
+
+  await f.ingest(nextState);
+  assert.equal(f.service.device('esp32_01').connection, 'online');
+  await f.service.tick();
+  assert.equal(f.transport.sent.length, 2);
+  assert.deepEqual(f.transport.sent[1].payload, command.payload);
+});
+
+test('a reconnect during the command write holds the publish until a fresh heartbeat', async () => {
+  const f = await fixture();
+  f.transport.connectionGeneration = 1;
+  await f.ingest(state());
+  const update = f.store.update.bind(f.store);
+  f.store.update = async updates => {
+    await update(updates);
+    if (updates['commands/start_1']?.attempts === 1) f.transport.connectionGeneration = 2;
+  };
+  const pending = await f.service.command('esp32_01', { command: 'START', command_id: 'start_1' });
+  assert.equal(pending.status, 'pending');
+  assert.equal(f.transport.sent.length, 0);
+
+  await f.ingest(state({ state_seq: 2 }));
+  f.advance(2500);
+  await f.service.tick();
+  assert.deepEqual(f.transport.sent.map(message => message.payload), [pending.payload]);
+});
+
 test('live heartbeat and idle preview stay fresh while Firebase state writes are blocked', async () => {
   const f = await fixture(); await f.ingest(state());
   const update = f.store.update.bind(f.store);
@@ -175,6 +220,24 @@ test('unknown timeout keeps reservation and reconciles with identical expired en
   await f.ingest(ack(command, { status: 'rejected', reason: 'COMMAND_EXPIRED', state: 'IDLE' }));
   assert.equal(f.service.device('esp32_01').pending_command_id, null);
   assert.equal((await f.service.getSession(command.payload.session_id)).meta.status, 'rejected');
+});
+
+test('maintenance retries other devices and reports a failed device read', async () => {
+  const f = await fixture();
+  await f.ingest(state());
+  await f.ingest(state({ device_id: 'esp32_02' }));
+  const command = await f.service.command('esp32_02', { command: 'START' });
+  const get = f.store.get.bind(f.store);
+  const failure = new Error('Device control unavailable');
+  f.store.get = async key => {
+    if (key === 'devices/esp32_01/control') throw failure;
+    return get(key);
+  };
+  f.advance(2500);
+
+  await assert.rejects(f.service.tick(), error => error === failure);
+  assert.equal(f.transport.sent.length, 2);
+  assert.deepEqual(f.transport.sent[1].payload, command.payload);
 });
 
 test('fresh running state recovers a lost START ACK without creating a new session', async () => {
@@ -660,6 +723,33 @@ test('telemetry never reads the complete history tree and caches immutable sessi
   assert.equal(reads.length, 0);
   const cfg = snapshot(); cfg.geometry_rev = 'changed_geometry';
   await rejects(f.ingest(state({ state_seq: 2, state: 'RUNNING', session_id: f.command.payload.session_id, config: cfg })), 'CONFIG_MISMATCH');
+});
+
+test('a slow session read cannot repopulate the cache after final is saved', async () => {
+  const active = await running();
+  const f = await fixture({ store: active.store });
+  const sessionId = active.command.payload.session_id;
+  const finalPath = `sessions/${sessionId}/final`;
+  const get = f.store.get.bind(f.store);
+  let started, release;
+  const reading = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  f.store.get = async key => {
+    const value = await get(key);
+    if (key === finalPath && value === null) { started(); await blocked; }
+    return value;
+  };
+
+  const oldRead = f.service.sessionInfo(sessionId);
+  await reading;
+  const final = summary(active.command, { is_final: true });
+  try {
+    await f.service.persist({ [finalPath]: final, [`sessions/${sessionId}/meta/storage_status`]: 'saved' });
+  } finally { release(); await oldRead; }
+
+  const saved = await f.service.sessionInfo(sessionId);
+  assert.equal(saved.meta.storage_status, 'saved');
+  assert.deepEqual(saved.final, final);
 });
 
 test('dictionary keys do not resolve inherited JavaScript properties', async () => {

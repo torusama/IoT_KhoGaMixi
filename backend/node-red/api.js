@@ -67,15 +67,16 @@ async function accountRoute(runtime, req, res, clients) {
   const publicAction = /^\/api\/v1\/account\/(register|registration-confirm|registration-complete|login|verification|reset|logout)$/.exec(path);
   if (method === 'POST' && publicAction) return runtime.accounts.publicRequest(publicAction[1], req.body, req, res);
   if (method === 'GET' && path === '/api/v1/health' && req.operator) {
-    const health = { ready: true, storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };
+    const health = { storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };
+    let service;
     if (url.searchParams.has('device_id')) {
       const deviceId = id(url.searchParams.get('device_id'), 'device_id');
       const owner = runtime.ownerOf(deviceId);
-      const service = owner ? (await runtime.forUser(owner)).service : null;
+      if (owner) ({ service } = await runtime.forUser(owner));
       const device = service?.hasDevice(deviceId) ? service.device(deviceId) : null;
       health.device = { linked: !!owner, connection: device?.connection || 'offline', simulated: device?.state?.simulated === true };
     }
-    return health;
+    return { ready: !runtime.store.writeFailed && !service?.lastStorageError, ...health };
   }
   const account = await runtime.accounts.authenticate(req);
   if (req.headers['x-spt-account'] && req.headers['x-spt-account'] !== account.uid) {

@@ -113,6 +113,7 @@ class AccountRuntime {
     const transport = this.transport;
     const service = await new PostureService({ store, config: this.config, clock: this.now, alerts, transport: {
       get connected() { return transport.connected; },
+      get connectionGeneration() { return transport.connectionGeneration; },
       publish: (topic, payload, qos) => {
         assert(this.ownerOf(payload.device_id) === uid, 'DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
         return transport.publish(topic, payload, qos);

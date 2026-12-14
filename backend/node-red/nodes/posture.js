@@ -45,7 +45,7 @@ module.exports = function register(RED) {
     let transport, receive, connection;
     runtime.ready.then(service => {
       transport = service.transport;
-      receive = message => node.send({ topic: message.topic, payload: message.payload, retained: message.retained });
+      receive = message => node.send({ ...message });
       connection = online => node.status({ fill: online ? 'green' : 'red', shape: 'dot', text: online ? 'MQTT connected' : 'MQTT offline' });
       transport.on('message', receive); transport.on('connection', connection); connection(transport.connected);
     }).catch(error => node.error(error));
@@ -58,7 +58,7 @@ module.exports = function register(RED) {
     node.on('input', async (msg, send, done) => {
       try {
         const service = await runtime.ready;
-        const result = await service.ingest(msg.topic, msg.payload, { retained: msg.retained });
+        const result = await service.ingest(msg.topic, msg.payload, { retained: msg.retained, connectionGeneration: msg.connectionGeneration });
         // Do not pass raw telemetry or configuration secrets into diagnostics.
         send({ payload: result }); done();
       } catch (error) { node.warn(`Rejected device message: ${error.code || 'INTERNAL_ERROR'}`); done(); }

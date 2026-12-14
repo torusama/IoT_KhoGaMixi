@@ -9,7 +9,7 @@ const { AccountRegistration } = require('../../backend/integrations/firebase/reg
 const { EmailAlerts } = require('../../backend/integrations/email/alerts');
 const { accountRoute } = require('../../backend/node-red/api');
 const { createAccountGateway } = require('../../frontend/dashboard/account-gateway');
-const { config, state, ack, event, clusterData, snapshot } = require('./helpers');
+const { config, state, ack, event, clusterData, snapshot, fixture } = require('./helpers');
 
 test('Firebase can read filtered alerts when the deployed database lacks the index', async () => {
   const store = new FirebaseStore({});
@@ -31,6 +31,36 @@ test('Firebase can read filtered alerts when the deployed database lacks the ind
   failure = new Error('Permission denied');
   await assert.rejects(store.list('users/alice/email_alerts', options), error => error === failure);
   assert.equal(calls.filter(([name]) => name === 'once').length, 1);
+});
+
+test('account health reports Firebase write failures and recovery', async () => {
+  const store = new FirebaseStore({});
+  let failWrite = false;
+  store.root = {
+    child() { return this; },
+    async get() { return { val: () => null }; },
+    async update() { if (failWrite) throw new Error('Firebase unavailable'); }
+  };
+  const f = await fixture({ store: scopedStore(store, 'users/alice') });
+  const runtime = { store, transport: f.transport, ownerOf: () => 'alice', forUser: async () => ({ service: f.service }) };
+  const health = (query = '') => accountRoute(runtime, { url: `/api/v1/health${query}`, method: 'GET', operator: true }, {}, new Set());
+  const scoped = '?device_id=esp32_01';
+  await f.ingest(state());
+  assert.equal((await health()).ready, true);
+
+  failWrite = true;
+  await assert.rejects(f.ingest(state({ state_seq: 2 })), { code: 'STORAGE_UNAVAILABLE' });
+  const unavailable = await health();
+  assert.equal(unavailable.ready, false);
+  assert.equal(unavailable.mqtt_connected, true);
+  assert.equal((await health(scoped)).ready, false);
+
+  failWrite = false;
+  await store.update({ 'users/bob/activity': true });
+  assert.equal((await health()).ready, true);
+  assert.equal((await health(scoped)).ready, false);
+  await f.ingest(state({ state_seq: 3 }));
+  assert.equal((await health(scoped)).ready, true);
 });
 
 test('registration sends a generic response, consumes each email proof once, and creates only the verified account', async () => {

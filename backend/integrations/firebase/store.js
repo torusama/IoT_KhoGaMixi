@@ -119,7 +119,7 @@ class FileStore {
   async close() { await this.tail; }
 }
 class FirebaseStore {
-  constructor(config) { this.config = config; this.kind = 'firebase'; }
+  constructor(config) { this.config = config; this.kind = 'firebase'; this.writeFailed = false; }
   async init() {
     const { initializeApp, applicationDefault } = require('firebase-admin/app');
     const { getDatabase } = require('firebase-admin/database');
@@ -142,6 +142,16 @@ class FirebaseStore {
     return this;
   }
   wait(promise) { return withTimeout(promise, 10000, 'Firebase operation timed out'); }
+  async waitForWrite(promise) {
+    try {
+      const result = await this.wait(promise);
+      this.writeFailed = false;
+      return result;
+    } catch (error) {
+      this.writeFailed = true;
+      throw error;
+    }
+  }
   ref(key) { parts(key); return this.root.child(key); }
   async get(key) { return decode((await this.wait(this.ref(key).get())).val()); }
   async list(key, { orderBy, equalTo, before, limit = 50 } = {}) {
@@ -161,11 +171,11 @@ class FirebaseStore {
   }
   async update(updates) {
     for (const key of Object.keys(updates)) parts(key);
-    await this.wait(this.root.update(Object.fromEntries(Object.entries(updates).map(([key, value]) => [key, value === null ? null : encode(value)]))));
+    await this.waitForWrite(this.root.update(Object.fromEntries(Object.entries(updates).map(([key, value]) => [key, value === null ? null : encode(value)]))));
   }
   async transaction(key, change) {
     let applied = false;
-    const result = await this.wait(this.ref(key).transaction(current => {
+    const result = await this.waitForWrite(this.ref(key).transaction(current => {
       const value = change(clone(decode(current)));
       applied = value !== undefined;
       // The SDK can invoke the callback with an empty or stale local cache first.
