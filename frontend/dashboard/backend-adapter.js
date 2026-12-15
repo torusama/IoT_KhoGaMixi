@@ -117,13 +117,18 @@ class BackendDashboard {
       diagnosticSensorReady:quality.some(q=>q==='ok'),updated:f.received_at_ms,livePreview:true,liveReceived:this.liveReceived,
       liveSamples:this.state.liveSamples};
   }
-  constructor({ api, deviceId, statusDeviceId, personalCalibration = false, allHistory = false }) {
+  constructor({ api, deviceId, personalCalibration = false, allHistory = false, archivedHistory = false }) {
     this.api = api;
-    this.statusDeviceId = statusDeviceId;
     this.allHistory = allHistory;
+    this.archivedHistory = archivedHistory;
     this.tail = Promise.resolve();
     this.state = { mode: 'connected', deviceId, personalCalibration, setupChecked: false, connection: 'offline', session: 'idle', samples: [], liveSamples: [], history: [],
       historyDetails: {}, references: [], distances: [], pending: null };
+  }
+  canReadHistory() {
+    const state = this.state;
+    return !state.personalCalibration || state.personalReferenceReady ||
+      (this.allHistory && !state.deviceId && this.archivedHistory);
   }
   handle(input = {}) {
     if (input.kind === 'tick' && this.polling) return this.polling;
@@ -131,8 +136,10 @@ class BackendDashboard {
       const state = this.state;
       try {
         if (input.kind === 'tick') await this.poll();
-        if (state.personalCalibration && !state.personalReferenceReady && input.kind !== 'tick') return structuredClone(state);
-        if (input.kind === 'command') { await this.submit(input); await this.poll(); }
+        if (input.kind === 'command' && (!state.personalCalibration || state.personalReferenceReady)) {
+          await this.submit(input); await this.poll();
+        }
+        if (input.kind !== 'tick' && !this.canReadHistory()) return structuredClone(state);
         if (input.kind === 'historyRefresh') {
           await this.loadHistory();
           if (state.history.some(session => session.id === input.id)) await this.loadDetail(input.id);
@@ -202,18 +209,8 @@ class BackendDashboard {
   async poll() {
     const state = this.state;
     if (!state.deviceId) {
-      if (state.personalCalibration && !this.allHistory) state.setupChecked = true;
-      if (!this.historyLoaded) await this.loadHistory();
-      if (this.statusDeviceId) {
-        const device = await this.api.device(this.statusDeviceId).catch(error => {
-          if (error.status === 401) throw error;
-          return null;
-        });
-        state.connection = device?.connection ?? 'offline';
-        state.updated = device?.last_state_at_ms;
-        state.simulated = device?.state?.simulated === true;
-        state.diagnosticOnly = device?.state?.config?.diagnostic_only === true;
-      }
+      if (state.personalCalibration) state.setupChecked = true;
+      if (this.canReadHistory() && !this.historyLoaded) await this.loadHistory();
       if (this.connectionError) state.error = '';
       this.connectionError = false;
       return;
@@ -251,6 +248,7 @@ class BackendDashboard {
     }
     const priorSessionId = state.sessionId;
     const priorStart = state.started;
+    const bootChanged = state.bootId !== wire?.boot_id;
     const online = device.connection === 'online';
     const reportedRunning = wire?.state === 'RUNNING';
     let session = 'idle';
@@ -288,7 +286,13 @@ class BackendDashboard {
         (reference.geometry_rev == null || reference.geometry_rev === config.geometry_rev),
       reminder: wire?.reminder_enabled === true
     });
-    if (priorSessionId !== state.sessionId) { state.samples = []; state.validMs = 0; state.frameSeq = null; this.liveSession = null; }
+    if (priorSessionId !== state.sessionId || bootChanged) {
+      state.samples = [];
+      state.validMs = 0;
+      state.frameSeq = null;
+      this.idleFrameTime = null;
+      this.liveSession = null;
+    }
     state.sessionDetailError = false;
     if (session === 'active') {
       const live = this.refreshLiveSession(state.sessionId);
@@ -316,7 +320,15 @@ class BackendDashboard {
     } else if (online && priorSessionId && session === 'idle') {
       this.finishedSession = priorSessionId;
     }
-    if (reportedRunning && !frame && state.samples.at(-1)?.pitch) {
+    if (session === 'idle' && online && state.personalCalibration && frame && wire.state === 'IDLE' && frame.t_mono_us !== this.idleFrameTime) {
+      this.idleFrameTime = frame.t_mono_us;
+      const previous = state.samples.at(-1);
+      const t = frame.received_at_ms ?? device.last_state_at_ms;
+      if (Number.isFinite(t) && (!previous || t > previous.t)) {
+        state.samples.push({ t, pitch: frame.pitch_deg, relative: frame.relative_deg, gapBefore: !!previous && t - previous.t > 2000 });
+      }
+    }
+    if ((reportedRunning || state.personalCalibration && session === 'idle') && !frame && state.samples.at(-1)?.pitch) {
       state.samples.push({ t: Date.now(), pitch: null, relative: null });
     }
     state.samples = state.samples.slice(-120);
@@ -333,7 +345,7 @@ class BackendDashboard {
   }
   async loadHistory(before) {
     const state = this.state;
-    if (state.personalCalibration && state.deviceId && !state.personalReferenceReady) return;
+    if (!this.canReadHistory()) return;
     const result = await this.api.sessions({ device_id: this.allHistory ? undefined : state.deviceId, before });
     const items = result.items.map(meta => sessionView(meta, meta.summary));
     state.history = before ? [...state.history, ...items] : items;
@@ -360,7 +372,7 @@ class BackendDashboard {
     const previous = details[id];
     if (more && (!previous || !['samples', 'events'].includes(more) || !previous.cursors[more])) return;
     const detailRequest = this.api.session(id).then(detail => {
-      if (this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
+      if (!this.allHistory && this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
       return detail;
     });
     const [detail, samples, events, angleStats] = await Promise.all([
@@ -376,7 +388,6 @@ class BackendDashboard {
       })
     ]);
     const view = sessionView(detail.meta, detail.summary);
-    if (!this.allHistory && this.state.deviceId && detail.meta.device_id && detail.meta.device_id !== this.state.deviceId) throw Object.assign(new Error('Phiên không thuộc thiết bị đang xem.'),{status:404});
     const startUs = detail.meta.started_at_mono_us ?? detail.summary?.coverage_start_mono_us ?? 0;
     const eventTime = mono => mono == null ? null : view.started + (mono - startUs) / 1000;
     const config = detail.config_snapshot;

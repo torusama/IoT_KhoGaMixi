@@ -189,6 +189,20 @@ function csvRow(type, receivedAt, message) {
   ].map(csvCell).join(',');
 }
 
+function collectData(message, { active, fromUs, toUs }, data, rows, receivedAt = new Date().toISOString()) {
+  const timedWindow = Number.isSafeInteger(fromUs) && Number.isSafeInteger(toUs);
+  if (!active && !timedWindow) return;
+  for (const frame of message.frames ?? [message]) {
+    if (!Number.isSafeInteger(frame.sample_seq) || !Number.isSafeInteger(frame.t_mono_us)) continue;
+    const firstUs = frame.cluster_start_mono_us ?? frame.t_mono_us;
+    if (timedWindow && (firstUs < fromUs || frame.t_mono_us >= toUs)) continue;
+    const id = frame.message_id || `${frame.boot_id}:${frame.sample_seq}`;
+    if (data.has(id)) continue;
+    data.set(id, frame);
+    rows.push(csvRow('data', receivedAt, frame));
+  }
+}
+
 function helpText() {
   return [
     'Usage: npm run experiment -- [--device esp32_01] [--seconds 60] [--output path.csv]',
@@ -223,10 +237,11 @@ function makeApi({ baseUrl, token, fetchImpl = fetch }) {
       ...(sessionCookie ? { Cookie: sessionCookie } : {}), ...requestOptions.headers };
     const response = await fetchImpl(new URL(url, baseUrl), {
       ...requestOptions,
+      signal: requestOptions.signal ?? AbortSignal.timeout(5000),
       headers
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error?.message || `API request failed (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error(result.error?.message || `API request failed (${response.status})`), { status: response.status });
     if (captureSessionCookie) {
       const cookies = response.headers.getSetCookie?.() || [response.headers.get('set-cookie')].filter(Boolean);
       const value = cookies.map(cookie => /^spt_session=([^;]+)/.exec(cookie)?.[1]).find(Boolean);
@@ -247,18 +262,44 @@ function makeApi({ baseUrl, token, fetchImpl = fetch }) {
   };
 }
 
+function retryableStatusError(error) {
+  return !error.status || [404, 429].includes(error.status) || error.status >= 500;
+}
+
 async function waitForCommand(api, commandId, timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
+  let latestStatus = 'unknown';
   while (Date.now() < deadline) {
-    const command = await api.commandStatus(commandId);
-    if (command.status === 'applied') return command;
-    if (['rejected', 'cancelled'].includes(command.status)) {
-      throw new Error(`Command ${commandId} ended with status ${command.status}${command.result?.reason ? `: ${command.result.reason}` : ''}`);
+    const command = await api.commandStatus(commandId).catch(error => {
+      if (!retryableStatusError(error)) throw error;
+      return null;
+    });
+    if (command) {
+      latestStatus = command.status;
+      if (latestStatus === 'applied') return command;
+      if (['rejected', 'cancelled'].includes(latestStatus)) {
+        throw new Error(`Command ${commandId} ended with status ${latestStatus}${command.result?.reason ? `: ${command.result.reason}` : ''}`);
+      }
     }
-    await sleep(250);
+    const remaining = deadline - Date.now();
+    if (remaining > 0) await sleep(Math.min(250, remaining));
   }
-  const command = await api.commandStatus(commandId);
-  throw new Error(`Timed out waiting for command ${commandId}; latest status is ${command.status}`);
+  throw new Error(`Timed out waiting for command ${commandId}; latest status is ${latestStatus}`);
+}
+
+async function reconcileStart(api, commandId, sessionId) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const command = await api.commandStatus(commandId).catch(() => null);
+    sessionId ??= command?.payload?.session_id;
+    if (['rejected', 'cancelled'].includes(command?.status)) return { sessionId, running: false };
+    const session = sessionId ? await api.session(sessionId).catch(() => null) : null;
+    const status = session?.meta?.status;
+    if (status === 'running') return { sessionId, running: true };
+    if (['stopped', 'interrupted', 'rejected'].includes(status)) return { sessionId, running: false };
+    if (!status && command?.status === 'applied' && sessionId) return { sessionId, running: true };
+    if (attempt === 0) await sleep(250);
+  }
+  return { sessionId, running: null };
 }
 
 async function waitForFinalSession(api, sessionId, timeoutMs = 20000) {
@@ -306,10 +347,14 @@ async function run(options) {
   const { client, connected } = connectMqtt({ url: mqttUrl, username: credentials.mqttUsername, password: credentials.mqttPassword },
     [`${baseTopic}/live`, `${baseTopic}/data`, `${baseTopic}/summary`]);
   const live = [];
-  const data = [];
+  const data = new Map();
   const rows = [];
+  const initialData = [];
   let sessionId = null;
   let captureActive = false;
+  let captureFinished = false;
+  let dataFromUs = null;
+  let dataToUs = null;
   let captureStartedAtMs = null;
   let captureEndedAtMs = null;
   let finalSummary = null;
@@ -319,7 +364,7 @@ async function run(options) {
     try {
       const message = JSON.parse(payload.toString('utf8'));
       const type = topic.slice(baseTopic.length + 1);
-      if (!sessionId || message.session_id !== sessionId) return;
+      if (captureFinished || !sessionId || message.session_id !== sessionId) return;
       if (type === 'summary') {
         if (captureActive || message.is_final === true) {
           rows.push(csvRow(type, new Date().toISOString(), message));
@@ -328,31 +373,49 @@ async function run(options) {
         }
         return;
       }
+      if (type === 'data') {
+        if (captureStartedAtMs === null) {
+          initialData.push({ message, receivedAt: new Date().toISOString() });
+          return;
+        }
+        collectData(message, { active: captureActive, fromUs: dataFromUs, toUs: dataToUs }, data, rows);
+        return;
+      }
       if (!captureActive) return;
       rows.push(csvRow(type, new Date().toISOString(), message));
       if (type === 'live' && Number.isSafeInteger(message.sample_seq) && Number.isSafeInteger(message.t_mono_us)) live.push(message);
-      if (type === 'data' && Number.isSafeInteger(message.sample_seq) && Number.isSafeInteger(message.t_mono_us)) data.push(message);
     } catch (error) {
       fatalError = new Error(`Could not parse MQTT message on ${topic}: ${error.message}`);
     }
   });
   client.on('error', error => { fatalError = error; });
 
-  let startedCommand;
+  let startId = null;
   let startApplied = false;
-  let stopCommandId = null;
+  let startRejected = false;
+  let stopAttempted = false;
+  const stopCommandId = `exp_stop_${randomUUID().replace(/-/g, '')}`;
+  const sendStop = () => api.command(options.device, { command: 'STOP', command_id: stopCommandId, session_id: sessionId });
   try {
     await connected;
-    const startId = `exp_start_${randomUUID().replace(/-/g, '')}`;
-    startedCommand = await api.command(options.device, {
+    startId = `exp_start_${randomUUID().replace(/-/g, '')}`;
+    const startedCommand = await api.command(options.device, {
       command: 'START', command_id: startId, mode: 'measurement_only'
+    }).catch(error => {
+      startRejected = !retryableStatusError(error);
+      throw error;
     });
     sessionId = startedCommand.payload?.session_id;
     if (!sessionId) throw new Error('Backend response did not include the new session ID');
-    await waitForCommand(api, startId);
+    const applied = await waitForCommand(api, startId);
     startApplied = true;
+    dataFromUs = applied.result?.started_at_mono_us ?? applied.result?.t_mono_us;
+    if (Number.isSafeInteger(dataFromUs)) dataToUs = dataFromUs + options.seconds * 1e6;
     captureActive = true;
     captureStartedAtMs = Date.now();
+    for (const { message, receivedAt } of initialData.splice(0)) {
+      collectData(message, { active: false, fromUs: dataFromUs, toUs: dataToUs }, data, rows, receivedAt);
+    }
     console.log(`Session ${sessionId} started; collecting for ${options.seconds} seconds.`);
 
     const endAt = Date.now() + options.seconds * 1000;
@@ -372,10 +435,10 @@ async function run(options) {
     let stopCommandStatus = 'not_sent';
     let stopFailure = null;
     let session = null;
-    stopCommandId = `exp_stop_${randomUUID().replace(/-/g, '')}`;
     try {
       stopCommandStatus = 'submitting';
-      await api.command(options.device, { command: 'STOP', command_id: stopCommandId, session_id: sessionId });
+      stopAttempted = true;
+      await sendStop();
       stopCommandStatus = 'pending';
       const stopCommand = await waitForCommand(api, stopCommandId);
       stopCommandStatus = stopCommand.status;
@@ -391,17 +454,18 @@ async function run(options) {
       try {
         session = await api.session(sessionId);
         finalSummary = session.final ?? finalSummary;
-        latestSummary = session.latest_summary ?? latestSummary;
+        latestSummary = session.summary ?? latestSummary;
       } catch {
         session = null;
       }
     }
 
+    captureFinished = true;
     await fs.mkdir(path.dirname(outputPath), { recursive: true });
     await fs.writeFile(outputPath, `${CSV_COLUMNS.join(',')}\n${rows.join('\n')}${rows.length ? '\n' : ''}`, 'utf8');
     const geometryDistancesMm = session?.config_snapshot?.distances_mm ?? null;
     const summary = summarizeExperiment({
-      live, data, finalSummary: finalSummary ?? latestSummary,
+      live, data: [...data.values()], finalSummary: finalSummary ?? latestSummary,
       expectedDurationMs: options.seconds * 1000, geometryDistancesMm
     });
     const summaryPath = `${outputPath.slice(0, -4)}.summary.json`;
@@ -427,18 +491,25 @@ async function run(options) {
       throw new Error(`${stopFailure.message}. Partial results were saved to ${summaryPath}`);
     }
   } finally {
-    if (startApplied && startedCommand?.payload?.session_id && !stopCommandId) {
-      try {
-        stopCommandId = `exp_stop_${randomUUID().replace(/-/g, '')}`;
-        await api.command(options.device, {
-          command: 'STOP', command_id: stopCommandId, session_id: startedCommand.payload.session_id
-        });
-        await waitForCommand(api, stopCommandId);
-      } catch (error) {
-        console.error(`Could not confirm cleanup STOP: ${error.message}`);
+    try {
+      if (startId && !startRejected && !stopAttempted) {
+        const result = startApplied ? { sessionId, running: true } : await reconcileStart(api, startId, sessionId);
+        sessionId = result.sessionId;
+        const ids = `device=${options.device} START=${startId} session=${sessionId ?? 'unknown'}`;
+        if (result.running) {
+          try {
+            await sendStop();
+            await waitForCommand(api, stopCommandId);
+          } catch (error) {
+            console.error(`Could not confirm cleanup STOP (${ids} STOP=${stopCommandId}): ${error.message}`);
+          }
+        } else if (result.running === null) {
+          console.error(`Could not confirm START outcome (${ids})`);
+        }
       }
+    } finally {
+      client.end(true);
     }
-    client.end(true);
   }
 }
 
@@ -459,5 +530,5 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs, summarizeExperiment, summarizeGeometry, straightReferenceNodes, csvRow, waitForCommand,
-  loggerConfig, makeApi
+  loggerConfig, makeApi, collectData, reconcileStart
 };

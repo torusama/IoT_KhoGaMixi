@@ -49,7 +49,7 @@ test('setup gates history, reference lists and commands until a personal baselin
 });
 
 test('an account with no device stays in setup without requesting history', async()=>{
-  const dashboard=new BackendDashboard({personalCalibration:true,api:{async sessions(){assert.fail('No history before setup');}}});
+  const dashboard=new BackendDashboard({personalCalibration:true,allHistory:true,api:{async sessions(){assert.fail('No history before setup');}}});
   const result=await dashboard.handle({kind:'tick'});
   assert.equal(result.setupChecked,true);
   assert.equal(result.deviceId,undefined);
@@ -131,7 +131,7 @@ test('account history shows the selected device status and opens saved sessions 
   const sessionId = 'spt_old_history';
   const meta = { session_id: sessionId, device_id: 'previous_device', status: 'stopped', storage_status: 'saved' };
   let connection = 'online';
-  const dashboard = new BackendDashboard({ statusDeviceId: 'esp32_01', api: {
+  const api = {
     async device(id) {
       assert.equal(id, 'esp32_01');
       return { connection };
@@ -140,9 +140,11 @@ test('account history shows the selected device status and opens saved sessions 
       assert.equal(query.device_id, undefined);
       return { items: [meta] };
     },
+    async request() { return { ready: true }; },
     async session() { return { meta }; },
     async history() { return { items: [] }; }
-  } });
+  };
+  const dashboard = new BackendDashboard({ deviceId: 'esp32_01', allHistory: true, personalCalibration: true, api });
 
   const connected = await dashboard.handle({ kind: 'tick' });
   assert.equal(connected.connection, 'online');
@@ -151,6 +153,10 @@ test('account history shows the selected device status and opens saved sessions 
   assert.equal((await dashboard.handle({ kind: 'tick' })).connection, 'offline');
   const detail = await dashboard.handle({ kind: 'historyDetail', id: sessionId });
   assert.equal(detail.historyDetails[sessionId].saved, true);
+
+  const archived = new BackendDashboard({ allHistory: true, personalCalibration: true, archivedHistory: true, api });
+  assert.equal((await archived.handle({ kind: 'tick' })).history[0].id, sessionId);
+  assert.equal((await archived.handle({ kind: 'historyDetail', id: sessionId })).historyDetails[sessionId].saved, true);
 });
 
 test('connected dashboard only shows a running session while the device is online', async () => {

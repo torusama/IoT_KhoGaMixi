@@ -210,7 +210,10 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       const emptyReport=await require('../../backend/analytics/preview').previewReport({sessions:[],filters:{preset:'7d'}});
       const aiRequests=[];
       let overviewReport=emptyReport;
-      let linked=false, historyReads=0;
+      let linked=false, historyReads=0, hasHistory=false, serveLive=true, usbPairing=false;
+      const historyQueries=[];
+      const savedSession={session_id:'old_session',device_id:'previous_esp32',started_at_ms:Date.now()-120000,
+        ended_at_ms:Date.now()-60000,status:'stopped',storage_status:'saved'};
       let livePitch=[12,8,-6,2], quality=['OK','OK','OK','OK'], reference=null, capturingAt=null, liveOnlyPitch=null;
       if(testInsights){
         linked=true;
@@ -228,13 +231,14 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         const message=JSON.parse(event.data);if(message.method!=='Fetch.requestPaused')return;
         const {requestId,request}=message.params,path=new URL(request.url).pathname.split('/api/v1')[1];let body;
         if(path===`/devices/${deviceId}/live`){
+          if(!serveLive){void send('Fetch.fulfillRequest',{requestId,responseCode:204}).catch(()=>{});return;}
           const pitch=liveOnlyPitch||livePitch;
           const frame={device_id:deviceId,boot_id:'boot1',config_rev:'cfg1',geometry_rev:'g1',calibration_rev:'c1',sample_seq:Date.now(),pitch_deg:pitch,
             relative_deg:pitch.slice(0,3).map((v,i)=>Number.isFinite(v)&&Number.isFinite(pitch[i+1])?v-pitch[i+1]:null),sensor_quality:quality,received_at_ms:Date.now()};
           void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/event-stream'}],body:Buffer.from('event: pose\ndata: '+JSON.stringify(frame)+'\n\n').toString('base64')}).catch(()=>{});return;
         }
-        if(path==='/account/me')body={uid:'calibration_ui',email:'calibration@example.test',devices:linked?[deviceId]:[],preferences:{enabled:false,threshold_deg:15,hold_seconds:180},mail_configured:false,usb_pairing:false,usb_paired:false};
-        else if(path==='/account/claim'){linked=true;body={device_id:deviceId};}
+        if(path==='/account/me')body={uid:'calibration_ui',email:'calibration@example.test',devices:linked?[deviceId]:[],preferences:{enabled:false,threshold_deg:15,hold_seconds:180},mail_configured:false,has_history:hasHistory&&!linked,usb_pairing:usbPairing,usb_paired:usbPairing&&linked};
+        else if(path==='/account/claim'||path==='/account/claim-usb'){linked=true;body={device_id:deviceId};}
         else if(path==='/account/notifications')body={items:[],unread_count:0};
         else if(path==='/reports/trends')body={...overviewReport,deviceId,source:'real',preview:false};
         else if(testInsights&&path==='/reports/trends/insights'){
@@ -253,7 +257,9 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         else if(path===`/devices/${deviceId}/calibration`){if(request.method==='POST'){captures.push(JSON.parse(request.postData));capturingAt=Date.now();}body=calibration();}
         else if(path===`/devices/${deviceId}/commands`){const input=JSON.parse(request.postData);commands.push(input);body={command_id:input.command_id,status:'applied',payload:{command:input.command}};}
         else if(path.startsWith('/commands/'))body={status:'applied',payload:{command:'START'}};
-        else if(path==='/sessions'||path.endsWith('/references')||path==='/account/alerts'){if(path==='/sessions')historyReads++;body={items:[],next_cursor:null};}
+        else if(path==='/sessions'){historyReads++;historyQueries.push(new URL(request.url).searchParams.get('device_id'));body={items:hasHistory?[savedSession]:[],next_cursor:null};}
+        else if(path==='/sessions/old_session')body={meta:savedSession,summary:null,final:null};
+        else if(path.startsWith('/sessions/old_session/')||path.endsWith('/references')||path==='/account/alerts')body={items:[],next_cursor:null};
         else {body={error:{message:'Unexpected mock route: '+path}};}
         void send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(()=>{});
       });
@@ -269,6 +275,8 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
         assert.equal(aiRequests[4].retry,true);
         assert.equal(await evaluate("document.querySelector('#trend-insights .trend-ai-overview')"),null);
         assert.ok(await evaluate("document.querySelector('#trend-insights .trend-insights p')?.textContent.length>0"));
+        await send('Page.navigate',{url:dashboardOrigin+'/spt/progress'});
+        await waitFor("location.pathname==='/spt/dashboard' && document.querySelector('#posture-analysis .trends-panel')!==null");
         assert.deepEqual(errors,[]);
         console.log('Account overview recovered an expired AI job with the original device filters.');return;
       }
@@ -394,8 +402,10 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       await waitFor("[...document.querySelectorAll('.monitor-chart .timeline path')].slice(0,2).every(path=>(path.getAttribute('d').match(/ M/g)||[]).length>=2)");
       await evaluate("document.querySelectorAll('.monitor-tabs button')[0].click()");
       liveOnlyPitch=null;
+      serveLive=false;
       livePitch=[34,8,-6,2];
       await waitFor("document.querySelector('.personal-comparison--away .personal-deltas strong')?.textContent==='22.0\u00b0'");
+      await waitFor(mainChartDrawn);
       await evaluate("document.querySelector('.live-session .start-session').click()");
       await waitFor('true');
       assert.equal(commands.at(-1)?.mode,'measurement_only');
@@ -425,7 +435,25 @@ const chromePath = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C
       assert.notEqual(await evaluate("document.body.style.overflow"),'hidden');
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
       assert.deepEqual(errors,[]);
-      console.log('Personal calibration UI: first-use guidance, live MPU body, five-second capture, per-sensor comparison, recalibration, missing data and no vibration commands passed.');return;
+      hasHistory=true;
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/history?session=old_session'});
+      await waitFor("document.querySelector('.history-session-title')!==null");
+      assert.equal(historyQueries.at(-1),null,'History must list sessions across the account');
+      usbPairing=true;
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/dashboard'});
+      await waitFor("document.querySelector('.live-workspace')!==null");
+      linked=false;
+      await waitFor("[...document.querySelectorAll('.account-panel button')].some(button=>button.textContent==='Ghép lại ESP32')");
+      await evaluate("[...document.querySelectorAll('.account-panel button')].find(button=>button.textContent==='Ghép lại ESP32').click()");
+      await waitFor("document.querySelector('.live-workspace')!==null");
+      assert.equal(linked,true);
+      linked=false;
+      usbPairing=false;
+      await send('Page.navigate',{url:dashboardOrigin+'/spt/history?session=old_session'});
+      await waitFor("document.querySelector('.history-session-title')!==null");
+      assert.equal(await evaluate("document.querySelector('.setup-intro')===null"),true);
+      assert.deepEqual(errors,[]);
+      console.log('Personal calibration, pairing and USB reconnect, REST chart fallback, full account History and archived sessions passed.');return;
     }
     if (process.env.SPT_DASHBOARD_MODE === 'account') {
       const email = JSON.stringify(process.env.SPT_TEST_ACCOUNT_EMAIL);

@@ -220,6 +220,8 @@ test('USB detach releases ownership after confirmation and preserves the previou
   await runtime.maintainUsbOwnership();
   assert.equal(await store.get('device_owners/esp32_usb'), null);
   assert.deepEqual(await request('alice', '/devices'), { items: [] });
+  assert.equal((await request('alice', '/account/me')).has_history, true);
+  assert.equal((await request('bob', '/account/me')).has_history, false);
   await assert.rejects(request('alice', '/devices/esp32_usb'), { code: 'DEVICE_NOT_FOUND' });
   assert.equal((await request('alice', `/sessions/${sessionId}`)).meta.interruption_reason, 'USB_DISCONNECTED');
 

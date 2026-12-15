@@ -50,8 +50,9 @@
   <ol class="setup-stepper" aria-label="Tiến trình thiết lập"><li class="setup-step-done"><span><v-icon icon="mdi-check" size="16" aria-hidden="true"></v-icon></span><b>Đăng nhập</b></li><li :class="{'setup-step-done':!!accountDevice}" :aria-current="!accountDevice?'step':undefined"><span><v-icon v-if="accountDevice" icon="mdi-check" size="16" aria-hidden="true"></v-icon><template v-else>2</template></span><b>Ghép thiết bị</b></li><li :aria-current="accountDevice?'step':undefined"><span>3</span><b>Lưu mốc tư thế</b></li></ol>
   <p v-if="accountDevice && !accountState" class="setup-loading" role="status">Đang kiểm tra thiết bị và mốc đã lưu…</p>
   <p v-if="accountState?.personalReference && !accountState.personalReferenceReady" class="setup-loading" role="status">Cấu hình cảm biến đã thay đổi. Hãy hiệu chỉnh lại mốc trước khi đo tiếp.</p>
+  <a v-if="account.has_history" href="/spt/history">Xem các phiên đã lưu</a>
 </section>
-<div v-if="accountMode && (accountLoading || !account || (!accountDevice && !adminPreview) || (page==='Settings' && !setupRequired) || accountError || accountNotice)"
+<div v-if="accountMode && (accountLoading || !account || showPairing || accountError || accountNotice)"
      class="spt account-shell" :class="{'account-shell--guest': !account}">
   <p v-if="accountLoading" class="account-loading" role="status">Đang kiểm tra đăng nhập…</p>
   <section v-else-if="!account" class="account-auth" aria-labelledby="account-auth-title">
@@ -110,9 +111,28 @@
       </div>
     </div>
   </section>
+  <template v-else>
+    <p v-if="accountError" class="alert" role="alert">{{accountError}}</p>
+    <p v-if="accountNotice" class="notice" role="status">{{accountNotice}}</p>
+    <section v-if="showPairing" class="card account-panel" aria-labelledby="pairing-title">
+      <h2 id="pairing-title">Ghép nối ESP32</h2>
+      <template v-if="account.usb_pairing">
+        <p v-if="account.usb_paired">ESP32 đã được ghép với tài khoản này.</p>
+        <template v-else-if="usbAutoPaused">
+          <p>Cắm lại ESP32 bằng cáp USB dữ liệu để tiếp tục.</p>
+          <button type="button" class="secondary" @click="resumeUsbPairing">Ghép lại ESP32</button>
+        </template>
+        <p v-else role="status">{{usbPairingMessage || 'Cắm ESP32 vào máy chạy Dashboard bằng cáp USB dữ liệu để tự ghép.'}}</p>
+      </template>
+      <form v-else class="account-form" @submit.prevent="pairAccountDevice">
+        <label>Mã ghép nối<input v-model.trim="pairingCode" type="text" minlength="22" maxlength="22" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+        <button type="submit" :disabled="accountBusy">Ghép nối</button>
+      </form>
+    </section>
+  </template>
 </div>
 
-<div class="spt" v-if="s && (!accountMode || (account && (accountDevice || adminPreview)))" :class="{'setup-stage':setupRequired,'settings-page':page==='Settings'}">
+<div class="spt" v-if="s && (!accountMode || (account && (accountDevice || adminPreview || archivedHistory)))" :class="{'setup-stage':setupRequired,'settings-page':page==='Settings'}">
   <template v-if="!setupRequired">
   <div class="page-topline"><span class="brand-caption">SMART POSTURE TRACKER</span><span class="banner" :class="{prod:page!=='Demo' && !s.simulated && s.mode!=='demo'}">{{page==='Demo'?'Demo · dữ liệu giả lập':accountMode && !accountDevice?'Chưa ghép thiết bị':s.mode==='demo'?'Demo giao diện':s.simulated?'Dữ liệu mô phỏng qua MQTT':s.diagnosticOnly?'Chẩn đoán cảm biến ESP32':s.mode==='connected'?'Dữ liệu qua MQTT':'Chưa kết nối thiết bị'}}</span></div>
   <div class="heading"><div><span class="eyebrow">{{page==='Dashboard'?'TỔNG QUAN':'SMART POSTURE TRACKER'}}</span><h1>{{title}}</h1><p class="page-description">{{page==='Demo'?'Chỉnh thông số MPU để thử mô hình, không cần mạch.':page==='Dashboard'?'Tư thế và số đo hiện tại.':page==='Tracking'?'Biểu đồ và trạng thái cảm biến theo thời gian thực.':page==='History'?'Các phiên đã lưu.':'Cấu hình thiết bị.'}}</p></div><div class="heading-date"><span>{{date(s.updated || Date.now()).split(',')[0]}}</span><span class="connection-pill" :class="{offline:page!=='Demo' && s.connection!=='online'}"><i></i>{{page==='Demo'?'Giả lập trên trình duyệt':s.mode==='demo'?'Thiết bị mô phỏng':s.connection==='online'?'Thiết bị đã kết nối':'Đang chờ thiết bị'}}</span></div></div>
@@ -527,7 +547,7 @@ export default {
     s: {
       immediate: true,
       handler(state) {
-        if (state && !this.setupRequired && ['Dashboard','Demo'].includes(this.page))this.$nextTick(()=>this.mountTrends());
+        if (state && !this.setupRequired && ['Dashboard','Demo','Progress'].includes(this.page))this.$nextTick(()=>this.mountTrends());
         if (state && !this.setupRequired && this.page==='History' && !this.historyLinkRequested) {
           const sessionId=new URLSearchParams(location.search).get('session');
           if (sessionId && /^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) { this.historyLinkRequested=true;this.chooseSession({id:sessionId}); }
@@ -587,7 +607,9 @@ export default {
 
   computed: {
     accountMode() { return this.page !== 'Demo' && this.msg?.payload?.mode === 'account'; },
-    setupRequired() { return this.accountMode && !!this.account && !(this.account.role==='admin' && this.adminPreview) && !(this.accountDevice && this.accountState?.setupChecked && this.accountState.personalReferenceReady); },
+    archivedHistory() { return this.page==='History' && !this.accountDevice && this.account?.has_history === true; },
+    setupRequired() { return this.accountMode && !!this.account && !this.archivedHistory && !(this.account.role==='admin' && this.adminPreview) && !(this.accountDevice && this.accountState?.setupChecked && this.accountState.personalReferenceReady); },
+    showPairing() { return !!this.account && ((this.setupRequired && !this.accountDevice) || (this.page==='Settings' && !this.setupRequired)); },
     demoSetupRequired() { return this.page==='Demo' && (!this.localReference || (this.calibrationModalOpen && this.demoCalibrationSaved)); },
     authScreen() { return this.accountScreen(); },
     accountResendSeconds() { return Math.max(0, Math.ceil((this.accountResendAt - this.authClock) / 1000)); },
@@ -667,7 +689,7 @@ export default {
       return this.rmsReferenceDeviation(this.s.pitch, this.referencePitch);
     },
     relativeAngles() { return [0, 1, 2].map(index => this.viewMath().differences([this.s?.pitch?.[index]], [this.s?.pitch?.[index+1]])[0]); },
-    chartSamples() { return this.s?.liveSamples?.length ? this.s.liveSamples : this.s?.samples || []; },
+    chartSamples() { return this.s?.livePreview && this.s.liveSamples?.length ? this.s.liveSamples : this.s?.samples || []; },
     sensorChartScale() { return this.viewMath().chart(this.chartSamples, [0,1,2,3]); },
     chartScale() { return this.viewMath().chart(this.chartSamples, this.selected); },
     visibleChartTicks() { return this.chartExpanded ? Array.from({length:9}, (_, i) => { const value = this.chartScale.limit * (1 - i / 4); return {value, y:this.chartScale.y(value)}; }) : this.chartScale.ticks; },
@@ -738,7 +760,12 @@ export default {
 
   methods: {
     /* ACCOUNT_METHODS */,
-    skipSetupForTesting() { if(this.account?.role!=='admin')return;this.adminPreview=true;try{sessionStorage.setItem('spt.admin.preview.'+this.account.uid,'1');}catch(_){} },
+    skipSetupForTesting() {
+      if (this.account?.role !== 'admin') return;
+      this.adminPreview = true;
+      try { sessionStorage.setItem('spt.admin.preview.' + this.account.uid, '1'); } catch (_) {}
+      if (this.page === 'History' && !this.accountDevice) this.selectAccountDevice('');
+    },
     togglePanel(id,event) { if(this.expandedPanel===id)return this.closePanel(); this.panelTrigger=event.currentTarget;this.panelOverflow=document.body.style.overflow;this.expandedPanel=id;document.body.style.overflow='hidden'; },
     closePanel() { if(!this.expandedPanel)return;this.expandedPanel=null;document.body.style.overflow=this.panelOverflow||'';this.$nextTick(()=>this.panelTrigger?.focus()); },
     rmsReferenceDeviation(pitch, reference) {

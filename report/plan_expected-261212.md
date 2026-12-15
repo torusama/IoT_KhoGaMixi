@@ -17,12 +17,12 @@ Completed with input: {
   ]
 }
 
-Read 
+Read
 Completed with input: {
   "path": "D:\\main\\projects-new\\posture-checking\\hardware\\firmware\\include\\vibration_controller.h"
 }
 
-Read 
+Read
 Completed with input: {
   "path": "D:\\main\\projects-new\\posture-checking\\hardware\\firmware\\include\\cluster_ring.h"
 }
@@ -157,7 +157,7 @@ Completed with input: {
   ]
 }
 
-Read 
+Read
 Completed with input: {
   "path": "D:\\main\\projects-new\\posture-checking\\hardware\\firmware\\include\\cluster_ring.h"
 }
@@ -213,7 +213,7 @@ Completed with input: {
   ]
 }
 
-Read 
+Read
 Completed with input: {
   "path": "D:\\main\\projects-new\\posture-checking\\hardware\\firmware\\include\\cluster_ring.h"
 }
