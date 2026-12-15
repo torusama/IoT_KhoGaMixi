@@ -54,7 +54,7 @@ async function fixture(options = {}) {
   let time = 1794405600000;
   const transport = { connected: true, sent: [], async publish(topic, payload) { this.sent.push({ topic, payload: structuredClone(payload) }); }, async close() {} };
   const store = options.store || await new FileStore().init();
-  const service = await new PostureService({ config, store, transport, clock: () => time }).init();
+  const service = await new PostureService({ config, store, transport, clock: () => time, logTelemetry: options.logTelemetry }).init();
   const ingest = message => service.ingest(`posture/${message.device_id}/${message.command_id ? 'ack' : message.summary_seq ? 'summary' : message.event_id ? 'event' : message.telemetry_seq ? 'data' : 'state'}`, message);
   return { service, store, transport, ingest, advance: ms => { time += ms; } };
 }

@@ -10,7 +10,7 @@
 
 namespace {
 constexpr uint32_t StoredConfigMagic = 0x53505456;
-constexpr uint16_t StoredConfigVersion = 3;
+constexpr uint16_t StoredConfigVersion = 4;
 constexpr TickType_t MaxCommandWait = pdMS_TO_TICKS(5);
 std::atomic<bool> metricQueueOverflow{false};
 std::atomic<bool> forcedStop{false};
@@ -99,12 +99,17 @@ bool loadReminderConfig(ReminderConfig &config) {
     }
     ReminderConfig loaded = {stored.enabled == 1, stored.triggerDeg, stored.releaseDeg,
         stored.holdMs, stored.cooldownMs, stored.pulseMs};
-    if (read != sizeof(stored) || stored.magic != StoredConfigMagic || (stored.version != 2 && stored.version != StoredConfigVersion) ||
+    if (read != sizeof(stored) || stored.magic != StoredConfigMagic || stored.version < 2 || stored.version > StoredConfigVersion ||
         stored.enabled > 1 || !validReminderConfig(loaded)) return false;
     if (stored.version == 2) {
         loaded.triggerDeg = 5.0f;
         loaded.releaseDeg = 4.0f;
-        if (!saveReminderConfig(loaded)) return false;
+    }
+    if (stored.version < StoredConfigVersion) {
+        loaded.holdMs = DefaultReminderConfig.holdMs;
+        loaded.cooldownMs = DefaultReminderConfig.cooldownMs;
+        loaded.pulseMs = DefaultReminderConfig.pulseMs;
+        if (!saveReminderConfig(loaded)) Serial.println("Reminder timing migration could not save to NVS");
     }
     config = loaded;
     return true;
@@ -160,7 +165,7 @@ void vibrationTask(void *argument) {
                 } else if (!saveReminderConfig(command.config)) {
                     reportResult(queues, command, VibrationResultType::Rejected, "CONFIG_STORAGE_FAILED", controllerConfig);
                 } else {
-                    controller.configure(command.config, now);
+                    controller.configure(command.config);
                     controllerConfig = command.config;
                     reportResult(queues, command, VibrationResultType::Applied, nullptr, controllerConfig);
                 }
@@ -175,7 +180,7 @@ void vibrationTask(void *argument) {
             } else {
                 ReminderMetric stale = {};
                 while (xQueueReceive(queues.metrics, &stale, 0) == pdTRUE) {}
-                controller.stop(now);
+                controller.stop();
                 if (*command.commandId) {
                     pendingStopResult = command;
                     stopResultPending = true;
@@ -186,7 +191,7 @@ void vibrationTask(void *argument) {
         ReminderMetric metric = {};
         while (xQueueReceive(queues.metrics, &metric, 0) == pdTRUE)
             if (!forcedStop.load()) controller.observe(metric, esp_timer_get_time());
-        if (metricQueueOverflow.exchange(false)) controller.stop(esp_timer_get_time());
+        if (metricQueueOverflow.exchange(false)) controller.stop();
 
         const uint64_t now = esp_timer_get_time();
         controller.expire(now);

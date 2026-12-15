@@ -42,3 +42,16 @@ Logger chỉ tính live/data trong đúng cửa sổ yêu cầu; thời gian ch�
 Có thể đổi thời lượng/cổng đầu ra bằng `--seconds 30 --output .runtime/experiments/table.csv`; `npm run experiment -- --help` hiển thị tùy chọn. Logger luôn cần `API_TOKEN`, `MQTT_USERNAME`, `MQTT_PASSWORD` và `MQTT_URL`. Khi `ACCOUNT_ENABLED=false`, API token là đủ và không cần Firebase key. Khi `ACCOUNT_ENABLED=true`, đặt thêm `EXPERIMENT_EMAIL` và `EXPERIMENT_PASSWORD` của chủ thiết bị; logger đăng nhập lấy cookie Firebase trước khi kết nối MQTT, nên lệnh START/STOP và đọc phiên được xác thực theo tài khoản đó. Không dùng simulator nếu cần kết quả phần cứng thật.
 
 Xem cách diễn giải số liệu trong [nhật ký thí nghiệm ESP32 ngày 07/12/2026](../report/2026-12-07-ghi-thi-nghiem-esp32.md).
+
+## Đo độ trễ receipt và backpressure
+
+Trong môi trường đo, đặt `TELEMETRY_DIAGNOSTICS=true` cho backend trước khi khởi động. Để bật log trên ESP32, đặt `$env:PLATFORMIO_BUILD_FLAGS = '-D SPT_TELEMETRY_DIAGNOSTICS'` khi build firmware từ thư mục gốc. Nạp firmware giữa hai phiên, rồi ghi log nối tiếp ở 115200 baud trước khi bắt đầu phiên đo. Có thể dùng logger ở trên với `--seconds 1200` hoặc bắt đầu và kết thúc phiên trên Dashboard.
+
+Ghép log `[TELEMETRY_SEND]` và `[TELEMETRY_RECEIPT]` trên ESP32 với log `[TELEMETRY]` của Node-RED bằng `message_id`. `receipt_us` đo bằng đồng hồ ESP32 từ lần thử publish đầu đến khi nhận receipt `stored` khớp thiết bị, boot, phiên và lô. Mỗi dòng gửi có số lần thử và kết quả `sent` từ thư viện MQTT. Lô chưa được xác nhận vẫn có log gửi.
+
+- `queue_wait_ms` đo từ lúc backend nhận lô hợp lệ tới khi lô bắt đầu xử lý. `session_lookup_ms` có thể gồm truy vấn Firebase khi `session_cache_hit` là `false`.
+- `dedupe_read_ms` là thời gian chờ nhóm đọc đối chiếu song song. `dedupe_reads` là số lượt đọc được gọi trong nhóm. `storage_write_ms` chỉ xuất hiện khi có thao tác ghi. Cộng `clusters_written` theo `stored_at_ms` để tính số cụm mới đã lưu trong cửa sổ đo, kể cả khi publish receipt thất bại.
+- `receipt_publish_ms` đo thời gian backend publish tới broker. Dùng `receipt_us` trên ESP32 để đo toàn đường đi. `post_receipt_ms` đo phần cập nhật dữ liệu trực tiếp, cảnh báo và phân tích vẫn chiếm hàng đợi sau khi backend publish receipt.
+- Đọc `counters.telemetry_backpressure` trong `GET /api/v1/health` trước và sau phiên trên cùng tiến trình backend. Với chế độ tài khoản, operator dùng thêm `?device_id=esp32_01` để chọn dịch vụ của chủ thiết bị. Đếm các dòng `outcome=TELEMETRY_BACKPRESSURE` đúng `session_id` nếu cần lọc theo phiên. Mỗi lần từ chối được tính riêng, kể cả khi MQTT gửi lại cùng `message_id`.
+
+Chụp `cluster_overflows` và `sensor_queue_drops` ở đầu và cuối trên cùng `boot_id`. Đối chiếu chênh lệch với tốc độ ghi bền vững, khoảng ngắt dài nhất của luồng xem trước và số cụm có `MOTION` hoặc `READ_ERROR` theo P1–P4. Lặp lại cùng cách đo trong môi trường thử khi ngắt MQTT 3–5 giây và khi làm chậm Firebase.

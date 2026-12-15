@@ -49,7 +49,7 @@ Khoảng cách >0, ≤1000 mm là giới hạn kiểm tra cấu hình bản đ�
 
 Snapshot có thể khai báo `diagnostic_only:true` với `mounting_confirmed:false`, `distances_mm:null`, `reference_rev:null` và `reference:null`. Backend cho START `measurement_only` dạng này, còn firmware yêu cầu ít nhất một kênh có mẫu mới hợp lệ qua preflight. `pitch_deg` và `sensor_quality` vẫn có bốn phần tử theo vị trí P1→P4. Các kênh thiếu ghi `null` và `MISSING`. Cấu hình có thể đặt `reference_supported:false` hoặc `vibration_supported:false` để công bố tính năng chưa hỗ trợ. Firmware ESP32 này quảng bá rung được hỗ trợ khi `SPT_VIBRATION_ENABLED=1`; cấu hình reminder hiện hành nằm ở `reminder_config` cấp state, tách khỏi snapshot hình học/reference.
 
-`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định firmware/backend: bật, 5°, 4°, 0 ms, 0 ms và 200 ms; cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`. `hold_ms:0` kích hoạt ngay ở mẫu hợp lệ đầu tiên đạt ngưỡng; `cooldown_ms:0` bắt đầu cụm nhắc tiếp theo ngay sau cụm hiện tại. Mỗi cụm vẫn gồm năm nhịp, nghỉ 120 ms giữa các nhịp. `TEST_VIBRATION` hoạt động khi nhắc tự động đã tắt.
+`reminder_config` gồm `enabled`, `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định firmware/backend lần lượt là bật, 5°, 4°, 0 ms, 25000 ms và 5000 ms. Cấu hình được lưu trong NVS. Khi `reminder_enabled` cùng tồn tại, giá trị phải khớp `reminder_config.enabled`. `hold_ms:0` kích hoạt ngay ở mẫu hợp lệ đầu tiên vượt ngưỡng. `TEST_VIBRATION` hoạt động khi nhắc tự động đã tắt.
 
 Thiết bị đeo dùng tỷ lệ `1:1:1` gửi `mounting_confirmed:true`, `diagnostic_only:false` và `distances_mm:null`. Phiên có mốc gửi `metric_valid` và `deviation` khi đủ bốn cảm biến hợp lệ; metric là `rms_reference_deviation` phiên bản 1, tính RMS của bốn góc pitch so với mốc. Các khung gửi `curve_valid:false` và `curve:null` vì tọa độ MQTT dùng đơn vị mm. Dashboard dựng đường lưng chuẩn hóa từ bốn góc. Bản tổng hợp chốt ngưỡng thống kê theo `reminder_config.trigger_deg` lúc bắt đầu phiên. Thời gian và số đợt vượt ngưỡng tính trên các khoảng đo liên tục hợp lệ. Cảnh báo email dùng ngưỡng và thời gian giữ riêng trong lệnh `START`.
 
@@ -66,7 +66,7 @@ Mọi lệnh có `schema_version`, `device_id`, `command_id`, `command`, `target
 | START | `session_id`, `mode:measurement_only/reference`, `preflight_timeout_ms:5000` | IDLE, đủ sensor/cấu hình/hướng lắp/tín hiệu; chế độ chẩn đoán cho phép một MPU; reference mode cần mốc |
 | STOP | `session_id` | Chỉ dừng đúng phiên RUNNING |
 | SET_REFERENCE | `reference_rev`, `capture:current_stable`, `posture:seated/standing` | IDLE; lấy mốc theo hướng dẫn, mặc định tư thế ngồi nếu request cũ bỏ qua |
-| SET_REMINDER | `enabled:boolean`; tùy chọn `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms` | Bật cần có reference; ngưỡng kích hoạt > ngưỡng nhả ≥0; `pulse_ms` 20–2000; `hold_ms` và `cooldown_ms` có thể bằng 0, tối đa 3600000 ms |
+| SET_REMINDER | `enabled:boolean`; tùy chọn `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms` | Bật cần có reference. Ngưỡng kích hoạt > ngưỡng nhả ≥0. `pulse_ms` 20–5000. `hold_ms` và `cooldown_ms` có thể bằng 0, tối đa 3600000 ms. |
 | TEST_VIBRATION | `duration_ms`, 20–2000 | Xung hữu hạn; retry cùng command ID/nội dung không rung lặp |
 | CONFIG | `publish_interval_ms`, 50–5000 | Chỉ đổi nhịp truyền, không đổi thời gian tích lũy |
 
@@ -86,7 +86,7 @@ Có envelope thiết bị, `command_id`, `session_id` của START/STOP, `status:
 - SET_REMINDER applied kèm `reminder_config` đúng với request; firmware chỉ ACK applied sau khi cấu hình được ghi và đọc xác nhận từ NVS.
 - rejected có `reason` dạng ID như `SENSOR_MISSING`, `REFERENCE_REQUIRED`, `COMMAND_EXPIRED`; có thể thêm `failed_checks`.
 
-Reminder dùng `metric_valid` và độ lệch so với mốc. Độ lệch từ `trigger_deg` bắt đầu đếm `hold_ms`. Bộ đếm tiếp tục trong vùng giữa hai ngưỡng và đặt lại khi độ lệch ≤ `release_deg`. Mỗi lần nhắc tự động gồm năm nhịp `pulse_ms`, nghỉ 120 ms giữa hai nhịp. Khi motor dừng, ESP32 đợi ít nhất `cooldown_ms` và tối thiểu 120 ms trước lần nhắc kế tiếp. Một lần nhắc được lưu thành một sự kiện, với thời gian từ nhịp đầu đến lúc motor dừng, bao gồm các khoảng nghỉ. Mẫu không hợp lệ, khoảng mất mẫu hoặc STOP đặt lại bộ đếm và dừng motor.
+Reminder dùng `metric_valid` và độ lệch so với mốc. Độ lệch vượt `trigger_deg` bắt đầu đếm `hold_ms`. Bộ đếm tiếp tục trong vùng giữa hai ngưỡng và đặt lại khi độ lệch ≤ `release_deg`. Motor rung liên tục trong `pulse_ms`. Khi độ lệch vẫn đủ điều kiện, hai lượt bắt đầu cách nhau ít nhất `pulse_ms + cooldown_ms`, kể cả khi motor dừng sớm. Mỗi lượt tạo một sự kiện ghi thời gian rung thực tế. Mẫu không hợp lệ, khoảng mất mẫu hoặc STOP dừng motor.
 
 Timeout backend là `unknown`, không tự mở phiên khác. Retry nguyên envelope để lấy cache/rejected; state mới đúng boot/session có thể khôi phục START, STOP hoặc SET_REFERENCE. Sau reboot, pending cũ bị cancelled và phiên bị interrupted.
 

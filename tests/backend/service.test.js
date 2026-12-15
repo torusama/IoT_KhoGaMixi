@@ -335,7 +335,7 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
   assert.equal(f.service.device('esp32_01').connection, 'online');
   assert.throws(() => validateMessage('posture/esp32_01/state', state({
     config: snapshot(true), reminder_enabled: true,
-    reminder_config: { ...reminderConfig, cooldown_ms: 2001, pulse_ms: 2001 }
+    reminder_config: { ...reminderConfig, cooldown_ms: 2001, pulse_ms: 5001 }
   })), { code: 'INVALID_MESSAGE' });
   const request = { command: 'SET_REMINDER', command_id: 'reminder_config_1', enabled: true,
     trigger_deg: 0.1, release_deg: 0.005, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000 };
@@ -352,9 +352,9 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
 });
 
-test('hardware reminder defaults trigger above five degrees with a three-second cooldown', async () => {
+test('hardware reminder defaults trigger above five degrees with a thirty-second repeat interval', async () => {
   assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
-    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 3000, pulse_ms: 200
+    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 25000, pulse_ms: 5000
   });
   const f = await fixture();
   await f.ingest(state({ config: snapshot(true) }));
@@ -491,7 +491,8 @@ test('cluster telemetry is persisted before receipt and deduplicated by immutabl
 });
 
 test('a telemetry batch commits all clusters together before a single receipt and safely retries', async () => {
-  const f = await running();
+  const diagnostics = [];
+  const f = await running(await fixture({ logTelemetry: entry => diagnostics.push(entry) }));
   const first = clusterData(f.command);
   const second = clusterData(f.command, { message_id: 'cluster_2', telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19,
     t_mono_us: 3100000, cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
@@ -510,6 +511,8 @@ test('a telemetry batch commits all clusters together before a single receipt an
   await rejects(ingest(batch), 'STORAGE_UNAVAILABLE');
   assert.equal(receipts().length, 0);
   assert.equal(await f.store.get(`sessions/${session_id}/keyframes`), null);
+  assert.equal(diagnostics[0].storage_write_ms >= 0, true);
+  assert.equal(diagnostics[0].receipt_publish_ms, undefined);
 
   f.store.update = async updates => {
     if (Object.keys(updates).some(key => key.includes('/data_messages/'))) {
@@ -518,12 +521,27 @@ test('a telemetry batch commits all clusters together before a single receipt an
     }
     return save(updates);
   };
+  const publish = f.transport.publish.bind(f.transport);
+  f.transport.publish = async () => { throw new Error('broker unavailable'); };
+  await ingest(batch);
+  assert.equal(receipts().length, 0);
+  f.transport.publish = publish;
   await ingest(batch);
   await ingest(batch);
   assert.equal(commits, 1);
   assert.deepEqual(receipts().map(item => item.payload.message_id), ['batch_1', 'batch_1']);
   assert.equal(f.service.device(device_id).telemetry.telemetry_seq, 2);
   await rejects(ingest({ ...batch, t_mono_us: 3100001 }), 'MESSAGE_CONFLICT');
+  assert.deepEqual(diagnostics.map(({ message_id, outcome, clusters_written }) => [message_id, outcome, clusters_written]), [
+    ['batch_1', 'STORAGE_UNAVAILABLE', 0], ['batch_1', 'RECEIPT_PUBLISH_FAILED', 2], ['batch_1', 'ALREADY_STORED', 0],
+    ['batch_1', 'ALREADY_STORED', 0], ['batch_1', 'MESSAGE_CONFLICT', 0]
+  ]);
+  assert.equal(diagnostics[1].dedupe_reads, 3);
+  assert.ok(Number.isFinite(diagnostics[1].stored_at_ms));
+  for (const field of ['queue_wait_ms', 'session_lookup_ms', 'dedupe_read_ms', 'storage_write_ms', 'receipt_publish_ms', 'post_receipt_ms', 'queue_work_ms']) {
+    assert.ok(diagnostics[1][field] >= 0, field);
+  }
+  assert.equal(diagnostics[2].storage_write_ms, undefined);
 });
 
 test('offline clusters are stored and receipted without replacing live telemetry', async () => {
@@ -604,13 +622,19 @@ test('cluster storage failure issues no receipt and retry stores the same messag
 });
 
 test('cluster backpressure issues no receipt and the same immutable message can be retried', async () => {
-  const f = await running();
+  const diagnostics = [];
+  const f = await running(await fixture({ logTelemetry: entry => diagnostics.push(entry) }));
   const cluster = clusterData(f.command);
   f.service.queueDepth.set(cluster.device_id, 4);
   assert.equal((await f.ingest(cluster)).ignored, 'TELEMETRY_BACKPRESSURE');
+  assert.equal(f.service.stats.telemetry_backpressure, 1);
+  assert.deepEqual(diagnostics.map(({ message_id, outcome, queue_depth }) => [message_id, outcome, queue_depth]), [
+    [cluster.message_id, 'TELEMETRY_BACKPRESSURE', 4]
+  ]);
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 0);
   f.service.queueDepth.delete(cluster.device_id);
   await f.ingest(cluster);
+  assert.equal(f.service.stats.telemetry_backpressure, 1);
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 1);
   assert.ok(await f.store.get(`sessions/${cluster.session_id}/data_messages/${cluster.message_id}`));
 });

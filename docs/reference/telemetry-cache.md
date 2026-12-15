@@ -43,28 +43,27 @@ Motor không so trực tiếp với `tolerance_deg` của giao diện hiệu ch�
 
 `RMS = sqrt((e1² + e2² + e3² + e4²) / 4)`
 
-Khi RMS **≥ trigger**, firmware bắt đầu nhắc sau `hold_ms`. Khi RMS **≤ release**, bộ theo dõi được reset và motor dừng. Trong khoảng release–trigger, trạng thái hysteresis trước đó được giữ. `reference_deviation.cpp` · `vibration_controller.cpp`
+Khi RMS **> trigger**, firmware bắt đầu nhắc sau `hold_ms`. Khi RMS **≤ release**, bộ theo dõi được reset và motor dừng. Trong khoảng release–trigger, trạng thái hysteresis trước đó được giữ. `reference_deviation.cpp` · `vibration_controller.cpp`
 
-`hold_ms: 0` nghĩa là bắt đầu ở **cluster hợp lệ đầu tiên** đạt ngưỡng, không phải chờ giữ tư thế. `cooldown_ms: 3000` đặt thời gian chờ 3 giây sau một cụm rung. Firmware hiện tạo một cụm gồm 5 nhịp 200 ms, nghỉ 120 ms giữa các nhịp. Nếu lệch vẫn trên release sau cooldown, cụm tiếp theo có thể bắt đầu dù RMS đang ở giữa 6° và 7°.
+`hold_ms: 0` bắt đầu ngay ở **cluster hợp lệ đầu tiên** vượt ngưỡng. Cấu hình mặc định rung một lượt liên tục tối đa 5 giây với `pulse_ms: 5000`. `cooldown_ms: 25000` đặt khoảng nghỉ tính từ cuối lượt dự kiến, nên hai lượt bắt đầu cách nhau ít nhất 30 giây. Nếu độ lệch vẫn trên ngưỡng nhả, lượt tiếp theo vẫn có thể bắt đầu trong vùng hysteresis.
 
-#### Cấu hình mục tiêu 7° / 6° / cooldown 3 giây
+#### Ví dụ ngưỡng 7° / 6° với chu kỳ 30 giây
 
 | Vị trí | Tham số | Giá trị mục tiêu | Ý nghĩa |
 |---|---|---:|---|
-| Firmware default — `vibration_controller.h` | `DefaultReminderConfig.triggerDeg` | `7.0` độ | Kích hoạt khi RMS ≥ 7°. |
-| Firmware default — `vibration_controller.h` | `DefaultReminderConfig.releaseDeg` | `6.0` độ | Nhả/reset khi RMS ≤ 6°. |
-| Firmware default — `vibration_controller.h` | `DefaultReminderConfig.holdMs` | `0` ms | Không yêu cầu giữ liên tục; đợi cluster hợp lệ đầu tiên. |
-| Firmware default — `vibration_controller.h` | `DefaultReminderConfig.cooldownMs` | `3000` ms | Nghỉ 3 giây sau cụm rung. |
-| Firmware default — `vibration_controller.h` | `DefaultReminderConfig.pulseMs` | `200` ms | Độ dài mỗi nhịp; không phải cooldown. |
-| Backend default — `protocol.js` | `DEFAULT_REMINDER_CONFIG.trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms` | `7`, `6`, `0`, `3000` | Mặc định khi backend cần dựng cấu hình mới; không tự ghi đè NVS trên thiết bị. |
+| `trigger_deg` | `DefaultReminderConfig.triggerDeg` | `7.0` độ | Kích hoạt khi RMS > 7°. |
+| `release_deg` | `DefaultReminderConfig.releaseDeg` | `6.0` độ | Nhả khi RMS ≤ 6°. |
+| `hold_ms` | `DefaultReminderConfig.holdMs` | `0` ms | Bắt đầu ngay ở cluster hợp lệ đầu tiên vượt ngưỡng. |
+| `cooldown_ms` | `DefaultReminderConfig.cooldownMs` | `25000` ms | Khoảng nghỉ sau cuối lượt rung dự kiến. |
+| `pulse_ms` | `DefaultReminderConfig.pulseMs` | `5000` ms | Độ dài tối đa một lượt rung. |
 | Firmware/runtime | `reminder_config` trong state | Xác nhận trên board | Đây mới là cấu hình đang chạy; ESP32 có thể tải giá trị đã lưu từ NVS. |
 | Mốc cá nhân/dashboard | `tolerance_deg` | Không dùng để kích hoạt motor | Chỉ dùng để đánh giá gần/lệch mốc trên giao diện. |
 
-Ngưỡng dùng phép so sánh `>=`; nếu yêu cầu phải **lớn hơn nghiêm ngặt 7°**, đặt trigger nhỉnh hơn 7°. Giữ `release_deg < trigger_deg` để có hysteresis.
+Giữ `release_deg < trigger_deg` để có hysteresis. Mặc định firmware và backend vẫn dùng ngưỡng 5° / 4°.
 
 #### Áp dụng lên thiết bị thật
 
-Sửa cả default firmware và backend cho nhất quán, nhưng **không dựa vào việc sửa default để cập nhật board đã dùng**. Gửi `SET_REMINDER` với đầy đủ trường:
+Firmware mới cập nhật thời gian nhắc đã lưu trong NVS khi khởi động. Để đặt ngưỡng 7° / 6° như ví dụ, gửi các trường sau trong lệnh `SET_REMINDER`.
 
 ```json
 {
@@ -72,8 +71,8 @@ Sửa cả default firmware và backend cho nhất quán, nhưng **không dựa 
   "trigger_deg": 7,
   "release_deg": 6,
   "hold_ms": 0,
-  "cooldown_ms": 3000,
-  "pulse_ms": 200
+  "cooldown_ms": 25000,
+  "pulse_ms": 5000
 }
 ```
 

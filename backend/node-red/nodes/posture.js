@@ -12,6 +12,7 @@ module.exports = function register(RED) {
     node.ready = (async () => {
       const runtime = loadConfig(); const store = await createStore(runtime.store);
       const transport = new MqttTransport(runtime.mqtt);
+      const logTelemetry = runtime.telemetryDiagnostics ? entry => node.log(`[TELEMETRY] ${JSON.stringify(entry)}`) : undefined;
       try {
         if (runtime.accounts) {
           const { getAuth } = require('firebase-admin/auth');
@@ -24,8 +25,9 @@ module.exports = function register(RED) {
             send: createRegistrationSender(runtime.accounts.smtp), warn: () => node.warn('Account registration email could not be sent') });
           node.service = await new AccountRuntime({ store, transport, config: runtime,
             accounts: new FirebaseAccounts({ auth, registration, config: runtime.accounts }),
-            send: createMailSender(runtime.accounts.smtp), onError: () => node.warn('Account maintenance failed') }).init();
-        } else node.service = await new PostureService({ store, transport, config: runtime }).init();
+            openProfileStore: () => createStore(runtime.store),
+            send: createMailSender(runtime.accounts.smtp), onError: () => node.warn('Account maintenance failed'), logTelemetry }).init();
+        } else node.service = await new PostureService({ store, transport, config: runtime, logTelemetry }).init();
       } catch (error) { await store.close(); throw error; }
       transport.on('fault', () => node.warn('MQTT connection error; reconnecting (see health API)'));
       if (!node.closing) transport.start();
@@ -86,6 +88,10 @@ module.exports = function register(RED) {
         const result = await (service.accounts ? accountRoute : route)(service, msg.req, res, runtime.clients);
         if (result !== undefined && !res.writableEnded) res.json(result);
       } catch (error) {
+        if (error.code === 'ACCOUNT_PROFILE_UNAVAILABLE') {
+          const reason = error.cause?.message === 'Firebase operation timed out' ? 'Firebase read timed out' : 'profile read failed';
+          this.warn(`Account profile unavailable: ${reason}`);
+        }
         if (!res.headersSent) res.status(error.status || 500).json({ error: { code: error.code || 'INTERNAL_ERROR', message: error.status ? error.message : 'Request failed' } });
         else res.end();
       }

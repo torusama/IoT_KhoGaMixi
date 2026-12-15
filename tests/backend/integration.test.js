@@ -52,13 +52,15 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
       cwd: backend, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env,
         NODE_ENV: 'development', HOST: '127.0.0.1', PORT: String(httpPort), API_TOKEN: apiToken, ENABLE_EDITOR: 'false',
         MQTT_URL: url, MQTT_USERNAME: 'backend', MQTT_PASSWORD: backendPassword, MQTT_CA_FILE: '',
-        STORE_DRIVER: 'file', STORE_FILE: path.join(directory, 'store.json'), ALLOWED_ORIGINS: 'http://localhost:5173' }
+        STORE_DRIVER: 'file', STORE_FILE: path.join(directory, 'store.json'), ALLOWED_ORIGINS: 'http://localhost:5173',
+        TELEMETRY_DIAGNOSTICS: 'true' }
     });
     child.stdout.on('data', data => { logs = (logs + data).slice(-12000); }); child.stderr.on('data', data => { logs = (logs + data).slice(-12000); });
     try { await until(() => request('/health'), value => value.ready && value.mqtt_connected); }
     catch (error) { throw new Error(`${error.message}\n${logs}`); }
   };
   await boot();
+  assert.equal((await request('/health')).counters.telemetry_backpressure, 0);
   const unauthorized = await fetch(`http://127.0.0.1:${httpPort}/api/v1/devices`); assert.equal(unauthorized.status, 401);
   const forbidden = await fetch(`http://127.0.0.1:${httpPort}/api/v1/devices`, { headers: { ...headers, Origin: 'https://untrusted.example' } }); assert.equal(forbidden.status, 403);
   const preflight = await fetch(`http://127.0.0.1:${httpPort}/api/v1/devices/esp32_01/commands`, {
@@ -87,11 +89,11 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.equal(simulator.getState().vibrationPulses, 1, 'retrying the same test command must not pulse twice');
   const reminder = await request('/devices/esp32_01/commands', {
     command: 'SET_REMINDER', enabled: true, trigger_deg: 15, release_deg: 10,
-    hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000, command_id: 'integration_reminder_on'
+    hold_ms: 0, cooldown_ms: 25000, pulse_ms: 5000, command_id: 'integration_reminder_on'
   });
   await applied(reminder);
   assert.deepEqual(simulator.getState().reminderConfig, {
-    enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000
+    enabled: true, trigger_deg: 15, release_deg: 10, hold_ms: 0, cooldown_ms: 25000, pulse_ms: 5000
   });
   const startBody = { command: 'START', mode: 'reference', command_id: 'integration_start' };
   const start = await request('/devices/esp32_01/commands', startBody); await applied(start);
@@ -121,6 +123,11 @@ test('real Node-RED + authenticated MQTT + simulator + REST/SSE + durable histor
   assert.equal(saved.final.histogram_ms.reduce((a, b) => a + b, 0), saved.final.valid_metric_ms);
   const keyframes = (await request(`/sessions/${start.payload.session_id}/keyframes`)).items;
   assert.ok(keyframes.some(frame => frame.sample_count === 5 && typeof frame.message_id === 'string'));
+  const diagnostic = await until(() => logs.split(/\r?\n/)
+    .filter(line => line.includes('[TELEMETRY] '))
+    .map(line => JSON.parse(line.split('[TELEMETRY] ')[1]))
+    .find(entry => entry.session_id === start.payload.session_id && entry.outcome === 'STORED'));
+  assert.ok(keyframes.some(frame => frame.message_id === diagnostic.message_id));
   await simulator.close(); simulator = null;
   await until(() => request('/devices/esp32_01'), value => value.connection === 'offline');
   // Restart the real runtime: history survives, while retained state alone stays offline.

@@ -47,6 +47,7 @@ test('account health reports Firebase write failures and recovery', async () => 
   const scoped = '?device_id=esp32_01';
   await f.ingest(state());
   assert.equal((await health()).ready, true);
+  assert.equal((await health(scoped)).counters.telemetry_backpressure, 0);
 
   failWrite = true;
   await assert.rejects(f.ingest(state({ state_seq: 2 })), { code: 'STORAGE_UNAVAILABLE' });
@@ -61,6 +62,34 @@ test('account health reports Firebase write failures and recovery', async () => 
   assert.equal((await health(scoped)).ready, false);
   await f.ingest(state({ state_seq: 3 }));
   assert.equal((await health(scoped)).ready, true);
+});
+
+test('account profile recovers its read connection and does not depend on telemetry storage', async () => {
+  const store = await new FileStore().init();
+  await store.update({ 'device_owners/esp32_01': { uid: 'alice' } });
+  const profileStore = await new FileStore().init();
+  await profileStore.update({ 'account_roles/alice': { admin: true }, 'account_setup/alice/completed': true });
+  let opens = 0;
+  let closed = false;
+  profileStore.close = async () => { closed = true; };
+  const runtime = await new AccountRuntime({ store, config, transport: { close: async () => {} },
+    accounts: { authenticate: async () => ({ uid: 'alice', email: 'alice@example.test' }) },
+    openProfileStore: async () => {
+      if (++opens === 1) throw new Error('Firebase operation timed out');
+      return profileStore;
+    }
+  }).init();
+  store.get = async () => { throw new Error('Telemetry storage unavailable'); };
+  const request = () => accountRoute(runtime, { method: 'GET', url: '/api/v1/account/me', headers: {} }, {}, new Set());
+  await assert.rejects(request(), { code: 'ACCOUNT_PROFILE_UNAVAILABLE', status: 503 });
+  const [first, second] = await Promise.all([request(), request()]);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.devices, ['esp32_01']);
+  assert.equal(first.role, 'admin');
+  assert.equal(first.setup_complete, true);
+  assert.equal(opens, 2);
+  await runtime.close();
+  assert.equal(closed, true);
 });
 
 test('registration sends a generic response, consumes each email proof once, and creates only the verified account', async () => {

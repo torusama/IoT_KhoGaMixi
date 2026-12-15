@@ -60,7 +60,7 @@ Mỗi dòng dưới đây là một yêu cầu riêng.
 {"command":"CONFIG","command_id":"ui_rate_001","publish_interval_ms":100}
 ```
 
-`SET_REMINDER` có thể nhận thêm `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Giá trị mặc định theo firmware/backend hiện hành lần lượt là bật, 5°, 4°, 0 ms, 3000 ms và 200 ms. ESP32 tính `cooldown_ms` từ khi cụm rung kết thúc; cooldown 0 bắt đầu cụm tiếp theo ngay, còn khoảng nghỉ 120 ms giữa các nhịp trong cụm vẫn giữ nguyên. Giới hạn: `0 <= release_deg < trigger_deg <= 180`, hold và cooldown từ 0 đến 3600000 ms, pulse 20–2000 ms. Bật nhắc yêu cầu thiết bị hỗ trợ motor và có reference hợp lệ. Thiết bị xác nhận `applied` sau khi lưu NVS thành công và giữ cấu hình cho lệnh `SET_REMINDER` sau.
+`SET_REMINDER` có thể nhận thêm `trigger_deg`, `release_deg`, `hold_ms`, `cooldown_ms`, `pulse_ms`. Mặc định bật ở ngưỡng 5°, nhả ở 4°, rung ngay với `hold_ms=0`, rồi giữ motor tối đa 5000 ms. ESP32 tính lần nhắc tiếp theo từ thời điểm kết thúc dự kiến cộng `cooldown_ms=25000`, tức hai lần bắt đầu cách nhau ít nhất 30 giây, kể cả khi lần trước dừng sớm. Giới hạn góc là `0 <= release_deg < trigger_deg <= 180`. Hold và cooldown nhận giá trị 0–3600000 ms. Rung tự động nhận 20–5000 ms. Bật nhắc yêu cầu thiết bị hỗ trợ motor và có reference hợp lệ. Thiết bị xác nhận `applied` sau khi lưu NVS thành công và giữ cấu hình cho lệnh `SET_REMINDER` sau.
 
 Khi thử trên bàn, có thể gửi cấu hình rung ở 5° với thời gian chờ 0 ms; cấu hình sẽ được lưu vào NVS. Sau khi thử, gửi lại cấu hình sử dụng thường ngày. `TEST_VIBRATION` phát một xung hữu hạn và có thể dùng khi nhắc rung tự động đã tắt.
 

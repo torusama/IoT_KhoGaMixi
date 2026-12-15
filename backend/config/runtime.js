@@ -12,6 +12,7 @@ function number(env, key, fallback, min = 1, max = 86400000) {
 function loadConfig(env = process.env) {
   const config = {
     production: env.NODE_ENV === 'production',
+    telemetryDiagnostics: env.TELEMETRY_DIAGNOSTICS === 'true',
     host: env.HOST || '127.0.0.1', port: number(env, 'PORT', 1880, 1, 65535),
     apiToken: env.API_TOKEN || '', origins: (env.ALLOWED_ORIGINS || '').split(',').filter(Boolean),
     mqtt: { url: env.MQTT_URL || 'mqtt://127.0.0.1:1883', username: env.MQTT_USERNAME || '',

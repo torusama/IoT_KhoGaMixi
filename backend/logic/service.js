@@ -14,16 +14,22 @@ const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'ob
 const hash = value => createHash('sha256').update(canonical(value)).digest('hex');
 const localDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
 
+function timeTelemetry(trace, field, action) {
+  if (!trace) return action();
+  const started = performance.now();
+  return action().finally(() => { trace[field] = performance.now() - started; });
+}
+
 class PostureService extends EventEmitter {
-  constructor({ store, transport, config, clock = Date.now, alerts }) {
+  constructor({ store, transport, config, clock = Date.now, alerts, logTelemetry }) {
     super(); this.store = store; this.transport = transport; this.config = config; this.now = clock;
-    this.alerts = alerts;
+    this.alerts = alerts; this.logTelemetry = logTelemetry;
     this.livePose = new LivePose(clock);
     this.devices = new Map(); this.heartbeats = new Map(); this.queues = new Map(); this.queueDepth = new Map(); this.liveSequence = 0;
     this.sessionCache = new Map(); this.reconciledClosedSessions = new Set();
     this.analyticsRecorder = new AnalyticsRecorder(store,updates=>this.persist(updates));
     this.analytics = new HistoryDataService(this);
-    this.epoch = randomUUID(); this.stats = { received: 0, invalid: 0 }; this.lastStorageError = null;
+    this.epoch = randomUUID(); this.stats = { received: 0, invalid: 0, telemetry_backpressure: 0 }; this.lastStorageError = null;
   }
   async init() {
     const records = await this.store.get('devices') || {};
@@ -161,16 +167,42 @@ class PostureService extends EventEmitter {
       if (!retained && connectionGeneration === this.transport.connectionGeneration) this.observeHeartbeat(message, receivedAt, connectionGeneration);
       if (message.online === false) return { type, device_id: message.device_id };
     }
-    if (type === 'data' && (this.queueDepth.get(message.device_id) || 0) >= 4) return { type, device_id: message.device_id, ignored: 'TELEMETRY_BACKPRESSURE' };
-    return this.serial(message.device_id, async () => {
+    const deviceId = message.device_id;
+    const depth = this.queueDepth.get(deviceId) || 0;
+    const backpressure = type === 'data' && depth >= 4;
+    const trace = this.logTelemetry && type === 'data' && (message.message_id !== undefined || backpressure) ? {
+      received_at_ms: receivedAt, storage: this.store.kind, device_id: deviceId, boot_id: message.boot_id,
+      session_id: message.session_id, message_id: message.message_id ?? null,
+      queue_depth: depth, frame_count: message.frames?.length ?? 1, clusters_written: 0
+    } : null;
+    if (backpressure) {
+      this.stats.telemetry_backpressure++;
+      if (trace) this.reportTelemetry({ ...trace, outcome: 'TELEMETRY_BACKPRESSURE' });
+      return { type, device_id: deviceId, ignored: 'TELEMETRY_BACKPRESSURE' };
+    }
+    const queuedAt = trace ? performance.now() : 0;
+    return this.serial(deviceId, async () => {
       if (retained && type !== 'state') throw new AppError('RETAINED_FORBIDDEN', 'Only state may be retained');
       if (type === 'state') await this.onState(message, retained, receivedAt);
       else if (type === 'ack') await this.onAck(message);
-      else if (type === 'data') await this.onData(message);
-      else if (type === 'summary') await this.onSummary(message);
+      else if (type === 'data') {
+        if (trace) trace.queue_wait_ms = performance.now() - queuedAt;
+        try {
+          await timeTelemetry(trace, 'queue_work_ms', () => this.onData(message, trace));
+        } catch (error) {
+          if (trace) trace.outcome = error.code || 'INTERNAL_ERROR';
+          throw error;
+        } finally {
+          if (trace) this.reportTelemetry({ outcome: 'IGNORED', ...trace });
+        }
+      } else if (type === 'summary') await this.onSummary(message);
       else await this.onEvent(message);
-      return { type, device_id: message.device_id };
+      return { type, device_id: deviceId };
     });
+  }
+  reportTelemetry(trace) {
+    try { this.logTelemetry(trace); }
+    catch { /* A diagnostic sink must not interrupt ingestion. */ }
   }
   async onState(message, retained, time) {
     const deviceId = message.device_id;
@@ -466,11 +498,12 @@ class PostureService extends EventEmitter {
     if (message.deviation) assert(Math.abs(message.deviation.value_deg - values.deviation.value_deg) < 0.05, 'METRIC_MISMATCH', 'Deviation differs from the frozen reference');
     return values;
   }
-  async onData(message) {
-    const session = await this.ownedSession(message);
+  async onData(message, trace) {
+    if (trace) trace.session_cache_hit = this.sessionCache.has(message.session_id);
+    const session = await timeTelemetry(trace, 'session_lookup_ms', () => this.ownedSession(message));
     const record = this.devices.get(message.device_id);
     if ((record && record.state.boot_id !== message.boot_id) || ['rejected', 'pending'].includes(session.meta.status)) return;
-    if (message.message_id !== undefined) return this.storeClusters(message, session, record);
+    if (message.message_id !== undefined) return this.storeClusters(message, session, record, trace);
     const values = this.frameValues(message, session);
     if (message.delivery_mode === 'offline_cache' || message.cache_hit === true) return;
     if (!record || ['rejected', 'pending'].includes(session.meta.status) || session.final) return;
@@ -491,7 +524,7 @@ class PostureService extends EventEmitter {
     await this.recordAlert(frame, session);
     await this.recordAnalytics(() => this.analyticsRecorder.record(session,frame));
   }
-  async storeClusters(message, session, record) {
+  async storeClusters(message, session, record, trace) {
     const root = `sessions/${message.session_id}`;
     const batchPath = message.frames ? `${root}/data_batches/${message.message_id}` : null;
     const time = this.now();
@@ -503,9 +536,10 @@ class PostureService extends EventEmitter {
         deviation: cluster.metric_valid ? values.deviation : null, payload_hash: digest
       } };
     });
-    const [knownBatch, ...known] = await Promise.all([
+    if (trace) trace.dedupe_reads = candidates.length + Number(batchPath !== null);
+    const [knownBatch, ...known] = await timeTelemetry(trace, 'dedupe_read_ms', () => Promise.all([
       batchPath ? this.store.get(batchPath) : null, ...candidates.map(candidate => this.store.get(candidate.path))
-    ]);
+    ]));
     const updates = {};
     if (batchPath) {
       const digest = hash(message);
@@ -522,18 +556,30 @@ class PostureService extends EventEmitter {
       updates[path] = digest;
       accepted.push(frame);
     }
-    if (Object.keys(updates).length) await this.persist(updates);
-    await this.receipt(message);
-    if (session.final || record?.state.session_id !== message.session_id || !['RUNNING', 'STOPPING'].includes(record.state.state)) return;
-    for (const frame of accepted) {
-      const replayed = frame.delivery_mode === 'offline_cache' || frame.cache_hit === true;
-      if (!replayed) {
-        if (record.telemetry?.session_id === frame.session_id && frame.telemetry_seq <= record.telemetry.telemetry_seq) continue;
-        record.telemetry = frame;
-        this.emitLive('telemetry', frame.device_id, frame);
-        if (record.state.state === 'RUNNING') await this.recordAlert(frame, session);
+    if (Object.keys(updates).length) {
+      await timeTelemetry(trace, 'storage_write_ms', () => this.persist(updates));
+      if (trace) {
+        trace.stored_at_ms = this.now();
+        trace.clusters_written = accepted.length;
       }
-      await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
+    }
+    const published = await timeTelemetry(trace, 'receipt_publish_ms', () => this.receipt(message));
+    if (trace) trace.outcome = published ? (accepted.length ? 'STORED' : 'ALREADY_STORED') : 'RECEIPT_PUBLISH_FAILED';
+    if (session.final || record?.state.session_id !== message.session_id || !['RUNNING', 'STOPPING'].includes(record.state.state)) return;
+    const followupsStarted = trace ? performance.now() : 0;
+    try {
+      for (const frame of accepted) {
+        const replayed = frame.delivery_mode === 'offline_cache' || frame.cache_hit === true;
+        if (!replayed) {
+          if (record.telemetry?.session_id === frame.session_id && frame.telemetry_seq <= record.telemetry.telemetry_seq) continue;
+          record.telemetry = frame;
+          this.emitLive('telemetry', frame.device_id, frame);
+          if (record.state.state === 'RUNNING') await this.recordAlert(frame, session);
+        }
+        await this.recordAnalytics(() => this.analyticsRecorder.record(session, frame));
+      }
+    } finally {
+      if (trace) trace.post_receipt_ms = performance.now() - followupsStarted;
     }
   }
   async recordAlert(frame, session) {
@@ -546,7 +592,11 @@ class PostureService extends EventEmitter {
         schema_version: 2, device_id: message.device_id, boot_id: message.boot_id,
         session_id: message.session_id, message_id: message.message_id, status: 'stored', stored_at_ms: this.now()
       });
-    } catch { /* Device must retry an unreceipted immutable message. */ }
+      return true;
+    } catch {
+      // Device must retry an unreceipted immutable message.
+      return false;
+    }
   }
   async onSummary(message) {
     const session = await this.ownedSession(message);

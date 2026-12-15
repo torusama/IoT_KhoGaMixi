@@ -127,6 +127,10 @@ uint64_t lastStateAt = 0;
 uint64_t lastSummaryAt = 0;
 uint64_t lastTelemetryAt = 0;
 uint64_t pendingTelemetryAttempt = 0;
+#ifdef SPT_TELEMETRY_DIAGNOSTICS
+uint64_t telemetryFirstPublishUs = 0;
+uint32_t telemetryPublishAttempts = 0;
+#endif
 uint64_t stopBarrierSequence = 0;
 uint64_t stopRequestedUs = 0;
 uint64_t lastStopDiagnosticUs = 0;
@@ -462,11 +466,21 @@ void sendOutbox(uint64_t now) {
 }
 
 void receipt(const uint8_t *payload, unsigned int length) {
+#ifdef SPT_TELEMETRY_DIAGNOSTICS
+    const uint64_t receivedUs = monoUs();
+#endif
     JsonDocument doc;
     if (deserializeJson(doc, payload, length) || doc["schema_version"].as<JsonVariantConst>() != 2 ||
         doc["device_id"] != DeviceId || doc["boot_id"] != bootId || doc["status"] != "stored") return;
     if (pendingTelemetryCount && doc["session_id"] == pendingTelemetrySession && doc["message_id"] == pendingTelemetryId) {
         acknowledgeProcessedClusters(pendingTelemetryCount);
+#ifdef SPT_TELEMETRY_DIAGNOSTICS
+        if (telemetryPublishAttempts) {
+            Serial.printf("[TELEMETRY_RECEIPT] {\"message_id\":\"%s\",\"receipt_us\":%llu,\"retry_attempts\":%lu}\n",
+                pendingTelemetryId, static_cast<unsigned long long>(receivedUs - telemetryFirstPublishUs),
+                static_cast<unsigned long>(telemetryPublishAttempts - 1));
+        }
+#endif
         pendingTelemetryCount = 0;
         telemetryPendingSinceUs.store(0);
         pendingTelemetryAttempt = 0;
@@ -653,7 +667,16 @@ void sendTelemetry(uint64_t now) {
     for (uint8_t offset = 0; offset < pendingTelemetryCount; ++offset) {
         telemetryFrame(frames.add<JsonObject>(), pendingTelemetryClusters[offset], pendingTelemetrySeq + offset);
     }
-    if (publish(DataTopic, batch)) lastTelemetryAt = now;
+#ifdef SPT_TELEMETRY_DIAGNOSTICS
+    if (!telemetryPublishAttempts) telemetryFirstPublishUs = monoUs();
+    ++telemetryPublishAttempts;
+#endif
+    const bool sent = publish(DataTopic, batch);
+    if (sent) lastTelemetryAt = now;
+#ifdef SPT_TELEMETRY_DIAGNOSTICS
+    Serial.printf("[TELEMETRY_SEND] {\"message_id\":\"%s\",\"attempt\":%lu,\"sent\":%s}\n",
+        pendingTelemetryId, static_cast<unsigned long>(telemetryPublishAttempts), sent ? "true" : "false");
+#endif
 }
 
 void executeCommand(CommandRecord &command, const JsonDocument &doc, uint64_t now) {
@@ -1175,6 +1198,9 @@ void collectTelemetry(uint64_t now) {
     telemetrySeq += pendingTelemetryCount;
     telemetryPendingSinceUs.store(now);
     pendingTelemetryAttempt = 0;
+#ifdef SPT_TELEMETRY_DIAGNOSTICS
+    telemetryPublishAttempts = 0;
+#endif
 }
 
 void finishStop() {
