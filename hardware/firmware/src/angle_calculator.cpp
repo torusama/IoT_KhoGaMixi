@@ -57,7 +57,9 @@ static bool calculatePitchWithComplementaryFilter(
         reading.accelZ * reading.accelZ
     );
     // Đơn vị gia tốc là g. Đây là bộ lọc thô hiện có, chưa xác nhận độ chính xác tư thế.
-    if (accelerationMagnitude < 0.4f || accelerationMagnitude > 1.6f) {
+    const float minimumAccelerationG = sensorIndex < 2 ? 0.3f : 0.4f; // P1, P2; P3, P4
+    const float maximumAccelerationG = sensorIndex < 2 ? 1.7f : 1.6f;
+    if (accelerationMagnitude < minimumAccelerationG || accelerationMagnitude > maximumAccelerationG) {
         filterState.initialized = false;
         return false;
     }

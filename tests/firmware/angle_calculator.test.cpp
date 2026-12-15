@@ -128,7 +128,7 @@ int main() {
     resetAngleFilter();
     for (auto &reading : readings) reading = readingAtAngle(0, 1000000);
     readings[0].accelZ = 0.1f;
-    readings[1].accelZ = 1.7f;
+    readings[1].accelZ = 1.8f;
     filterMPUData(readings, &result);
     assert(result.status[0] == 0 && result.status[1] == 0);
     std::puts("PASS: acceleration magnitude gate");
@@ -136,6 +136,11 @@ int main() {
     readings[1].accelZ = 1.55f;
     filterMPUData(readings, &result);
     assert(result.status[0] == 1 && result.status[1] == 1);
+    readings[0].accelZ = readings[2].accelZ = 0.35f;
+    readings[1].accelZ = readings[3].accelZ = 1.65f;
+    filterMPUData(readings, &result);
+    assert(result.status[0] == 1 && result.status[1] == 1);
+    assert(result.status[2] == 0 && result.status[3] == 0);
 
     resetAngleFilter();
     for (auto &reading : readings) reading = readingAtAngle(10, UINT32_MAX - 9999);
