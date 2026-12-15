@@ -26,7 +26,9 @@ async function deviceStatus({ waitMs = 0, waitReadyMs = 0 } = {}) {
   let device;
   do {
     if (health.account_mode) {
-      const scoped = (await get(`/health?device_id=${encodeURIComponent(id)}`)).device;
+      const deviceHealth = await get(`/health?device_id=${encodeURIComponent(id)}`);
+      if (!deviceHealth.ready || !deviceHealth.mqtt_connected) throw new Error('Backend/MQTT is not ready for this device. Check .runtime/services logs.');
+      const scoped = deviceHealth.device;
       if (!scoped.linked) {
         console.log(`Device ${id}: link this device to an account in the dashboard after setup.`);
         return { online: false, simulated: false, needsPairing: true };

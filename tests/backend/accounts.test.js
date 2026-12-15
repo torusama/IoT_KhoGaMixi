@@ -9,7 +9,7 @@ const { AccountRegistration } = require('../../backend/integrations/firebase/reg
 const { EmailAlerts } = require('../../backend/integrations/email/alerts');
 const { accountRoute } = require('../../backend/node-red/api');
 const { createAccountGateway } = require('../../frontend/dashboard/account-gateway');
-const { config, state, ack, event, clusterData, snapshot } = require('./helpers');
+const { config, state, ack, event, clusterData, snapshot, fixture } = require('./helpers');
 
 test('Firebase can read filtered alerts when the deployed database lacks the index', async () => {
   const store = new FirebaseStore({});
@@ -31,6 +31,65 @@ test('Firebase can read filtered alerts when the deployed database lacks the ind
   failure = new Error('Permission denied');
   await assert.rejects(store.list('users/alice/email_alerts', options), error => error === failure);
   assert.equal(calls.filter(([name]) => name === 'once').length, 1);
+});
+
+test('account health reports Firebase write failures and recovery', async () => {
+  const store = new FirebaseStore({});
+  let failWrite = false;
+  store.root = {
+    child() { return this; },
+    async get() { return { val: () => null }; },
+    async update() { if (failWrite) throw new Error('Firebase unavailable'); }
+  };
+  const f = await fixture({ store: scopedStore(store, 'users/alice') });
+  const runtime = { store, transport: f.transport, ownerOf: () => 'alice', forUser: async () => ({ service: f.service }) };
+  const health = (query = '') => accountRoute(runtime, { url: `/api/v1/health${query}`, method: 'GET', operator: true }, {}, new Set());
+  const scoped = '?device_id=esp32_01';
+  await f.ingest(state());
+  assert.equal((await health()).ready, true);
+  assert.equal((await health(scoped)).counters.telemetry_backpressure, 0);
+
+  failWrite = true;
+  await assert.rejects(f.ingest(state({ state_seq: 2 })), { code: 'STORAGE_UNAVAILABLE' });
+  const unavailable = await health();
+  assert.equal(unavailable.ready, false);
+  assert.equal(unavailable.mqtt_connected, true);
+  assert.equal((await health(scoped)).ready, false);
+
+  failWrite = false;
+  await store.update({ 'users/bob/activity': true });
+  assert.equal((await health()).ready, true);
+  assert.equal((await health(scoped)).ready, false);
+  await f.ingest(state({ state_seq: 3 }));
+  assert.equal((await health(scoped)).ready, true);
+});
+
+test('account profile recovers its read connection and does not depend on telemetry storage', async () => {
+  const store = await new FileStore().init();
+  await store.update({ 'device_owners/esp32_01': { uid: 'alice' } });
+  const profileStore = await new FileStore().init();
+  await profileStore.update({ 'account_roles/alice': { admin: true }, 'account_setup/alice/completed': true });
+  let opens = 0;
+  let closed = false;
+  profileStore.close = async () => { closed = true; };
+  const runtime = await new AccountRuntime({ store, config, transport: { close: async () => {} },
+    accounts: { authenticate: async () => ({ uid: 'alice', email: 'alice@example.test' }) },
+    openProfileStore: async () => {
+      if (++opens === 1) throw new Error('Firebase operation timed out');
+      return profileStore;
+    }
+  }).init();
+  store.get = async () => { throw new Error('Telemetry storage unavailable'); };
+  const request = () => accountRoute(runtime, { method: 'GET', url: '/api/v1/account/me', headers: {} }, {}, new Set());
+  await assert.rejects(request(), { code: 'ACCOUNT_PROFILE_UNAVAILABLE', status: 503 });
+  const [first, second] = await Promise.all([request(), request()]);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.devices, ['esp32_01']);
+  assert.equal(first.role, 'admin');
+  assert.equal(first.setup_complete, true);
+  assert.equal(opens, 2);
+  await runtime.close();
+  assert.equal(closed, true);
 });
 
 test('registration sends a generic response, consumes each email proof once, and creates only the verified account', async () => {

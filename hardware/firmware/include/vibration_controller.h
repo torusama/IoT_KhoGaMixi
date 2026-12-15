@@ -19,7 +19,8 @@ struct ReminderMetric {
     bool gap;
 };
 
-constexpr ReminderConfig DefaultReminderConfig = {true, 5.0f, 4.0f, 0, 3000, 200};
+constexpr uint32_t MaxAutomaticReminderMs = 5000;
+constexpr ReminderConfig DefaultReminderConfig = {true, 5.0f, 4.0f, 0, 25000, MaxAutomaticReminderMs};
 constexpr uint32_t MinTestPulseMs = 20;
 constexpr uint32_t MaxTestPulseMs = 2000;
 
@@ -28,10 +29,10 @@ bool validReminderConfig(const ReminderConfig &config);
 class VibrationController {
 public:
     explicit VibrationController(const ReminderConfig &config = DefaultReminderConfig);
-    bool configure(const ReminderConfig &config, uint64_t nowUs);
+    bool configure(const ReminderConfig &config);
     void observe(const ReminderMetric &metric, uint64_t actuationUs = 0);
     bool testPulse(uint32_t durationMs, uint64_t nowUs);
-    void stop(uint64_t nowUs);
+    void stop();
     void expire(uint64_t nowUs);
     bool motorOn(uint64_t nowUs) const;
     bool automaticReminderActive(uint64_t nowUs) const;
@@ -40,8 +41,7 @@ public:
     uint64_t nextDeadlineUs(uint64_t nowUs) const;
 
 private:
-    uint64_t reminderRestUs() const;
-    void clearAutomaticReminder(uint64_t nowUs);
+    void clearAutomaticReminder();
     ReminderConfig config_;
     uint64_t badSinceUs_ = 0;
     uint64_t lastMetricUs_ = 0;

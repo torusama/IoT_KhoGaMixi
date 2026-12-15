@@ -67,15 +67,17 @@ async function accountRoute(runtime, req, res, clients) {
   const publicAction = /^\/api\/v1\/account\/(register|registration-confirm|registration-complete|login|verification|reset|logout)$/.exec(path);
   if (method === 'POST' && publicAction) return runtime.accounts.publicRequest(publicAction[1], req.body, req, res);
   if (method === 'GET' && path === '/api/v1/health' && req.operator) {
-    const health = { ready: true, storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };
+    const health = { storage: runtime.store.kind, mqtt_connected: runtime.transport.connected, protocol_version: 2, account_mode: true };
+    let service;
     if (url.searchParams.has('device_id')) {
       const deviceId = id(url.searchParams.get('device_id'), 'device_id');
       const owner = runtime.ownerOf(deviceId);
-      const service = owner ? (await runtime.forUser(owner)).service : null;
+      if (owner) ({ service } = await runtime.forUser(owner));
       const device = service?.hasDevice(deviceId) ? service.device(deviceId) : null;
       health.device = { linked: !!owner, connection: device?.connection || 'offline', simulated: device?.state?.simulated === true };
+      if (service) health.counters = service.stats;
     }
-    return health;
+    return { ready: !runtime.store.writeFailed && !service?.lastStorageError, ...health };
   }
   const account = await runtime.accounts.authenticate(req);
   if (req.headers['x-spt-account'] && req.headers['x-spt-account'] !== account.uid) {
@@ -92,6 +94,7 @@ async function accountRoute(runtime, req, res, clients) {
   const devicePath = /^\/api\/v1\/devices\/([^/]+)/.exec(path);
   const deviceId = devicePath?.[1] || url.searchParams.get('device_id');
   if (deviceId && runtime.ownerOf(deviceId) !== account.uid) throw new AppError('DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
+  if (method === 'GET' && path === '/api/v1/account/me') return runtime.profile(account);
   const { service, alerts, calibration } = await runtime.forUser(account.uid);
   const livePath = /^\/api\/v1\/devices\/([^/]+)\/live$/.exec(path);
   if (method==='GET' && livePath) {
@@ -110,22 +113,6 @@ async function accountRoute(runtime, req, res, clients) {
     res.status(202);
     const supported = device.state.config.personal_reference_supported === true;
     return service.command(commandPath[1], { ...req.body, mode: supported ? 'reference' : 'measurement_only' }, { personalReference: view.reference });
-  }
-  if (method === 'GET' && path === '/api/v1/account/me') {
-    const devices = runtime.devices(account.uid);
-    const [role, setupComplete, sessionIndex] = await Promise.all([
-      runtime.store.get(`account_roles/${account.uid}`),
-      runtime.store.get(`account_setup/${account.uid}/completed`),
-      devices.length === 0 ? service.store.list('session_index', { limit: 1 }) : {}
-    ]);
-    return {
-      uid: account.uid, email: account.email, devices, preferences: alerts.preferences, mail_configured: !!alerts.send,
-      has_history: Object.keys(sessionIndex).length > 0,
-      setup_complete: setupComplete === true,
-      role: role?.admin === true ? 'admin' : 'user',
-      usb_pairing: !!runtime.usbDevice,
-      usb_paired: devices.includes(runtime.usbDevice?.deviceId)
-    };
   }
   if (method === 'POST' && path === '/api/v1/account/preferences') return alerts.configure(req.body);
   if (method === 'GET' && path === '/api/v1/account/alerts') {

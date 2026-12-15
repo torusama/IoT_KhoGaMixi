@@ -88,6 +88,51 @@ test('retained state cannot authorize commands; heartbeat sequence controls fres
   assert.equal(f.transport.sent.length, 0);
 });
 
+test('a broker reconnect requires a current heartbeat before sending or retrying commands', async () => {
+  const f = await fixture();
+  f.transport.connectionGeneration = 1;
+  await f.ingest(state());
+  const command = await f.service.command('esp32_01', { command: 'START' });
+
+  f.transport.connected = false;
+  f.advance(2500);
+  f.transport.connectionGeneration = 2;
+  f.transport.connected = true;
+  const nextState = state({ state_seq: 2, t_mono_us: 3500000 });
+  await f.service.ingest('posture/esp32_01/state', nextState, { connectionGeneration: 2, retained: true });
+  await f.service.ingest('posture/esp32_01/state', nextState, { connectionGeneration: 1 });
+  await f.ingest(state());
+  assert.equal(f.service.device('esp32_01').connection, 'offline');
+  await rejects(f.service.command('esp32_01', { command: 'START' }), 'DEVICE_OFFLINE');
+  await f.service.tick();
+  assert.equal(f.transport.sent.length, 1);
+
+  await f.ingest(nextState);
+  assert.equal(f.service.device('esp32_01').connection, 'online');
+  await f.service.tick();
+  assert.equal(f.transport.sent.length, 2);
+  assert.deepEqual(f.transport.sent[1].payload, command.payload);
+});
+
+test('a reconnect during the command write holds the publish until a fresh heartbeat', async () => {
+  const f = await fixture();
+  f.transport.connectionGeneration = 1;
+  await f.ingest(state());
+  const update = f.store.update.bind(f.store);
+  f.store.update = async updates => {
+    await update(updates);
+    if (updates['commands/start_1']?.attempts === 1) f.transport.connectionGeneration = 2;
+  };
+  const pending = await f.service.command('esp32_01', { command: 'START', command_id: 'start_1' });
+  assert.equal(pending.status, 'pending');
+  assert.equal(f.transport.sent.length, 0);
+
+  await f.ingest(state({ state_seq: 2 }));
+  f.advance(2500);
+  await f.service.tick();
+  assert.deepEqual(f.transport.sent.map(message => message.payload), [pending.payload]);
+});
+
 test('live heartbeat and idle preview stay fresh while Firebase state writes are blocked', async () => {
   const f = await fixture(); await f.ingest(state());
   const update = f.store.update.bind(f.store);
@@ -175,6 +220,24 @@ test('unknown timeout keeps reservation and reconciles with identical expired en
   await f.ingest(ack(command, { status: 'rejected', reason: 'COMMAND_EXPIRED', state: 'IDLE' }));
   assert.equal(f.service.device('esp32_01').pending_command_id, null);
   assert.equal((await f.service.getSession(command.payload.session_id)).meta.status, 'rejected');
+});
+
+test('maintenance retries other devices and reports a failed device read', async () => {
+  const f = await fixture();
+  await f.ingest(state());
+  await f.ingest(state({ device_id: 'esp32_02' }));
+  const command = await f.service.command('esp32_02', { command: 'START' });
+  const get = f.store.get.bind(f.store);
+  const failure = new Error('Device control unavailable');
+  f.store.get = async key => {
+    if (key === 'devices/esp32_01/control') throw failure;
+    return get(key);
+  };
+  f.advance(2500);
+
+  await assert.rejects(f.service.tick(), error => error === failure);
+  assert.equal(f.transport.sent.length, 2);
+  assert.deepEqual(f.transport.sent[1].payload, command.payload);
 });
 
 test('fresh running state recovers a lost START ACK without creating a new session', async () => {
@@ -272,7 +335,7 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
   assert.equal(f.service.device('esp32_01').connection, 'online');
   assert.throws(() => validateMessage('posture/esp32_01/state', state({
     config: snapshot(true), reminder_enabled: true,
-    reminder_config: { ...reminderConfig, cooldown_ms: 2001, pulse_ms: 2001 }
+    reminder_config: { ...reminderConfig, cooldown_ms: 2001, pulse_ms: 5001 }
   })), { code: 'INVALID_MESSAGE' });
   const request = { command: 'SET_REMINDER', command_id: 'reminder_config_1', enabled: true,
     trigger_deg: 0.1, release_deg: 0.005, hold_ms: 0, cooldown_ms: 2000, pulse_ms: 2000 };
@@ -289,9 +352,9 @@ test('reminder configuration is validated, applied from ACK and idempotent by co
     trigger_deg: 10, release_deg: 15, hold_ms: 30000, cooldown_ms: 1000, pulse_ms: 200 }), 'INVALID_COMMAND');
 });
 
-test('hardware reminder defaults trigger above five degrees with a three-second cooldown', async () => {
+test('hardware reminder defaults trigger above five degrees with a thirty-second repeat interval', async () => {
   assert.deepEqual(DEFAULT_REMINDER_CONFIG, {
-    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 3000, pulse_ms: 200
+    enabled: true, trigger_deg: 5, release_deg: 4, hold_ms: 0, cooldown_ms: 25000, pulse_ms: 5000
   });
   const f = await fixture();
   await f.ingest(state({ config: snapshot(true) }));
@@ -428,7 +491,8 @@ test('cluster telemetry is persisted before receipt and deduplicated by immutabl
 });
 
 test('a telemetry batch commits all clusters together before a single receipt and safely retries', async () => {
-  const f = await running();
+  const diagnostics = [];
+  const f = await running(await fixture({ logTelemetry: entry => diagnostics.push(entry) }));
   const first = clusterData(f.command);
   const second = clusterData(f.command, { message_id: 'cluster_2', telemetry_seq: 2, sample_seq_first: 15, sample_seq: 19,
     t_mono_us: 3100000, cluster_start_mono_us: 3020000, cluster_end_mono_us: 3100000 });
@@ -447,6 +511,8 @@ test('a telemetry batch commits all clusters together before a single receipt an
   await rejects(ingest(batch), 'STORAGE_UNAVAILABLE');
   assert.equal(receipts().length, 0);
   assert.equal(await f.store.get(`sessions/${session_id}/keyframes`), null);
+  assert.equal(diagnostics[0].storage_write_ms >= 0, true);
+  assert.equal(diagnostics[0].receipt_publish_ms, undefined);
 
   f.store.update = async updates => {
     if (Object.keys(updates).some(key => key.includes('/data_messages/'))) {
@@ -455,12 +521,27 @@ test('a telemetry batch commits all clusters together before a single receipt an
     }
     return save(updates);
   };
+  const publish = f.transport.publish.bind(f.transport);
+  f.transport.publish = async () => { throw new Error('broker unavailable'); };
+  await ingest(batch);
+  assert.equal(receipts().length, 0);
+  f.transport.publish = publish;
   await ingest(batch);
   await ingest(batch);
   assert.equal(commits, 1);
   assert.deepEqual(receipts().map(item => item.payload.message_id), ['batch_1', 'batch_1']);
   assert.equal(f.service.device(device_id).telemetry.telemetry_seq, 2);
   await rejects(ingest({ ...batch, t_mono_us: 3100001 }), 'MESSAGE_CONFLICT');
+  assert.deepEqual(diagnostics.map(({ message_id, outcome, clusters_written }) => [message_id, outcome, clusters_written]), [
+    ['batch_1', 'STORAGE_UNAVAILABLE', 0], ['batch_1', 'RECEIPT_PUBLISH_FAILED', 2], ['batch_1', 'ALREADY_STORED', 0],
+    ['batch_1', 'ALREADY_STORED', 0], ['batch_1', 'MESSAGE_CONFLICT', 0]
+  ]);
+  assert.equal(diagnostics[1].dedupe_reads, 3);
+  assert.ok(Number.isFinite(diagnostics[1].stored_at_ms));
+  for (const field of ['queue_wait_ms', 'session_lookup_ms', 'dedupe_read_ms', 'storage_write_ms', 'receipt_publish_ms', 'post_receipt_ms', 'queue_work_ms']) {
+    assert.ok(diagnostics[1][field] >= 0, field);
+  }
+  assert.equal(diagnostics[2].storage_write_ms, undefined);
 });
 
 test('offline clusters are stored and receipted without replacing live telemetry', async () => {
@@ -541,13 +622,19 @@ test('cluster storage failure issues no receipt and retry stores the same messag
 });
 
 test('cluster backpressure issues no receipt and the same immutable message can be retried', async () => {
-  const f = await running();
+  const diagnostics = [];
+  const f = await running(await fixture({ logTelemetry: entry => diagnostics.push(entry) }));
   const cluster = clusterData(f.command);
   f.service.queueDepth.set(cluster.device_id, 4);
   assert.equal((await f.ingest(cluster)).ignored, 'TELEMETRY_BACKPRESSURE');
+  assert.equal(f.service.stats.telemetry_backpressure, 1);
+  assert.deepEqual(diagnostics.map(({ message_id, outcome, queue_depth }) => [message_id, outcome, queue_depth]), [
+    [cluster.message_id, 'TELEMETRY_BACKPRESSURE', 4]
+  ]);
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 0);
   f.service.queueDepth.delete(cluster.device_id);
   await f.ingest(cluster);
+  assert.equal(f.service.stats.telemetry_backpressure, 1);
   assert.equal(f.transport.sent.filter(item => item.topic.endsWith('/receipt')).length, 1);
   assert.ok(await f.store.get(`sessions/${cluster.session_id}/data_messages/${cluster.message_id}`));
 });
@@ -660,6 +747,33 @@ test('telemetry never reads the complete history tree and caches immutable sessi
   assert.equal(reads.length, 0);
   const cfg = snapshot(); cfg.geometry_rev = 'changed_geometry';
   await rejects(f.ingest(state({ state_seq: 2, state: 'RUNNING', session_id: f.command.payload.session_id, config: cfg })), 'CONFIG_MISMATCH');
+});
+
+test('a slow session read cannot repopulate the cache after final is saved', async () => {
+  const active = await running();
+  const f = await fixture({ store: active.store });
+  const sessionId = active.command.payload.session_id;
+  const finalPath = `sessions/${sessionId}/final`;
+  const get = f.store.get.bind(f.store);
+  let started, release;
+  const reading = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  f.store.get = async key => {
+    const value = await get(key);
+    if (key === finalPath && value === null) { started(); await blocked; }
+    return value;
+  };
+
+  const oldRead = f.service.sessionInfo(sessionId);
+  await reading;
+  const final = summary(active.command, { is_final: true });
+  try {
+    await f.service.persist({ [finalPath]: final, [`sessions/${sessionId}/meta/storage_status`]: 'saved' });
+  } finally { release(); await oldRead; }
+
+  const saved = await f.service.sessionInfo(sessionId);
+  assert.equal(saved.meta.storage_status, 'saved');
+  assert.deepEqual(saved.final, final);
 });
 
 test('dictionary keys do not resolve inherited JavaScript properties', async () => {

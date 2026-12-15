@@ -4,7 +4,7 @@ const { AppError, assert } = require('./errors');
 const { id } = require('../integrations/mqtt/protocol');
 const { scopedStore } = require('../integrations/firebase/store');
 const { listUsbPorts, probeUsbDevice } = require('../integrations/usb/pair-device');
-const { EmailAlerts } = require('../integrations/email/alerts');
+const { DEFAULT_PREFERENCES, EmailAlerts } = require('../integrations/email/alerts');
 const { PostureService } = require('./service');
 const { AccountNotifications, eventId } = require('./notifications');
 const { PostureCalibration } = require('./posture-calibration');
@@ -24,8 +24,8 @@ async function issuePairingCode(store, deviceId, now = Date.now()) {
 }
 
 class AccountRuntime {
-  constructor({ store, transport, config, accounts, send, onError, now = Date.now, probeUsb = probeUsbDevice, listUsb = listUsbPorts }) {
-    Object.assign(this, { store, transport, config, accounts, send, onError, now, probeUsb, listUsb });
+  constructor({ store, transport, config, accounts, send, onError, logTelemetry, openProfileStore, now = Date.now, probeUsb = probeUsbDevice, listUsb = listUsbPorts }) {
+    Object.assign(this, { store, transport, config, accounts, send, onError, logTelemetry, openProfileStore, now, probeUsb, listUsb });
     this.usbDevice = config.accounts?.usbPairing;
     this.owners = new Map();
     this.users = new Map();
@@ -57,6 +57,37 @@ class AccountRuntime {
   }
 
   devices(uid) { return [...this.owners].filter(([, owner]) => owner === uid).map(([device]) => device).sort(); }
+
+  profileStore() {
+    if (!this.openProfileStore) return this.store;
+    this.profileStorePending ??= this.openProfileStore().catch(error => {
+      this.profileStorePending = null;
+      throw error;
+    });
+    return this.profileStorePending;
+  }
+
+  async profile({ uid, email }) {
+    const devices = this.devices(uid);
+    try {
+      const store = await this.profileStore();
+      const [role, setup, preferences, sessionIndex] = await Promise.all([
+        store.get(`account_roles/${uid}`), store.get(`account_setup/${uid}/completed`),
+        store.get(`users/${uid}/alert_preferences`),
+        devices.length === 0 ? store.list(`users/${uid}/session_index`, { limit: 1 }) : {}
+      ]);
+      return {
+        uid, email, devices, preferences: preferences || DEFAULT_PREFERENCES, mail_configured: !!this.send,
+        has_history: Object.keys(sessionIndex).length > 0, setup_complete: setup === true,
+        role: role?.admin === true ? 'admin' : 'user',
+        usb_pairing: !!this.usbDevice, usb_paired: devices.includes(this.usbDevice?.deviceId)
+      };
+    } catch (error) {
+      const unavailable = new AppError('ACCOUNT_PROFILE_UNAVAILABLE', 'Tạm thời chưa tải được hồ sơ tài khoản. Vui lòng thử lại.', 503);
+      unavailable.cause = error;
+      throw unavailable;
+    }
+  }
 
   notifications(uid) { return new AccountNotifications(scopedStore(this.store, `users/${uid}`), this.now); }
 
@@ -111,8 +142,9 @@ class AccountRuntime {
     const store = scopedStore(this.store, `users/${uid}`);
     const alerts = await new EmailAlerts({ store, uid, lookupUser: key => this.accounts.auth.getUser(key), send: this.send, now: this.now }).init();
     const transport = this.transport;
-    const service = await new PostureService({ store, config: this.config, clock: this.now, alerts, transport: {
+    const service = await new PostureService({ store, config: this.config, clock: this.now, alerts, logTelemetry: this.logTelemetry, transport: {
       get connected() { return transport.connected; },
+      get connectionGeneration() { return transport.connectionGeneration; },
       publish: (topic, payload, qos) => {
         assert(this.ownerOf(payload.device_id) === uid, 'DEVICE_NOT_FOUND', 'Thiết bị chưa thuộc tài khoản này.', 404);
         return transport.publish(topic, payload, qos);
@@ -244,7 +276,10 @@ class AccountRuntime {
       await alerts.active;
     }));
     await this.transport.close();
-    await this.store.close();
+    await Promise.all([
+      this.store.close(),
+      this.profileStorePending?.then(store => store.close(), () => {})
+    ]);
   }
 }
 
